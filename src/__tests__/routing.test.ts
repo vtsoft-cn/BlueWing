@@ -5,6 +5,7 @@ import path from 'path';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
 import { ConfigGenerator } from '../main/core/ConfigGenerator';
+import { UniversalSubscriptionParser } from '../main/net/UniversalSubscriptionParser';
 import { SpeedTestRunner } from '../main/net/SpeedTestRunner';
 import { ProcessScanner } from '../main/system/ProcessScanner';
 import { ProxyNode, RouteRule, AppRule, DnsConfig, AppSettings } from '../types';
@@ -60,6 +61,51 @@ describe('ProcessScanner', () => {
 });
 
 describe('Routing and App Rules in ConfigGenerator', () => {
+  test('Imported nodes with a local resolver cannot prevent an unrelated active node from starting', async () => {
+    const dns: DnsConfig = {
+      mode: 'standard', remoteDns: 'https://1.1.1.1/dns-query', directDns: '223.5.5.5',
+      fakeIpRange: '198.18.0.0/15', enableDnsRouting: true, servers: [],
+    };
+    const imported = UniversalSubscriptionParser.parse(JSON.stringify({
+      dns: { servers: [{ tag: 'local', type: 'local' }] },
+      outbounds: ['local', { server: 'local', strategy: 'prefer_ipv4' }].map((resolver, i) => ({
+        type: 'anytls', tag: `imported-${i}`, server: 'proxy.example.com', server_port: 443,
+        password: 'fixture-password', domain_resolver: resolver,
+        tls: { enabled: true, server_name: 'proxy.example.com' },
+      })),
+    }));
+    assert.equal(imported.length, 2);
+    const before = JSON.stringify(imported);
+    const config = ConfigGenerator.generate(sampleNode.id, [sampleNode, ...imported], [], [], dns, defaultSettings);
+    assert.equal(config.outbounds.find((o: any) => o.tag === 'proxy').default, `node-${sampleNode.id}`);
+    assert.deepEqual(config.dns.servers.find((s: any) => s.tag === 'local'), { tag: 'local', type: 'local' });
+    assert.equal(JSON.stringify(imported), before, 'Generating a config must not mutate saved subscription nodes');
+
+    const customDns = { ...dns, servers: [{ id: 'custom-local', tag: 'local', address: '223.5.5.5' }] };
+    const custom = ConfigGenerator.generate(sampleNode.id, [sampleNode, ...imported], [], [], customDns, defaultSettings);
+    assert.equal(custom.dns.servers.filter((s: any) => s.tag === 'local').length, 1);
+    assert.equal(custom.dns.servers.find((s: any) => s.tag === 'local').type, 'udp');
+    const plain = ConfigGenerator.generate(sampleNode.id, [sampleNode], [], [], dns, defaultSettings);
+    assert.ok(!plain.dns.servers.some((s: any) => s.tag === 'local'), 'No alias is needed without imported references');
+
+    const tempDir = fs.mkdtempSync(path.join(process.env.TEMP || '.', 'bluewing-imported-resolver-'));
+    const file = path.join(tempDir, 'config.json');
+    try {
+      const binary = path.resolve(__dirname, '../../bin/sing-box.exe');
+      const options = { env: { ...process.env, ENABLE_DEPRECATED_MISSING_DOMAIN_RESOLVER: 'true' } };
+      const broken = { ...config, dns: { ...config.dns, servers: config.dns.servers.filter((s: any) => s.tag !== 'local') } };
+      fs.writeFileSync(file, JSON.stringify(broken));
+      await assert.rejects(execFileAsync(binary, ['check', '-c', file], options), /domain resolver not found: local/);
+      for (const valid of [config, custom]) {
+        fs.writeFileSync(file, JSON.stringify(valid));
+        await execFileAsync(binary, ['check', '-c', file], options);
+      }
+    } finally {
+      if (fs.existsSync(file)) fs.unlinkSync(file);
+      fs.rmdirSync(tempDir);
+    }
+  });
+
   test('Correctly formats app process routing rules (proxy, direct, reject)', () => {
     const appRules: AppRule[] = [
       { id: '1', name: 'Google Chrome', exePath: '"C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe"', action: 'proxy', enabled: true },

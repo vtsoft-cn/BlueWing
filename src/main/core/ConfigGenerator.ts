@@ -163,6 +163,14 @@ export class ConfigGenerator {
       }
     }
 
+    // Imported outbounds may reference the subscription's system resolver by
+    // tag. Keep that alias available without overriding a user-defined resolver.
+    const needsLocalAlias = outbounds.some((outbound) =>
+      outbound.domain_resolver === 'local' || outbound.domain_resolver?.server === 'local');
+    if (needsLocalAlias && !dnsServers.some((server) => server.tag === 'local')) {
+      dnsServers.push({ tag: 'local', type: 'local' });
+    }
+
     // VPN 内网 DNS:查询经 vpn-corp 出站乘车企业 DNS(服务器在 VPN 网段内,
     // 物理/默认路由不可达),供内网域名后缀规则使用
     const vpnDnsReady = !!((vpn && (vpn.adapterName || vpn.wireguard)) && vpn.dnsServers && vpn.dnsServers.length > 0);
