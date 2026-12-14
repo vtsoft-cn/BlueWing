@@ -272,27 +272,52 @@ type authServiceInfo struct {
 type authStepData struct {
 	NextService     string            `json:"nextService"`
 	NextServiceList []authServiceInfo `json:"nextServiceList"`
+	AuthServerList  []authServiceInfo `json:"authServerList"`
 }
 
 type authStep struct {
-	Service string
-	AuthID  string
-	SMSMode smsMode
+	Service        string
+	AuthID         string
+	SMSMode        smsMode
+	SMSAlternative *authStep
+}
+
+func smsAuthStep(authID string) authStep {
+	mode := smsWithoutAuthID
+	if authID != "" {
+		mode = smsWithAuthID
+	}
+	return authStep{Service: "auth/sms", AuthID: authID, SMSMode: mode}
 }
 
 func authStepFromData(data authStepData) authStep {
 	step := authStep{Service: data.NextService}
+	services := data.NextServiceList
+	if len(services) == 0 {
+		services = data.AuthServerList
+	}
 
 	var selected *authServiceInfo
-	for i := range data.NextServiceList {
-		service := &data.NextServiceList[i]
+	for i := range services {
+		service := &services[i]
 		if step.Service != "" && service.AuthType == step.Service {
 			selected = service
 			break
 		}
 	}
-	if selected == nil && len(data.NextServiceList) > 0 {
-		selected = &data.NextServiceList[0]
+	if selected == nil && step.Service == "auth/token" {
+		for i := range services {
+			switch services[i].AuthType {
+			case "auth/totp", "auth/radius", "auth/challenge":
+				selected = &services[i]
+			}
+			if selected != nil {
+				break
+			}
+		}
+	}
+	if selected == nil && step.Service != "auth/token" && len(services) > 0 {
+		selected = &services[0]
 	}
 
 	if selected != nil {
@@ -323,10 +348,15 @@ func authStepFromData(data authStepData) authStep {
 	}
 
 	if step.Service == "auth/sms" {
-		if step.AuthID == "" {
-			step.SMSMode = smsWithoutAuthID
-		} else {
-			step.SMSMode = smsWithAuthID
+		return smsAuthStep(step.AuthID)
+	}
+	if step.Service == "auth/totp" {
+		for _, service := range services {
+			if service.AuthType == "auth/sms" || service.AuthType == "auth/sendSms" {
+				alternative := smsAuthStep(service.AuthID)
+				step.SMSAlternative = &alternative
+				break
+			}
 		}
 	}
 

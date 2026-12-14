@@ -13,7 +13,38 @@ import (
 	"time"
 
 	"github.com/miekg/dns"
+	"github.com/mythologyli/zju-connect/client"
+	"github.com/mythologyli/zju-connect/resolve"
 )
+
+func TestATrustGatewayResolvesOnlySupportedPublishedDomains(t *testing.T) {
+	s := session{
+		p: profile{Protocol: "atrust"},
+		domainResources: client.DomainResources{
+			"office.example": {{Protocol: "tcp", PortMin: 443, PortMax: 443, AppID: "office", AddrPretend: true}},
+			"legacy.example": {{Protocol: "tcp", PortMin: 443, PortMax: 443, AppID: "legacy", AddrPretend: true, EnableTCPPrefL3: true}},
+		},
+	}
+	ctx, gatewayDNS := s.tcpResourceContext(t.Context(), "office.example", 443)
+	if !gatewayDNS || ctx.Value(resolve.ContextKeyResolveHost) != "office.example" {
+		t.Fatal("authorized short-tunnel resource did not delegate DNS to the gateway")
+	}
+	if resource, ok := ctx.Value(resolve.ContextKeyDomainResource).(client.DomainResource); !ok || resource.AppID != "office" {
+		t.Fatal("domain resource selection was lost")
+	}
+	for _, name := range []string{"legacy.example", "unpublished.example"} {
+		if _, enabled := s.tcpResourceContext(t.Context(), name, 443); enabled {
+			t.Fatalf("gateway resolution enabled for %s", name)
+		}
+	}
+	if _, enabled := s.tcpResourceContext(t.Context(), "office.example", 8443); enabled {
+		t.Fatal("gateway resolution enabled for an unpublished port")
+	}
+	s.p.Hosts = map[string][]string{"office.example": {"192.0.2.10"}}
+	if _, enabled := s.tcpResourceContext(t.Context(), "office.example", 443); enabled {
+		t.Fatal("gateway resolution overrode a fixed address")
+	}
+}
 
 func TestOnlyExplicitVPNModesMayExpandCompanyScope(t *testing.T) {
 	var p profile

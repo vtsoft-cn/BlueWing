@@ -5,6 +5,7 @@ import { isIP } from 'net';
 import { domainToASCII } from 'url';
 import { VpnProfile, VpnResources, VpnTarget } from '../../types/corporateVpn';
 import { isValidDomain } from '../../utils/ip';
+import { parseVpnGatewayUrl } from '../../utils/vpnGateway';
 
 export function domain(input: unknown): string {
   if (typeof input !== 'string') throw new Error('域名格式不正确');
@@ -35,7 +36,7 @@ function list(value: unknown, max: number): unknown[] {
     throw new Error('列表格式或大小不正确');
   return value;
 }
-export function targets(value: unknown): VpnTarget[] {
+export function targets(value: unknown, fromGateway = false): VpnTarget[] {
   return list(value, 4096).map((r: any) => {
     if (!r || typeof r !== 'object') throw new Error('公司资源格式不正确');
     const domains = list(r.domains ?? [], 256).map(domain);
@@ -60,6 +61,8 @@ export function targets(value: unknown): VpnTarget[] {
       throw new Error('不支持的资源网络类型');
     return {
       ...(r.guardOnly === true ? { guardOnly: true } : {}),
+      ...(fromGateway && r.gatewayResolves === true && r.network === 'tcp' && domains.length
+        ? { gatewayResolves: true } : {}),
       domains: [...new Set(domains)],
       cidrs: [...new Set(cidrs)],
       ...(ports?.length ? { ports } : {}),
@@ -96,9 +99,11 @@ export function validateProfile(input: unknown): VpnProfile {
       throw new Error('配置文本不正确');
     return v.trim();
   };
-  let host = text(p.gateway?.host, 253).replace(/^\[|\]$/g, '');
+  const address = text(p.gateway?.host, 272);
+  const gatewayUrl = parseVpnGatewayUrl(address, p.protocol);
+  let host = text(gatewayUrl?.host ?? address, 253).replace(/^\[|\]$/g, '');
   if (!isIP(host)) host = domain(host);
-  const port = p.gateway?.port;
+  const port = gatewayUrl?.port ?? p.gateway?.port;
   if (!Number.isInteger(port) || port < 1 || port > 65535)
     throw new Error('网关端口不正确');
   const name = text(p.name, 100);
@@ -118,6 +123,11 @@ export function validateProfile(input: unknown): VpnProfile {
     throw new Error('CA 证书格式不正确');
   if (tls.pinSha256 && !/^[0-9a-fA-F]{64}$/.test(tls.pinSha256))
     throw new Error('证书 SHA256 必须为 64 位十六进制');
+  const tunnelPin = p.protocol === 'atrust' && tls.tunnelPinSha256 !== undefined
+    ? text(tls.tunnelPinSha256, 128)
+    : '';
+  if (tunnelPin && !/^[0-9a-fA-F]{64}$/.test(tunnelPin))
+    throw new Error('aTrust 隧道证书 SHA256 必须为 64 位十六进制');
   const loginDomain = text(p.loginDomain ?? '', 100);
   const authMethod = text(p.authMethod ?? 'auth/psw', 100);
   if (p.diagnosticMode !== undefined && !['off', 'detail', 'full'].includes(p.diagnosticMode))
@@ -165,6 +175,7 @@ export function validateProfile(input: unknown): VpnProfile {
         : {}),
       ...(tls.caPem ? { caPem: tls.caPem } : {}),
       ...(tls.pinSha256 ? { pinSha256: tls.pinSha256.toLowerCase() } : {}),
+      ...(tunnelPin ? { tunnelPinSha256: tunnelPin.toLowerCase() } : {}),
       ...(tls.serverName ? { serverName: domain(tls.serverName) } : {}),
     },
     targets: targets(p.targets ?? []),
@@ -176,7 +187,7 @@ export function validateProfile(input: unknown): VpnProfile {
 }
 export function validateResources(value: any): VpnResources {
   return {
-    targets: targets(value?.targets),
+    targets: targets(value?.targets, true),
     hosts: hosts(value?.hosts),
     dnsServers: list(value?.dnsServers, 16).map((v) => {
       if (typeof v !== 'string' || !isIP(v))

@@ -255,11 +255,11 @@ func (s *Session) continueAuth(step authStep) error {
 		case "auth/authCheck":
 			step, err = s.authCheck()
 		case "auth/sms":
-			step, err = s.completeSMS(step)
+			step, err = s.completeSMS(step, true)
 		case "auth/customSms":
 			step, err = s.completeCustomSMS()
 		case "auth/totp":
-			step, err = s.completeTOTP()
+			step, err = s.completeTOTP(step)
 		case "auth/radius":
 			step, err = s.completeRadius("auth/token")
 		case "auth/challenge":
@@ -283,21 +283,18 @@ func (s *Session) continueAuth(step authStep) error {
 	return fmt.Errorf("authentication chain exceeded %d steps", maxAuthSteps)
 }
 
-func (s *Session) completeSMS(step authStep) (authStep, error) {
+func (s *Session) completeSMS(step authStep, refreshConfig bool) (authStep, error) {
+	if step.SMSMode != smsWithAuthID && step.SMSMode != smsWithoutAuthID {
+		return authStep{}, fmt.Errorf("unknown SMS authentication mode")
+	}
 	if err := bluewing.ConfirmSMS(); err != nil {
 		return authStep{}, err
 	}
-	switch step.SMSMode {
-	case smsWithAuthID:
-		// HITSZ-style gateways refresh the ticket-bearing auth config before
-		// querying the phone number and sending the SMS.
+	if refreshConfig && step.SMSMode == smsWithAuthID {
+		// Gateways with a standalone SMS step can require a fresh ticket before sending.
 		if _, _, err := s.authConfig(true, true); err != nil {
 			return authStep{}, err
 		}
-	case smsWithoutAuthID:
-		// SARI-style gateways refresh auth config after sending the SMS.
-	default:
-		return authStep{}, fmt.Errorf("unknown SMS authentication mode")
 	}
 
 	phoneNumbers, err := s.phoneNumber(step.AuthID)
@@ -311,7 +308,8 @@ func (s *Session) completeSMS(step authStep) (authStep, error) {
 		return authStep{}, err
 	}
 
-	if step.SMSMode == smsWithoutAuthID {
+	if refreshConfig && step.SMSMode == smsWithoutAuthID {
+		// Older standalone SMS flows refresh the ticket after sending.
 		if _, _, err := s.authConfig(true, true); err != nil {
 			return authStep{}, err
 		}

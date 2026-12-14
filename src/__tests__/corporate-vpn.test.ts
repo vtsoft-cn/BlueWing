@@ -364,6 +364,44 @@ test('VPN profiles normalize endpoints and reject URLs, path traversal and broad
     }),
   );
 });
+test('aTrust accepts an HTTPS gateway URL and preserves separate ports for bare hosts', () => {
+  const profile = { ...sample(), protocol: 'atrust' };
+  for (const [host, expectedHost, expectedPort] of [
+    ['https://VPN.EXAMPLE.COM:44333/', 'vpn.example.com', 44333],
+    ['https://vpn.example.com', 'vpn.example.com', 443],
+    ['https://[2001:db8::1]:443', '2001:db8::1', 443],
+    ['vpn.example.com', 'vpn.example.com', 10443],
+  ] as const) {
+    assert.deepEqual(validateProfile({ ...profile, gateway: { host, port: 10443 } }).gateway,
+      { host: expectedHost, port: expectedPort });
+  }
+  for (const host of [
+    'http://vpn.example.com',
+    'https://user:password@vpn.example.com',
+    'https://vpn.example.com/login',
+    'https://vpn.example.com?x=1',
+    'https://vpn.example.com:0',
+    'https://vpn.example.com:65536',
+  ]) {
+    assert.throws(() => validateProfile({ ...profile, gateway: { host, port: 10443 } }));
+  }
+});
+
+test('aTrust tunnel certificate pin is optional, validated and persisted separately', (t) => {
+  const dir = temp(t);
+  const repo = new ProfileRepository(dir);
+  const profile = repo.save({
+    ...sample(),
+    protocol: 'atrust',
+    tls: { pinSha256: 'c'.repeat(64), tunnelPinSha256: ` ${'AB'.repeat(32)} ` },
+  });
+  const reloaded = new ProfileRepository(dir).get(profile.id);
+  assert.equal(reloaded.tls.pinSha256, 'c'.repeat(64));
+  assert.equal(reloaded.tls.tunnelPinSha256, 'ab'.repeat(32));
+  assert.throws(() => validateProfile({ ...profile, tls: { tunnelPinSha256: 'bad' } }), /aTrust 隧道证书 SHA256/);
+  assert.equal(repo.save({ ...profile, tls: { ...profile.tls, tunnelPinSha256: '' } }).tls.tunnelPinSha256, undefined);
+  assert.equal(validateProfile({ ...profile, protocol: 'easyconnect' }).tls.tunnelPinSha256, undefined);
+});
 test('VPN repository persists profiles without arbitrary secret fields and reserves distinct stable ports', (t) => {
   const dir = temp(t),
     repo = new ProfileRepository(dir);
@@ -883,7 +921,7 @@ test('Unavailable system encryption cannot enable password memory', async (t) =>
 test('Automatic pin is persisted before credentials are sent and a changed certificate stops login', async (t) => {
   const dir = temp(t),
     repo = new ProfileRepository(dir),
-    p = repo.save({ ...sample(), tls: { trustMode: 'auto' } }),
+    p = repo.save({ ...sample(), protocol: 'atrust', tls: { trustMode: 'auto' } }),
     core = new FakeCore();
   let certificate = untrustedCertificate();
   const request = core.request.bind(core);
@@ -920,6 +958,10 @@ test('Automatic pin is persisted before credentials are sent and a changed certi
     core.commands.find((c) => c.type === 'connect').profile.tls.pinSha256,
     certificate.fingerprint,
   );
+  const tunnelTrustDir = core.commands.find((c) => c.type === 'connect').profile.tls.tunnelTrustDir;
+  assert.equal(path.dirname(tunnelTrustDir), path.join(dir, 'vpn-tunnel-trust'));
+  assert.match(path.basename(tunnelTrustDir), /^[0-9a-f]{64}$/);
+  assert.equal(Object.hasOwn(repo.get(p.id).tls, 'tunnelTrustDir'), false);
   await manager.disconnect();
   certificate = { ...certificate, fingerprint: 'b'.repeat(64) };
   await assert.rejects(

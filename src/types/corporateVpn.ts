@@ -2,6 +2,7 @@ export type VpnProtocol = 'easyconnect' | 'atrust' | 'softether';
 export type VpnOutlet = 'direct' | 'proxy' | 'vpn';
 export interface VpnTarget {
   guardOnly?: boolean;
+  gatewayResolves?: boolean;
   domains: string[];
   cidrs: string[];
   ports?: string[];
@@ -27,6 +28,7 @@ export interface VpnProfile {
   tls: {
     caPem?: string;
     pinSha256?: string;
+    tunnelPinSha256?: string;
     serverName?: string;
     trustMode?: 'auto' | 'strict';
     autoTrustAnchor?: 'system' | 'pin';
@@ -63,7 +65,7 @@ export interface VpnChallenge {
   id: string;
   generation: number;
   profileId: string;
-  kind: 'otp' | 'sms' | 'image' | 'structured' | 'confirm-sms';
+  kind: 'otp' | 'otp-or-sms' | 'sms' | 'image' | 'structured' | 'confirm-sms';
   title: string;
   expiresAt: number;
   imageBase64?: string;
@@ -110,6 +112,7 @@ export interface VpnRuntimeProfile {
   routePath: string;
   guardPath: string;
   dnsPath: string;
+  gatewayDnsPath?: string;
   internetPath?: string;
   internetDnsPath?: string;
   discoveredGuardPath?: string;

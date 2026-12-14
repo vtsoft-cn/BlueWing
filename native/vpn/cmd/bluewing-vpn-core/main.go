@@ -20,6 +20,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/mythologyli/zju-connect/client"
@@ -36,14 +37,15 @@ import (
 const protocolVersion = 1
 const maxFrame = 4 * 1024 * 1024
 
-var buildRevision = "5d7f5b11fcf231f72a0ec0d888bf0f2eadcce1da+bluewing.10-publish-security"
+var buildRevision = "5d7f5b11fcf231f72a0ec0d888bf0f2eadcce1da+bluewing.17"
 
 type target struct {
-	GuardOnly bool     `json:"guardOnly,omitempty"`
-	Domains   []string `json:"domains"`
-	CIDRs     []string `json:"cidrs"`
-	Ports     []string `json:"ports,omitempty"`
-	Network   string   `json:"network,omitempty"`
+	GuardOnly       bool     `json:"guardOnly,omitempty"`
+	GatewayResolves bool     `json:"gatewayResolves,omitempty"`
+	Domains         []string `json:"domains"`
+	CIDRs           []string `json:"cidrs"`
+	Ports           []string `json:"ports,omitempty"`
+	Network         string   `json:"network,omitempty"`
 }
 type resources struct {
 	Targets    []target            `json:"targets"`
@@ -343,9 +345,9 @@ func (c *controller) setup(s *session, password, sessionData string) (res resour
 	s.lifeMu.Lock()
 	s.stack, err = gvisor.NewStack(s.c)
 	if err == nil {
-		s.stack.SetFailureHandler(func() {
+		s.stack.SetFailureHandler(func(operation string, err error) {
 			if s.ctx.Err() == nil {
-				c.fail(s, "VPN_TRANSPORT_DOWN")
+				c.fail(s, "VPN_TRANSPORT_DOWN", transportFailure(operation, err))
 			}
 		})
 	}
@@ -412,7 +414,7 @@ func (c *controller) connect(cmd command) {
 		go func() {
 			defer func() {
 				if recover() != nil && s.ctx.Err() == nil {
-					c.fail(s, "VPN_TRANSPORT_DOWN")
+					c.fail(s, "VPN_TRANSPORT_DOWN", errors.New("VPN receive loop failed unexpectedly"))
 				}
 			}()
 			s.stack.Run()
@@ -424,6 +426,29 @@ func (c *controller) connect(cmd command) {
 		c.emit(event{Type: "tunnelReady", Generation: s.gen, ProfileID: s.p.ID})
 	}()
 }
+
+// Keep the failure category and socket code without copying upstream messages.
+func transportFailure(operation string, err error) error {
+	var networkError net.Error
+	var socketError syscall.Errno
+	var reason string
+	switch {
+	case errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF):
+		reason = "remote stream ended"
+	case errors.Is(err, net.ErrClosed):
+		reason = "connection closed"
+	case errors.Is(err, io.ErrShortBuffer):
+		reason = "packet exceeds receive buffer"
+	case errors.As(err, &networkError) && networkError.Timeout():
+		reason = "timed out"
+	case errors.As(err, &socketError):
+		reason = fmt.Sprintf("socket error %d", socketError)
+	default:
+		reason = "provider I/O error"
+	}
+	return fmt.Errorf("%s failed: %s", operation, reason)
+}
+
 func (c *controller) configureDiagnostics(s *session) {
 	var trace func(map[string]any)
 	if s.p.DiagnosticMode == "full" || s.p.DiagnosticMode == "detail" {
@@ -510,9 +535,14 @@ func extractResources(v client.Client) (resources, error) {
 	if err != nil {
 		return res, err
 	}
+	_, aTrust := v.(*atrust.Client)
 	for d, entries := range domains {
 		for _, r := range entries {
-			res.Targets = append(res.Targets, resourceTarget([]string{strings.TrimPrefix(d, "*.")}, nil, r.PortMin, r.PortMax, r.Protocol)...)
+			targets := resourceTarget([]string{strings.TrimPrefix(d, "*.")}, nil, r.PortMin, r.PortMax, r.Protocol)
+			for i := range targets {
+				targets[i].GatewayResolves = aTrust && targets[i].Network == "tcp" && gatewayResolvesATrustDomain(r)
+			}
+			res.Targets = append(res.Targets, targets...)
 		}
 	}
 	entries, err := v.DNSResource()

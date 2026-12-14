@@ -45,7 +45,7 @@ const MTU uint32 = 1400
 const maxInboundPacketSize = 1500
 
 type Endpoint struct {
-	onFailure func()
+	onFailure func(operation string, err error)
 	client    clientpkg.Client
 
 	l3Conn io.ReadWriteCloser
@@ -107,13 +107,13 @@ func (ep *Endpoint) WritePackets(list stack.PacketBufferList) (int, tcpip.Error)
 		if ep.l3Conn != nil {
 			n, err := ep.l3Conn.Write(buf)
 			if err != nil {
-				if ep.onFailure != nil {
-					go ep.onFailure()
-					return 0, &tcpip.ErrAborted{}
-				}
 				if errors.Is(err, clientpkg.ErrResourceNotFound) {
 					log.Printf("%v", err)
 					continue
+				}
+				if ep.onFailure != nil {
+					go ep.onFailure("VPN packet write", err)
+					return 0, &tcpip.ErrAborted{}
 				}
 
 				// Server-initiated SHUTDOWN: known terminal state from
@@ -259,9 +259,12 @@ func (s *Stack) Run() {
 		if err != nil {
 			if hook_func.IsTerminal() {
 				return
-			} else {
-				panic(err)
 			}
+			if s.endpoint.onFailure != nil {
+				s.endpoint.onFailure("VPN packet read", err)
+				return
+			}
+			panic(err)
 		}
 		log.DebugPrintf("Recv: read %d bytes", n)
 		log.DebugDumpHex(buf[:n])
@@ -308,4 +311,4 @@ func (s *Stack) Close() {
 	}
 	s.gvisorStack.Close()
 }
-func (s *Stack) SetFailureHandler(f func()) { s.endpoint.onFailure = f }
+func (s *Stack) SetFailureHandler(f func(string, error)) { s.endpoint.onFailure = f }

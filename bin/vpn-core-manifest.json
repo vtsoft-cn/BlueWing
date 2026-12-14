@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "name": "bluewing-vpn-core",
-  "revision": "5d7f5b11fcf231f72a0ec0d888bf0f2eadcce1da+bluewing.10-publish-security",
+  "revision": "5d7f5b11fcf231f72a0ec0d888bf0f2eadcce1da+bluewing.17",
   "controlProtocol": 1,
   "upstream": {
     "repository": "https://github.com/Mythologyli/zju-connect",
@@ -19,9 +19,9 @@
       "source": "client/softether"
     }
   ],
-  "sourceSha256": "569f62d2173148856c4d92df7f00d684e819923774297879745dca700e53308f",
-  "sha256": "59a6e4b3fec91a7725ac5f371d4c6af92563fec7bc98c0c1cdfccc69c38d47bd",
-  "sourceArchiveSha256": "e15226c3b2736b6440f1dce3c29f919d04abe783c32060eab4c0a7f9556187cd",
+  "sourceSha256": "84ec7fc438c8869b47aacf1b63955ce403cf6e69e26a3368b56bfafd03a26783",
+  "sha256": "7a36b8417970a5120641d7d60cc92df2a73d9d7c2fbbfa729dc1deea61250462",
+  "sourceArchiveSha256": "7904be4c3b94978e11116395b6d1187f503bda1db64f65903a826695691c67ad",
   "protocols": [
     "easyconnect",
     "atrust",
@@ -38,6 +38,7 @@
       "auth/psw",
       "auth/smsCheckCode",
       "otp",
+      "otp-or-sms",
       "image"
     ],
     "softether": [

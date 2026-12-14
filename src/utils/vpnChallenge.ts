@@ -1,3 +1,5 @@
+export const SWITCH_TO_SMS = 'switch-to-sms';
+
 /** aTrust expects original image coordinates together with natural image dimensions. */
 export function captchaAnswer(
   points: Array<{ x: number; y: number }>,

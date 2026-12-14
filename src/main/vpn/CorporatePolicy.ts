@@ -175,7 +175,7 @@ export class CorporatePolicy {
     for (const id of this.activeIds) if (!ids.has(id)) this.activeIds.delete(id);
     // A running core may still watch a removed profile until its next reload.
     for (const old of this.current.profiles.filter(r => !ids.has(r.profile.id)))
-      for (const file of [old.routePath, old.guardPath, old.dnsPath, old.internetPath, old.internetDnsPath, old.discoveredGuardPath])
+      for (const file of [old.routePath, old.guardPath, old.dnsPath, old.gatewayDnsPath, old.internetPath, old.internetDnsPath, old.discoveredGuardPath])
         if (file) this.publish(file, { version: 3, rules: [] });
     const ordered = orderedVpnProfiles(profiles);
     const internetOwner = ordered.find(p => this.activeIds.has(p.id))?.id;
@@ -237,6 +237,19 @@ export class CorporatePolicy {
         internetPath = path.join(folder, 'internet-active.json'),
         internetDnsPath = path.join(folder, 'internet-dns-active.json'),
         discoveredGuardPath = path.join(folder, 'discovered-guard.json');
+      const gatewayDnsPath = profile.protocol === 'atrust' ? path.join(folder, 'gateway-dns.json') : undefined;
+      if (gatewayDnsPath) {
+        const eligible = [...new Set((res?.targets ?? []).filter(t => t.gatewayResolves && !t.guardOnly).flatMap(t => t.domains))];
+        const needsAddress = [...new Set((res?.targets ?? []).filter(t => !t.gatewayResolves || t.guardOnly).flatMap(t => t.domains))];
+        const fixed = Object.keys({ ...res?.hosts, ...profile.hosts });
+        this.publish(gatewayDnsPath, { version: 3, rules: eligible.length && this.activeIds.has(profile.id) ? [{
+          type: 'logical', mode: 'and', rules: [
+            { domain_suffix: eligible },
+            ...(needsAddress.length ? [{ domain_suffix: needsAddress, invert: true }] : []),
+            ...(fixed.length ? [{ domain: fixed, invert: true }] : []),
+          ],
+        }] : [] });
+      }
       this.publish(discoveredGuardPath, sourceRules(
         protectedNow && profile.autoDiscoverPrivate !== false && (profile.trafficMode || 'split') === 'split'
           ? this.discovery.targets(profile) : []));
@@ -295,6 +308,7 @@ export class CorporatePolicy {
         routePath,
         guardPath,
         dnsPath,
+        ...(gatewayDnsPath ? { gatewayDnsPath } : {}),
         internetPath,
         internetDnsPath,
         discoveredGuardPath,

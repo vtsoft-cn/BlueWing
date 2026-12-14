@@ -4,11 +4,12 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
-	"github.com/mythologyli/zju-connect/internal/bluewing"
+	"fmt"
 	"io"
 	"net"
 
 	"github.com/mythologyli/zju-connect/client"
+	"github.com/mythologyli/zju-connect/internal/bluewing"
 )
 
 func tlsConfig(config *tls.Config, keyLogWriter io.Writer) *tls.Config {
@@ -50,13 +51,18 @@ func dialTLSContext(ctx context.Context, dialer client.UnderlayDialer, network, 
 			config.ServerName = host
 		}
 	}
+	var verifyPeer func(tls.ConnectionState) error
 	if bluewing.Enabled() {
-		config = bluewing.TLS(address)
+		config, verifyPeer = bluewing.ATrustTunnelTLS(address)
 	}
 	tlsConn := tls.Client(rawConn, config)
-	if err := tlsConn.HandshakeContext(ctx); err != nil {
+	err = tlsConn.HandshakeContext(ctx)
+	if err == nil && verifyPeer != nil {
+		err = verifyPeer(tlsConn.ConnectionState())
+	}
+	if err != nil {
 		_ = rawConn.Close()
-		return nil, err
+		return nil, fmt.Errorf("aTrust tunnel TLS failed for %s: %w", address, err)
 	}
 	return tlsConn, nil
 }

@@ -121,7 +121,19 @@ connect:async(id,password)=>{if(!password&&!passwords[id])throw new Error('fixtu
 disconnect:async(id)=>{disconnectCalls.push(id||'all');if(states){for(const key of Object.keys(states))if(!id||key===id)states[key]={...states[key],state:'idle',generation:states[key].generation+1,challenge:undefined,trafficProtected:false};emit({});}else emit({state:'idle',generation:state.generation+1,challenge:undefined,preparingRouting:false,trafficProtected:false,error:undefined,errorDetail:undefined});},
 discover:async(id)=>{const methods=[{authName:'企业认证',authType:'auth/psw',loginDomain:'custom0001',supported:true},{authName:'本地密码认证',authType:'auth/psw',loginDomain:'local',supported:true}];profiles=profiles.map(p=>p.id===id?{...p,authChoices:methods}:p);emit({});return methods;},
 certificate:async()=>({fingerprint:'a'.repeat(64),subject:'Fixture Certificate',issuer:'Fixture CA',validTo:'2027-01-01',chainTrusted:!state.error,trustIssues:state.error?['UNTRUSTED_AUTHORITY','NAME_MISMATCH']:[]}),
-respond:async(id,generation,value,profileId)=>{if(id.startsWith('otp-')&&value!=='123456')throw new Error('fixture OTP mismatch');if(id==='points-fixture'){const p=JSON.parse(value);if(p.width!==1||p.height!==1||!Array.isArray(p.coordinates)||p.coordinates.length!==1)throw new Error('fixture captcha mismatch');}emit({state:'connected',...(states?{profileId}:{}),challenge:undefined,resources:{targets:[{domains:['docs.corp.example'],cidrs:[],ports:['443'],network:'tcp'}],hosts:{},dnsServers:['10.20.0.53']}});},
+respond:async(id,generation,value,profileId)=>{
+  if(id==='fixture-sms-choice' || id==='fixture-sms-confirm'){
+    const expected=id==='fixture-sms-choice'?'switch-to-sms':'confirm';
+    if(state.challenge?.id!==id || state.challenge.generation!==generation || value!==expected)throw new Error('fixture SMS step mismatch');
+    const confirming=id==='fixture-sms-choice';
+    emit({challenge:{...state.challenge,id:confirming?'fixture-sms-confirm':'fixture-sms-code',kind:confirming?'confirm-sms':'sms',title:confirming?'确认发送短信验证码':'请输入短信验证码'}});
+    return;
+  }
+  if(id==='fixture-sms-code'&&value!=='654321')throw new Error('fixture SMS code mismatch');
+  if(id.startsWith('otp-')&&value!=='123456')throw new Error('fixture OTP mismatch');
+  if(id==='points-fixture'){const p=JSON.parse(value);if(p.width!==1||p.height!==1||!Array.isArray(p.coordinates)||p.coordinates.length!==1)throw new Error('fixture captcha mismatch');}
+  emit({state:'connected',...(states?{profileId}:{}),challenge:undefined,resources:{targets:[{domains:['docs.corp.example'],cidrs:[],ports:['443'],network:'tcp'}],hosts:{},dnsServers:['10.20.0.53']}});
+},
 savePassword:async(id,password,remember)=>{profiles=profiles.map(p=>p.id===id?{...p,rememberPassword:remember}:p);if(remember&&password)passwords[id]=password;if(!remember)delete passwords[id];emit({});},
 clearCredentials:async(id)=>{delete passwords[id];emit({});},openDiagnostics:async()=>{},clearDiagnostics:async()=>{},clearDiscoveredTargets:async(id)=>{delete discoveredTargets[id];emit({});},apply:async()=>true,onState:callback=>{listeners.add(callback);return()=>listeners.delete(callback);}
 }});
@@ -226,17 +238,25 @@ app.whenReady().then(async()=>{
  await textClick('新增接入');await wait('!!document.querySelector(".vpn-type-picker")');await sleep(380);
  assert.equal(await js('document.querySelector(".vpn-type-disclosure").getAttribute("aria-expanded")'),'false');
  await js('Array.from(document.querySelectorAll(".vpn-provider-option")).find(b=>b.textContent.includes("aTrust")).click()');await wait('!!document.querySelector("[data-vpn-editor]")');
- await input('配置名称','测试接入');await input('网关地址','new.example.com');await input('登录账号','fixture-user');await capture('vpn-access-editor');
+ await input('配置名称','测试接入');await input('网关地址','https://new.example.com:44333/');await input('登录账号','fixture-user');await capture('vpn-access-editor');
+ await click('#vpn-tab-advanced');await input('aTrust 隧道证书 SHA256','b'.repeat(64));await click('#vpn-tab-connection');
  await js('document.querySelector(".vpn-editor-footer button[type=submit]").focus();document.dispatchEvent(new KeyboardEvent("keydown",{key:"Tab",bubbles:true,cancelable:true}))');
  assert.equal(await js('document.activeElement.getAttribute("aria-label")'),'关闭接入设置');
- await textClick('保存并获取认证方式');await wait('!!document.querySelector("button[aria-label=网关认证方式]")');
  await textClick('保存配置');await wait('!document.querySelector("[data-vpn-editor]")');assert.equal(await js('document.querySelector(".vpn-connection-title").textContent.includes("测试接入")'),true);
  assert.equal(await js('window.electronAPI.corporateVpn.snapshot().then(s=>s.profiles.length)'),3);
+ await wait('document.querySelectorAll(".vpn-auth-choice").length === 2');
+ assert.deepEqual(await js('window.electronAPI.corporateVpn.snapshot().then(s=>s.profiles.find(p=>p.name==="测试接入").gateway)'),{host:'new.example.com',port:44333});
+ assert.equal(await js('window.electronAPI.corporateVpn.snapshot().then(s=>s.profiles.find(p=>p.name==="测试接入").tls.tunnelPinSha256)'),'b'.repeat(64));
+ assert.equal(await js('document.querySelectorAll(".vpn-auth-choice[aria-pressed=true]").length'),0);
  await click('[aria-label="编辑接入配置"]');await textClick('获取认证方式');await wait('!!document.querySelector("button[aria-label=网关认证方式]")');
  await click('#vpn-tab-advanced');await textClick('读取证书');await wait('document.body.innerText.includes("系统信任链校验通过")');
  await click('#vpn-tab-connection');await input('配置名称','未保存的修改');await js('document.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true}))');
  await wait('document.body.innerText.includes("有未保存的修改")');await textClick('放弃修改');await wait('!document.querySelector("[data-vpn-editor]")');
  assert.equal(await js('document.querySelector(".vpn-connection-title").textContent.includes("测试接入")'),true);
+ await input('网站地址','https://tool.corp.example:8443/start');await textClick('加入 VPN');
+ await wait('document.body.innerText.includes("已有 VPN 规则 · 用户自定义")');
+ assert.deepEqual(await js('window.electronAPI.corporateVpn.snapshot().then(s=>s.profiles.find(p=>p.name==="测试接入").targets.find(t=>t.domains.includes("tool.corp.example")).ports)'),['8443']);
+ assert.equal(await js('document.querySelector(".vpn-website-route button").disabled'),true);await input('网站地址','');
  await click('[aria-label="删除VPN 账号 测试接入"]');await textClick('确定');await wait('!document.querySelector("[role=alertdialog]")');
  assert.equal(await js('window.electronAPI.corporateVpn.snapshot().then(s=>s.profiles.length)'),2);
  w.webContents.send('fixture:profiles',[]);await wait('document.body.innerText.includes("添加你的第一个 VPN 接入")');await capture('vpn-access-empty');
@@ -269,6 +289,7 @@ app.whenReady().then(async()=>{
  await wait('document.body.innerText.includes("可能使用了自签名证书")');assert.equal(await js('document.querySelector("#vpn-tab-advanced").getAttribute("aria-selected")'),'true');await capture('vpn-access-certificate');
  await click('[aria-label="关闭接入设置"]');await wait('!document.querySelector("[data-vpn-editor]")');
  await textClick('连接 VPN');await wait('!!document.querySelector("input[aria-label=验证码]")');await capture('vpn-access-otp');
+ assert.equal(await js('Array.from(document.querySelectorAll(".vpn-auth-dialog button")).some(b=>b.textContent.trim()==="切换到短信认证")'),false);
  await input('验证码','123456');const firstChallenge=await js('window.electronAPI.corporateVpn.snapshot().then(s=>s.state.challenge)');
  await textClick('稍后填写');await wait('document.querySelector(".vpn-auth-dialog").getClientRects().length===0');
  assert.equal(await js('window.electronAPI.corporateVpn.snapshot().then(s=>s.state.state)'),'waiting_user');
@@ -319,7 +340,19 @@ app.whenReady().then(async()=>{
  const baseFixture=require('./fixture.json')[0];
  w.webContents.send('fixture:profiles', [{...baseFixture,id:'fixture-atrust',name:'aTrust 办公',protocol:'atrust',loginDomain:'local',authName:'本地密码认证'},{...baseFixture,id:'fixture-other',name:'另一个接入'}]);
  await wait('document.querySelector(".vpn-connection-title")?.textContent.includes("aTrust 办公")');
- await textClick('获取登录方式');await wait('document.querySelectorAll(".vpn-auth-choice").length===2');
+ await wait('document.querySelectorAll(".vpn-auth-choice").length===2');
+ await textClick('刷新入口');
+ await wait('Array.from(document.querySelectorAll("button")).some(b=>!b.disabled&&b.textContent.trim()==="刷新入口")');
+ w.webContents.send('fixture:state',{state:'waiting_user',profileId:'fixture-atrust',generation:21,challenge:{id:'fixture-sms-choice',profileId:'fixture-atrust',generation:21,kind:'otp-or-sms',title:'请输入 TOTP 动态口令',expiresAt:Date.now()+120000}});
+ await wait('document.querySelector(".vpn-auth-dialog")?.textContent.includes("切换到短信认证")');
+ await input('验证码','discarded-token');await textClick('切换到短信认证');
+ await wait('document.querySelector(".vpn-auth-dialog")?.textContent.includes("确认发送短信验证码")');
+ assert.equal(await js('document.querySelector(".vpn-auth-dialog input[aria-label=验证码]")'),null);
+ await textClick('发送短信');await wait('document.querySelector(".vpn-auth-dialog")?.textContent.includes("请输入短信验证码")');
+ assert.equal(await js('document.querySelector(".vpn-auth-dialog input[aria-label=验证码]").value'),'');
+ await input('验证码','654321');await textClick('提交验证码');await wait('!document.querySelector(".vpn-auth-dialog")');
+ await textClick('断开连接');
+ await wait('window.electronAPI.corporateVpn.snapshot().then(s=>s.state.state==="idle")');
  assert.equal(await js('document.querySelector(".vpn-auth-choice[aria-pressed=true]").textContent.includes("本地密码认证")'),true);
  await js('document.querySelectorAll(".vpn-auth-choice")[0].click()');await wait('document.querySelector(".vpn-auth-choice[aria-pressed=true]").textContent.includes("企业认证")');
  assert.equal(await js('window.electronAPI.corporateVpn.snapshot().then(s=>s.profiles.find(p=>p.id==="fixture-atrust").loginDomain)'), 'custom0001');
@@ -407,7 +440,7 @@ app.whenReady().then(async()=>{
  await textClick('确认断开全部');await wait('document.querySelector(".vpn-multi-summary strong")?.textContent==="0"');
  assert.deepEqual(await js('window.electronAPI.corporateVpn.snapshot().then(s=>s.fixtureDisconnectCalls)'), ['multi-b','all']);
  assert.deepEqual(errors,[]);
- const report={renderer:'Electron',noNodeDashboard:true,directModeDashboard:true,light:true,dark:true,compact980:true,noHorizontalOverflow:true,connectVisibleAt780:true,applicationProxy:true,proxyPortUpdates:true,proxyAddressCopy:true,proxyPortCopy:true,proxyStatusAndAuth:true,proxyCopyFailure:true,search:true,editorTabs:true,preserveResourcePorts:true,advancedRoutingShortcut:true,customRoutingSaved:true,customRoutingScoped:true,routingPriorityVisible:true,createAtrust:true,saveAndDiscover:true,authDiscovery:true,certificate:true,certificateErrorShortcut:true,passwordSavedBeforeLogin:true,explicitPasswordSave:true,editorPasswordSave:true,fixtureEncryptionAvailable:true,discardUnsaved:true,deleteProfile:true,keyboardFocusTrap:true,emptyState:true,manualOTP:true,challengeHideResume:true,challengeEscapeResume:true,challengeNewRoundReset:true,challengeExpiredSubmitBlocked:true,connectedReadOnlyView:true,atrustClickCaptcha:true,passwordCleared:true,errors};
+ const report={renderer:'Electron',noNodeDashboard:true,directModeDashboard:true,light:true,dark:true,compact980:true,noHorizontalOverflow:true,connectVisibleAt780:true,applicationProxy:true,proxyPortUpdates:true,proxyAddressCopy:true,proxyPortCopy:true,proxyStatusAndAuth:true,proxyCopyFailure:true,search:true,editorTabs:true,preserveResourcePorts:true,advancedRoutingShortcut:true,customRoutingSaved:true,customRoutingScoped:true,routingPriorityVisible:true,createAtrust:true,httpsGatewayUrl:true,autoDiscoverOnSave:true,authDiscovery:true,certificate:true,certificateErrorShortcut:true,passwordSavedBeforeLogin:true,explicitPasswordSave:true,editorPasswordSave:true,fixtureEncryptionAvailable:true,discardUnsaved:true,deleteProfile:true,keyboardFocusTrap:true,emptyState:true,manualOTP:true,challengeHideResume:true,challengeEscapeResume:true,challengeNewRoundReset:true,challengeExpiredSubmitBlocked:true,connectedReadOnlyView:true,atrustClickCaptcha:true,passwordCleared:true,errors};
  Object.assign(report,{automaticPrivateDiscoveryDefault:true,automaticDiscoveryOptOutPersisted:true,learnedEndpointVisible:true,learnedClearReadOnly:true,learnedClearScoped:true,independentColumnScroll:true,fixedPageHeader:true,fixedListSearch:true,keyboardColumnScroll:true,profileSwitchResetsDetails:true,compactScroll980:true});
  Object.assign(report,{inactiveVpnUsesNormalRouting:true,failedVpnGuardCanBeReleased:true});
  Object.assign(report,{multipleConnections:true,scopedDisconnect:true,independentMFA:true,priorityEditableForInactivePeer:true,disconnectAll:true,disconnectAllConfirmation:true,disconnectAllCancel:true,disconnectAllEscape:true,disconnectAllConnectionList:true});

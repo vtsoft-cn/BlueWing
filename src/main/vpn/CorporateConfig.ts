@@ -42,7 +42,7 @@ export function applyCorporateConfig(
       ),
   );
   config.dns.servers = (config.dns.servers || []).filter(
-    (r: any) => !r.tag?.startsWith('corp-dns-'),
+    (r: any) => !r.tag?.startsWith('corp-dns-') && r.tag !== 'corp-gateway-fakeip',
   );
   config.dns.rules = (config.dns.rules || []).filter(
     (r: any) => !r.server?.startsWith('corp-dns-') && !managedRule(r),
@@ -57,6 +57,15 @@ export function applyCorporateConfig(
   const managedRules: any[] = [], probes: any[] = [], packetDiscovery: any[] = [], companyDNS: any[] = [],
     dnsRules: any[] = [], internetRules: any[] = [], internetFallback: any[] = [], internetDNS: any[] = [], discoveryRules: any[] = [], discoveryGuards: any[] = [];
   const publicProxy = config.outbounds.find((o: any) => o.tag === 'proxy');
+  const tunTags = config.inbounds.filter((inbound: any) => inbound.type === 'tun').map((inbound: any) => inbound.tag);
+  let gatewayDNS: string | undefined;
+  if (tunTags.length && runtime.profiles.some(r => r.gatewayDnsPath)) {
+    gatewayDNS = config.dns.servers.find((server: any) => server.type === 'fakeip' && server.inet4_range)?.tag;
+    if (!gatewayDNS) {
+      gatewayDNS = 'corp-gateway-fakeip';
+      config.dns.servers.push({ type: 'fakeip', tag: gatewayDNS, inet4_range: '198.18.0.0/15' });
+    }
+  }
   if (runtime.privateProxy) {
     const proxy = runtime.privateProxy;
     config.outbounds.push({ type: 'socks', tag: 'corp-private-out', server: '127.0.0.1', server_port: proxy.port, version: '5', username: proxy.user, password: proxy.password, network: 'tcp', connect_timeout: '20s' });
@@ -143,6 +152,13 @@ export function applyCorporateConfig(
     // Preserve ownership at this priority even while this company is reconnecting.
     // Never leak an established company's failed target into a lower-priority VPN.
     managedRules.push({ rule_set: [`corp-guard-${id}`], action: 'reject' });
+    if (gatewayDNS && r.gatewayDnsPath) {
+      config.route.rule_set.push({ type: 'local', tag: `corp-gateway-dns-${id}`, format: 'source', path: r.gatewayDnsPath.replace(/\\/g, '/') });
+      dnsRules.push({
+        inbound: tunTags, query_type: ['A'], rule_set: [`corp-gateway-dns-${id}`],
+        action: 'route', server: gatewayDNS, rewrite_ttl: 30,
+      });
+    }
     dnsRules.push({
       rule_set: [`corp-dns-${id}`],
       action: 'route',

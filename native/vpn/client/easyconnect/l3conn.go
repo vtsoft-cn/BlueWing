@@ -23,22 +23,23 @@ type L3Conn struct {
 func (c *L3Conn) Read(p []byte) (n int, err error) {
 	c.recvLock.Lock()
 	defer c.recvLock.Unlock()
-	for n, err = c.recvConn.Read(p); err != nil && c.recvErrCount < 5; {
+	for {
+		n, err = c.recvConn.Read(p)
+		if err == nil || c.recvErrCount >= 5 {
+			return n, err
+		}
 
 		log.Printf("Error occurred while receiving, retrying: %v", err)
 
 		// Do handshake again and create a new recvConn
 		_ = c.recvConn.Close()
-		c.recvConn, err = c.easyConnectClient.RecvConn()
+		conn, err := c.easyConnectClient.RecvConn()
 		if err != nil {
 			return 0, err
 		}
+		c.recvConn = &ipv4Stream{ReadCloser: conn}
 		c.recvErrCount++
-		if c.recvErrCount >= 5 {
-			return 0, err
-		}
 	}
-	return
 }
 
 // try best to write, if return err!=nil, please panic
@@ -86,10 +87,12 @@ func (c *Client) NewL3Conn() (io.ReadWriteCloser, error) {
 		return nil, err
 	}
 
-	conn.recvConn, err = c.RecvConn()
+	recvConn, err := c.RecvConn()
 	if err != nil {
+		_ = conn.sendConn.Close()
 		log.Printf("Error occurred while creating recvConn: %v", err)
 		return nil, err
 	}
+	conn.recvConn = &ipv4Stream{ReadCloser: recvConn}
 	return conn, nil
 }

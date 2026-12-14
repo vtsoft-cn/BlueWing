@@ -1016,6 +1016,24 @@ textarea.vpn-input {
   font-size: 12px;
   margin-top: 4px;
 }
+.vpn-website-route {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px 10px;
+  padding: 12px 20px 4px;
+}
+.vpn-website-route > label,
+.vpn-website-route > p {
+  grid-column: 1 / -1;
+}
+.vpn-website-route > label {
+  font-size: 12px;
+  font-weight: 600;
+}
+.vpn-website-route > input {
+  min-width: 0;
+}
 .vpn-detail-tabs > button {
   display: flex;
   align-items: center;

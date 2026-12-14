@@ -20,13 +20,27 @@ type tokenResponse struct {
 	Data    authStepData `json:"data"`
 }
 
-func (s *Session) completeTOTP() (authStep, error) {
+func (s *Session) completeTOTP(step authStep) (authStep, error) {
 	token := ""
 	if s.totpSecret != "" {
 		var err error
 		token, err = totp.GenerateCode(s.totpSecret, time.Now())
 		if err != nil {
 			return authStep{}, fmt.Errorf("generate TOTP token: %w", err)
+		}
+	} else if bluewing.Enabled() {
+		kind := "otp"
+		if step.SMSAlternative != nil {
+			kind = bluewing.OTPOrSMS
+		}
+		var err error
+		token, err = bluewing.Request(kind, "请输入 TOTP 动态口令", nil)
+		if err != nil {
+			return authStep{}, err
+		}
+		if token == bluewing.SwitchToSMS && step.SMSAlternative != nil {
+			// Keep the gateway's current authentication session and the offered SMS method.
+			return s.completeSMS(*step.SMSAlternative, false)
 		}
 	} else {
 		log.Print("Please enter the TOTP token: ")

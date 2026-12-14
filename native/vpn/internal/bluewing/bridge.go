@@ -18,10 +18,18 @@ import (
 )
 
 type Prompt func(kind, title string, image []byte) (string, error)
+
+const (
+	OTPOrSMS    = "otp-or-sms"
+	SwitchToSMS = "switch-to-sms"
+)
+
 type Policy struct {
-	CAPEM      string `json:"caPem"`
-	Pin        string `json:"pinSha256"`
-	ServerName string `json:"serverName"`
+	CAPEM          string `json:"caPem"`
+	Pin            string `json:"pinSha256"`
+	TunnelPin      string `json:"tunnelPinSha256"`
+	ServerName     string `json:"serverName"`
+	TunnelTrustDir string `json:"tunnelTrustDir"`
 }
 
 var mu sync.RWMutex
@@ -60,7 +68,11 @@ func Scan(kind string, value *string) (int, error) {
 	if !Enabled() {
 		return fmt.Scanln(value)
 	}
-	v, e := Request(kind, "请输入验证码", nil)
+	title := "请输入验证码"
+	if kind == "sms" {
+		title = "请输入短信验证码"
+	}
+	v, e := Request(kind, title, nil)
 	if e != nil {
 		return 0, e
 	}
@@ -104,6 +116,10 @@ func TLS(host string) *tls.Config {
 	mu.RLock()
 	p := policy
 	mu.RUnlock()
+	return tlsForPolicy(host, p)
+}
+
+func tlsForPolicy(host string, p Policy) *tls.Config {
 	if h, _, e := net.SplitHostPort(host); e == nil {
 		host = h
 	}

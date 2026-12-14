@@ -222,7 +222,17 @@ func (c *controller) serveSOCKS(ep *endpoint, conn net.Conn) {
 	defer cancel()
 	ip := net.ParseIP(host)
 	name := normalizeHost(host)
-	if ip == nil {
+	if ip != nil {
+		s.leaseMu.RLock()
+		lease := s.leases[ip.String()]
+		s.leaseMu.RUnlock()
+		if lease.expires.After(time.Now()) {
+			name = lease.domain
+		}
+	}
+	ctx, gatewayResolves := s.tcpResourceContext(ctx, name, port)
+	deferDNS := ip == nil && !automatic && gatewayResolves
+	if ip == nil && !deferDNS {
 		if automatic {
 			ip, e = s.resolvePrivate(ctx, name, port)
 		} else {
@@ -232,15 +242,8 @@ func (c *controller) serveSOCKS(ep *endpoint, conn net.Conn) {
 			reject()
 			return
 		}
-	} else {
-		s.leaseMu.RLock()
-		lease := s.leases[ip.String()]
-		s.leaseMu.RUnlock()
-		if lease.expires.After(time.Now()) {
-			name = lease.domain
-		}
 	}
-	if ip.To4() == nil {
+	if !deferDNS && ip.To4() == nil {
 		reject()
 		return
 	}
@@ -251,15 +254,6 @@ func (c *controller) serveSOCKS(ep *endpoint, conn net.Conn) {
 		if !allowed {
 			reject()
 			return
-		}
-	}
-	ctx = context.WithValue(ctx, resolve.ContextKeyResolveHost, name)
-	for domain, rs := range s.domainResources {
-		if domainMatch(name, domain) {
-			if res, ok := client.MatchDomainResource(rs, "tcp", port); ok {
-				ctx = context.WithValue(ctx, resolve.ContextKeyDomainResource, res)
-				break
-			}
 		}
 	}
 	var remote net.Conn
@@ -305,6 +299,26 @@ func (c *controller) serveSOCKS(ep *endpoint, conn net.Conn) {
 	_ = conn.Close()
 	<-done
 }
+
+func (s *session) tcpResourceContext(ctx context.Context, name string, port int) (context.Context, bool) {
+	ctx = context.WithValue(ctx, resolve.ContextKeyResolveHost, name)
+	for domain, entries := range s.domainResources {
+		if domainMatch(name, domain) {
+			if resource, ok := client.MatchDomainResource(entries, "tcp", port); ok {
+				ctx = context.WithValue(ctx, resolve.ContextKeyDomainResource, resource)
+				// A short aTrust tunnel can carry an authorized domain as its destination.
+				return ctx, s.p.Protocol == "atrust" && gatewayResolvesATrustDomain(resource) &&
+					len(s.p.Hosts[name]) == 0 && len(s.resources.Hosts[name]) == 0
+			}
+		}
+	}
+	return ctx, false
+}
+
+func gatewayResolvesATrustDomain(resource client.DomainResource) bool {
+	return resource.AppID != "" && resource.AddrPretend && !resource.EnableTCPPrefL3
+}
+
 func domainMatch(host, d string) bool {
 	d = normalizeHost(strings.TrimPrefix(d, "*."))
 	return host == d || strings.HasSuffix(host, "."+d)

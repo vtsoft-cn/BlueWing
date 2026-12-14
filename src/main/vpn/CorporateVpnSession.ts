@@ -1,6 +1,7 @@
 import { EventEmitter } from 'events';
-import { randomBytes } from 'crypto';
+import { createHash, randomBytes } from 'crypto';
 import http from 'http';
+import path from 'path';
 import {
   VpnAuthMethod,
   VpnProfile,
@@ -9,7 +10,7 @@ import {
   VpnState,
   VpnCertificate,
 } from '../../types/corporateVpn';
-import { ProfileRepository } from './ProfileRepository';
+import { ProfileRepository, validateProfile } from './ProfileRepository';
 import { CredentialVault } from './CredentialVault';
 import { CorporatePolicy } from './CorporatePolicy';
 import { VpnCoreEvent, VpnCoreProcess } from './VpnCoreProcess';
@@ -17,6 +18,7 @@ import { physicalInterface } from './PhysicalInterface';
 import { gatewayTrust } from './GatewayTrust';
 import { VpnDiagnostics } from './VpnDiagnostics';
 import { profileIdentity, credentialKey } from './ProfileIdentity';
+import { SWITCH_TO_SMS } from '../../utils/vpnChallenge';
 
 export interface PublicCore {
   running(): boolean;
@@ -133,8 +135,8 @@ export class CorporateVpnSession extends EventEmitter {
     return this.exclusive(() => {
       if (!['idle', 'failed'].includes(this.state.state))
         throw new Error('请先断开VPN 接入 再编辑配置');
-      let value = input as VpnProfile;
-      const before = this.profiles.list().find((p) => p.id === value?.id);
+      let value = validateProfile(input);
+      const before = this.profiles.list().find((p) => p.id === value.id);
       if (
         before &&
         (before.protocol !== value.protocol ||
@@ -362,8 +364,14 @@ export class CorporateVpnSession extends EventEmitter {
         if (p.rememberSession && this.vault.available()) {
           try { session = this.vault.get(this.credentialKey(p, 'session')); } catch { /* Fresh authentication remains available. */ }
         }
+        const tunnelTrustDir = p.protocol === 'atrust' && p.tls.trustMode === 'auto' &&
+          !p.tls.tunnelPinSha256 && !p.tls.caPem
+          ? path.join(this.profiles.dir, 'vpn-tunnel-trust', createHash('sha256').update(JSON.stringify([
+            p.id, p.gateway.host, p.gateway.port, p.tls.serverName || '',
+          ])).digest('hex'))
+          : undefined;
         this.core.send('connect', {
-          profile: p,
+          profile: { ...p, tls: { ...p.tls, tunnelTrustDir } },
           password: secret,
           session,
           generation,
@@ -427,7 +435,7 @@ export class CorporateVpnSession extends EventEmitter {
       }));
       const latest = this.profiles.get(id);
       const selected = methods.find(m => m.loginDomain === latest.loginDomain && m.authType === latest.authMethod);
-      this.profiles.save({ ...latest, authChoices: methods, authName: selected?.authName || latest.authName });
+      this.profiles.save({ ...latest, authChoices: methods, authName: selected?.authName || '' });
       this.emit('state', this.snapshot().state);
       return methods;
     });
@@ -521,7 +529,10 @@ export class CorporateVpnSession extends EventEmitter {
       value.length > 65536
     )
       throw new Error('AUTH_CHALLENGE_EXPIRED');
-    if (this.state.profileId && challenge.kind !== 'confirm-sms') this.diagnostics.input(this.state.profileId, 'verification-code', value);
+    if (value === SWITCH_TO_SMS && challenge.kind !== 'otp-or-sms')
+      throw new Error('本轮认证未提供切换短信的选项');
+    if (this.state.profileId && challenge.kind !== 'confirm-sms' && value !== SWITCH_TO_SMS)
+      this.diagnostics.input(this.state.profileId, 'verification-code', value);
     this.core.send('respond', { challengeId: id, generation, value });
     this.change({ state: 'authenticating', challenge: undefined });
     this.armTimeout(45000, generation);
@@ -604,7 +615,7 @@ export class CorporateVpnSession extends EventEmitter {
       if (
         !d ||
         typeof d.id !== 'string' ||
-        !['otp', 'sms', 'image', 'structured', 'confirm-sms'].includes(
+        !['otp', 'otp-or-sms', 'sms', 'image', 'structured', 'confirm-sms'].includes(
           d.kind,
         ) ||
         typeof d.expiresAt !== 'number' ||
@@ -665,6 +676,7 @@ export class CorporateVpnSession extends EventEmitter {
       if (this.state.generation !== generation) return;
       this.clearConnectionTimeout();
       this.change({ state: 'connected', challenge: undefined });
+      this.diagnostics.write(profile.id, { event: 'connection-ready', generation, resourceRules: this.state.resources?.targets.length ?? 0 });
       this.retries = 0;
     } else if (e.type === 'sessionUpdated') {
       const p = this.profiles.get(e.profileId!);

@@ -24,6 +24,7 @@ import {
 } from '../../types/corporateVpn';
 import { vpnProviders } from '../vpn/providers';
 import { vpnTrafficModes } from '../../utils/vpnRouting';
+import { parseVpnGatewayUrl } from '../../utils/vpnGateway';
 import { VpnTargetsFields } from './VpnTargetsFields';
 import { Button } from './ui';
 import { Portal } from './Portal';
@@ -100,7 +101,6 @@ export function VpnProfileEditor({
       .join('\n'),
   );
   const [tab, setTab] = useState<(typeof tabs)[number]['id']>(initialTab);
-  const [methods, setMethods] = useState<VpnAuthMethod[]>(profile.authChoices || []);
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
   const [password, setPassword] = useState('');
@@ -116,6 +116,7 @@ export function VpnProfileEditor({
     profile.protocol === form.protocol &&
     profile.gateway.host === form.gateway.host &&
     profile.gateway.port === form.gateway.port;
+  const methods = savedGateway ? form.authChoices || [] : [];
   const hasSavedPassword = passwordSaved && savedGateway && form.rememberPassword &&
     profile.username === form.username && profile.authMethod === form.authMethod && profile.loginDomain === form.loginDomain;
   // 收场动画:无未保存修改直接动画关闭;有修改先就地确认(编辑器保持可见,不播动画)
@@ -176,12 +177,19 @@ export function VpnProfileEditor({
   const persist = async () => {
     if (readOnly) throw new Error('连接期间配置只读，请先断开 VPN 再修改。');
     if (password && !encryptionAvailable) throw new Error('系统加密不可用，无法保存密码。');
+    let gateway = form.gateway;
+    try {
+      gateway = parseVpnGatewayUrl(gateway.host, form.protocol) ?? gateway;
+    } catch (error) {
+      setTab('connection');
+      throw error;
+    }
     if (
       !form.name.trim() ||
-      !form.gateway.host.trim() ||
-      !Number.isInteger(form.gateway.port) ||
-      form.gateway.port < 1 ||
-      form.gateway.port > 65535
+      !gateway.host.trim() ||
+      !Number.isInteger(gateway.port) ||
+      gateway.port < 1 ||
+      gateway.port > 65535
     ) {
       setTab('connection');
       throw new Error('请填写配置名称、网关地址和有效端口。');
@@ -205,6 +213,7 @@ export function VpnProfileEditor({
         JSON.stringify(profile.targets.flatMap((t) => t.cidrs));
     const result = await window.electronAPI.corporateVpn.save({
       ...form,
+      gateway,
       hosts: fixed,
       targets: unchanged
         ? profile.targets
@@ -361,7 +370,7 @@ export function VpnProfileEditor({
                       <input
                         className="vpn-input font-mono"
                         aria-label="网关地址"
-                        placeholder="vpn.example.com"
+                        placeholder={form.protocol === 'atrust' ? 'https://vpn.example.com:44333' : 'vpn.example.com'}
                         value={form.gateway.host}
                         onChange={(e) =>
                           setForm({
@@ -369,8 +378,16 @@ export function VpnProfileEditor({
                             gateway: { ...form.gateway, host: e.target.value },
                           })
                         }
+                        onBlur={() => {
+                          try {
+                            const gateway = parseVpnGatewayUrl(form.gateway.host, form.protocol);
+                            if (gateway) setForm(current => ({ ...current, gateway }));
+                          } catch {
+                            // Leave the text available to edit. Save shows the validation error.
+                          }
+                        }}
                       />
-                      <small>填写域名或 IP，不含 https://</small>
+                      <small>{form.protocol === 'atrust' ? '支持域名、IP 或 HTTPS 网关地址' : '填写域名或 IP，不含 https://'}</small>
                     </label>
                     <label className="vpn-field">
                       <span>
@@ -456,9 +473,8 @@ export function VpnProfileEditor({
                                 await onSaved(result.profile, true);
                               }
                               const discovered: VpnAuthMethod[] = await window.electronAPI.corporateVpn.discover(profileId);
-                              setMethods(discovered);
                               setForm(current => ({ ...current, authChoices: discovered,
-                                authName: discovered.find(m => m.loginDomain === current.loginDomain && m.authType === current.authMethod)?.authName || current.authName }));
+                                authName: discovered.find(m => m.loginDomain === current.loginDomain && m.authType === current.authMethod)?.authName || '' }));
                               toast.success('认证方式已获取');
                             })
                           }
@@ -746,13 +762,12 @@ export function VpnProfileEditor({
                         })
                       }
                       options={[
-                        { value: 'auto', label: '自动处理（首次记住网关证书）' },
+                        { value: 'auto', label: '自动处理（首次记住证书）' },
                         { value: 'strict', label: '严格校验（系统 CA 或已固定指纹）' },
                       ]}
                     />
                     <small>
-                      优先使用系统信任链；首次遇到未受信任证书时自动绑定指纹。已记录的指纹变化时会停止连接，自定义
-                      CA 按配置校验。
+                      优先使用系统信任链。首次连接会自动记住网关证书及 aTrust 自签隧道节点的公钥，已记住的身份变化时会提示。
                     </small>
                   </label>
                   <CertificateInspector
@@ -785,7 +800,7 @@ export function VpnProfileEditor({
                   </label>
                   <label className="vpn-field">
                     <span>
-                      服务器证书 SHA256{' '}
+                      网关证书 SHA256{' '}
                       <span className="vpn-optional">可选</span>
                     </span>
                     <input
@@ -804,6 +819,22 @@ export function VpnProfileEditor({
                     />
                     <small>仅使用经过独立核对的指纹</small>
                   </label>
+                  {form.protocol === 'atrust' && (
+                    <label className="vpn-field">
+                      <span>aTrust 隧道证书 SHA256 <span className="vpn-optional">可选</span></span>
+                      <input
+                        aria-label="aTrust 隧道证书 SHA256"
+                        className="vpn-input font-mono"
+                        value={form.tls.tunnelPinSha256 || ''}
+                        placeholder="64 位十六进制指纹"
+                        onChange={(event) => setForm({
+                          ...form,
+                          tls: { ...form.tls, tunnelPinSha256: event.target.value || undefined },
+                        })}
+                      />
+                      <small>自动模式通常可留空。企业指定指纹时可在此填写。</small>
+                    </label>
+                  )}
                   <div className="vpn-two-columns">
                     <label className="vpn-field">
                       <span>证书名称 / SNI</span>
