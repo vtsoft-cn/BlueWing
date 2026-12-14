@@ -107,6 +107,21 @@ func (c connectionObject) MarshalJSON() ([]byte, error) {
 func getConnections(ctx context.Context, trafficManager *trafficcontrol.Manager) func(w http.ResponseWriter, r *http.Request) {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Upgrade") != "websocket" {
+			if r.URL.Query().Get("summary") == "apps" {
+				apps, active := trafficManager.AppTotals()
+				var upload, download int64
+				for _, totals := range apps {
+					upload += totals.Upload
+					download += totals.Download
+				}
+				render.JSON(w, r, render.M{
+					"applications":      apps,
+					"activeConnections": active,
+					"downloadTotal":     download,
+					"uploadTotal":       upload,
+				})
+				return
+			}
 			render.JSON(w, r, connectionsSnapshot(trafficManager))
 			return
 		}

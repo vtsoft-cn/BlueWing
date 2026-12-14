@@ -40,8 +40,7 @@ type Manager struct {
 	connections             compatible.Map[uuid.UUID, Tracker]
 	closedConnectionsAccess sync.Mutex
 	closedConnections       list.List[TrackerMetadata]
-	closedUploadTotal       int64
-	closedDownloadTotal     int64
+	archived                map[string]AppTraffic
 
 	eventSubscriber *observable.Subscriber[ConnectionEvent]
 	eventObserver   *observable.Observer[ConnectionEvent]
@@ -50,6 +49,7 @@ type Manager struct {
 func NewManager(outbound adapter.OutboundManager) *Manager {
 	return &Manager{
 		outbound:        outbound,
+		archived:        make(map[string]AppTraffic),
 		eventSubscriber: observable.NewSubscriber[ConnectionEvent](256),
 	}
 }
@@ -102,8 +102,7 @@ func (m *Manager) leave(tracker Tracker) {
 	metadataCopy := *metadata
 	if m.closedConnections.Len() >= closedConnectionsLimit {
 		evicted := m.closedConnections.PopFront()
-		m.closedUploadTotal += evicted.Upload.Load()
-		m.closedDownloadTotal += evicted.Download.Load()
+		addAppTraffic(m.archived, &evicted)
 	}
 	m.closedConnections.PushBack(metadataCopy)
 	m.closedConnectionsAccess.Unlock()
@@ -118,8 +117,10 @@ func (m *Manager) leave(tracker Tracker) {
 func (m *Manager) Total() (uplinkTotal int64, downlinkTotal int64) {
 	m.closedConnectionsAccess.Lock()
 	defer m.closedConnectionsAccess.Unlock()
-	uplinkTotal = m.closedUploadTotal
-	downlinkTotal = m.closedDownloadTotal
+	for _, totals := range m.archived {
+		uplinkTotal += totals.Upload
+		downlinkTotal += totals.Download
+	}
 	for element := m.closedConnections.Front(); element != nil; element = element.Next() {
 		uplinkTotal += element.Value.Upload.Load()
 		downlinkTotal += element.Value.Download.Load()
@@ -179,8 +180,7 @@ func (m *Manager) Clear() {
 	m.closedConnectionsAccess.Lock()
 	defer m.closedConnectionsAccess.Unlock()
 	for element := m.closedConnections.Front(); element != nil; element = element.Next() {
-		m.closedUploadTotal += element.Value.Upload.Load()
-		m.closedDownloadTotal += element.Value.Download.Load()
+		addAppTraffic(m.archived, &element.Value)
 	}
 	m.closedConnections.Init()
 }

@@ -4639,8 +4639,8 @@
     },
     {
       "file": "bin/sing-box.exe",
-      "sha256": "2ddd427de550472f785bcdce549ff95f829e9b29041bee7f026f4c0e06550ee6",
-      "bytes": 82149376
+      "sha256": "7a288163fb84279ea0b3c340adc9ce374884e77fd0cad6ed85fc1be57fa4e9a0",
+      "bytes": 82155008
     },
     {
       "file": "bin/vpn/openconnect/iconv.dll",

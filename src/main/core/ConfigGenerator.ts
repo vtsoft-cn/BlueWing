@@ -597,6 +597,8 @@ export class ConfigGenerator {
 
     // Clash API for GUI stats/traffic tracking
     if (settings.clashApiEnabled !== false) {
+      // Application traffic needs local process ownership even without app rules.
+      routeConfig.find_process = true;
       rootConfig.experimental.clash_api = {
         external_controller: `127.0.0.1:${settings.clashApiPort || 9090}`,
         external_ui: '',

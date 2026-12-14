@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron';
-import { ProxyNode, Subscription, RouteRule, AppRule, DnsConfig, AppSettings, LogEntry, LatencyResult, VpnProfile as EngineVpnProfile, VpnRuntimeInfo } from '../types';
+import { ProxyNode, Subscription, RouteRule, AppRule, DnsConfig, AppSettings, LogEntry, LatencyResult, TrafficStats, VpnProfile as EngineVpnProfile, VpnRuntimeInfo } from '../types';
 import { CorporateVpnAPI, VpnProfile, VpnState } from '../types/corporateVpn';
 
 export const api = {
@@ -52,8 +52,8 @@ export const api = {
       ipcRenderer.on('log:added', sub);
       return () => ipcRenderer.removeListener('log:added', sub);
     },
-    onTraffic: (callback: (traffic: any) => void) => {
-      const sub = (_: any, t: any) => callback(t);
+    onTraffic: (callback: (traffic: TrafficStats) => void) => {
+      const sub = (_: unknown, t: TrafficStats) => callback(t);
       ipcRenderer.on('core:traffic', sub);
       return () => ipcRenderer.removeListener('core:traffic', sub);
     },

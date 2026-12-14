@@ -35,6 +35,11 @@ const initialTheme: AppSettings['theme'] = (() => {
   return 'system';
 })();
 
+const emptyTraffic: TrafficStats = {
+  downloadSpeed: 0, uploadSpeed: 0, totalDownload: 0, totalUpload: 0,
+  latency: 0, uptime: 0, activeConnections: 0,
+};
+
 export const App: React.FC = () => {
   const [currentTab, setCurrentTab] = useState<NavTab>('dashboard');
 
@@ -90,15 +95,7 @@ export const App: React.FC = () => {
     },
   });
 
-  const [traffic, setTraffic] = useState<TrafficStats>({
-    downloadSpeed: 0,
-    uploadSpeed: 0,
-    totalDownload: 0,
-    totalUpload: 0,
-    latency: 0,
-    uptime: 0,
-    activeConnections: 0,
-  });
+  const [traffic, setTraffic] = useState<TrafficStats>(emptyTraffic);
 
   // 系统深浅色模式实时跟随(修复:此前无监听,系统切换主题需重启应用才生效)
   const [systemDark, setSystemDark] = useState(
@@ -157,6 +154,7 @@ export const App: React.FC = () => {
       const unsubState = window.electronAPI.core.onStateChange((state) => {
         coreEventSeqRef.current++;
         setCoreState(state);
+        if (state !== 'running') setTraffic(emptyTraffic);
       });
       const unsubTraffic = window.electronAPI.core.onTraffic((t) => {
         setTraffic(t);

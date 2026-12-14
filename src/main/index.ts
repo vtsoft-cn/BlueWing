@@ -1,11 +1,10 @@
 import { app, BrowserWindow, dialog, ipcMain as electronIpcMain, nativeTheme, powerMonitor, screen, shell } from 'electron';
 import { guardedIpc } from './security/IpcSecurity';
 import { ConnectionIntent } from './core/ConnectionIntent';
-import { coreApiSecret } from './security/CoreApiAuth';
+import { fetchTrafficSnapshot, TrafficSampler } from './core/TrafficSampler';
 import path from 'path';
 import { pathToFileURL } from 'url';
 import fs from 'fs';
-import http from 'http';
 import dns from 'dns';
 import { spawn } from 'child_process';
 import { Database } from './db/Database';
@@ -47,9 +46,7 @@ const ipcMain = guardedIpc(electronIpcMain, () => mainWindow, () =>
     ? new URL(process.env.VITE_DEV_SERVER_URL).href
     : pathToFileURL(path.join(__dirname, '../renderer/index.html')).href);
 let trafficTimer: NodeJS.Timeout | null = null;
-let startTime: number = 0;
-let totalRx: number = 0;
-let totalTx: number = 0;
+let trafficSampler: TrafficSampler | undefined;
 let corporateEventsBound = false;
 
 // 数据目录:便携优先(exe 同级 data/),不可写回退 %APPDATA%;含前向迁移与搁浅迁移规则
@@ -323,73 +320,32 @@ app.whenReady().then(async () => {
     existingCorporateVpn()?.disconnect().catch(() => {});
   });
 
-  let lastSampleTime = 0;
-  let lastDownloadTotal = 0;
-  let lastUploadTotal = 0;
-  let hasSampledBefore = false;
-
-  // Real traffic & connections polling loop
+  let polling = false;
   trafficTimer = setInterval(async () => {
-    const core = SingBoxManager.getInstance();
-    if (core.getState() === 'running') {
-      if (!startTime) {
-        startTime = Date.now();
-        lastSampleTime = Date.now();
-        hasSampledBefore = false;
-      }
-      const uptime = Math.floor((Date.now() - startTime) / 1000);
-      const settings = Database.getInstance().getSettings();
-      const port = settings.clashApiPort || 9090;
-      const secret = coreApiSecret();
-
-      let rx = 0;
-      let tx = 0;
-      let activeConnections = 0;
-
-      try {
-        const stats = await fetchClashConnections(port, secret);
-        const now = Date.now();
-        const elapsedSec = (now - lastSampleTime) / 1000;
-
-        if (hasSampledBefore && elapsedSec > 0) {
-          rx = Math.max(0, Math.round((stats.downloadTotal - lastDownloadTotal) / elapsedSec));
-          tx = Math.max(0, Math.round((stats.uploadTotal - lastUploadTotal) / elapsedSec));
+    const sampler = trafficSampler;
+    if (!sampler || polling) return;
+    const db = Database.getInstance();
+    const settings = db.getSettings();
+    polling = true;
+    try {
+      let reading;
+      if (settings.clashApiEnabled === false) {
+        reading = sampler.unavailable('disabled');
+      } else {
+        try {
+          reading = sampler.sample(await fetchTrafficSnapshot(settings.clashApiPort || 9090));
+        } catch {
+          reading = sampler.unavailable('unavailable');
         }
-
-        lastDownloadTotal = stats.downloadTotal;
-        lastUploadTotal = stats.uploadTotal;
-        lastSampleTime = now;
-        hasSampledBefore = true;
-
-        totalRx = stats.downloadTotal;
-        totalTx = stats.uploadTotal;
-        activeConnections = stats.connectionsCount;
-      } catch {
-        // Core might be starting up or shutting down; output true 0, never mock
-        rx = 0;
-        tx = 0;
-        activeConnections = 0;
       }
-
-      // Real node latency from active node if tested
-      const activeNodeId = Database.getInstance().getActiveNodeId();
-      const activeNode = Database.getInstance().getNodes().find((n) => n.id === activeNodeId);
-      const latency = activeNode && activeNode.ping && activeNode.ping > 0 ? activeNode.ping : 0;
-
-      const traffic: TrafficStats = {
-        downloadSpeed: rx,
-        uploadSpeed: tx,
-        totalDownload: totalRx,
-        totalUpload: totalTx,
-        latency,
-        uptime,
-        activeConnections,
-      };
-
+      // A late response from a stopped or replaced core belongs to the old session.
+      if (sampler !== trafficSampler || quitState !== 'running' || mainWindow?.isDestroyed()) return;
+      const activeNodeId = db.getActiveNodeId();
+      const ping = db.getNodes().find(n => n.id === activeNodeId)?.ping;
+      const traffic: TrafficStats = { ...reading, latency: ping && ping > 0 ? ping : 0 };
       mainWindow?.webContents.send('core:traffic', traffic);
-    } else {
-      startTime = 0;
-      hasSampledBefore = false;
+    } finally {
+      polling = false;
     }
   }, 1000);
 
@@ -457,43 +413,6 @@ app.on('before-quit', async (event) => {
     app.quit();
   }
 });
-
-function fetchClashConnections(
-  port: number,
-  secret?: string
-): Promise<{ downloadTotal: number; uploadTotal: number; connectionsCount: number }> {
-  return new Promise((resolve, reject) => {
-    const headers: Record<string, string> = {};
-    if (secret) {
-      headers['Authorization'] = `Bearer ${secret}`;
-    }
-    const req = http.get(
-      `http://127.0.0.1:${port}/connections`,
-      { headers, timeout: 800 },
-      (res) => {
-        let data = '';
-        res.on('data', (chunk) => (data += chunk));
-        res.on('end', () => {
-          try {
-            const parsed = JSON.parse(data);
-            resolve({
-              downloadTotal: typeof parsed.downloadTotal === 'number' ? parsed.downloadTotal : 0,
-              uploadTotal: typeof parsed.uploadTotal === 'number' ? parsed.uploadTotal : 0,
-              connectionsCount: Array.isArray(parsed.connections) ? parsed.connections.length : 0,
-            });
-          } catch (e) {
-            reject(e);
-          }
-        });
-      }
-    );
-    req.on('error', (err) => reject(err));
-    req.on('timeout', () => {
-      req.destroy();
-      reject(new Error('timeout'));
-    });
-  });
-}
 
 async function handleCoreStop(): Promise<boolean> {
   const finishStopping = coreConnectionIntent.beginStop();
@@ -1103,6 +1022,7 @@ SingBoxManager.getInstance().on('configured', config => {
 });
 SingBoxManager.getInstance().on('stateChange', (state) => {
   if (quitState !== 'running') return;
+  trafficSampler = state === 'running' ? new TrafficSampler() : undefined;
   if (['stopped','crashed','error'].includes(state)) {
     // Explicit stops already disconnected above; every other terminal state
     // must retain company guards, including an unexpected exit with code 0.

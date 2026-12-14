@@ -1,10 +1,9 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { ModalCloseX, ModalShell } from '../components/ModalShell';
 import { Portal } from '../components/Portal';
+import { formatSpeed, TrafficCards } from '../components/TrafficRanking';
 import {
   Power,
-  ArrowDown,
-  ArrowUp,
   Activity,
   Clock,
   Shield,
@@ -75,8 +74,8 @@ export const Dashboard: React.FC<DashboardProps> = ({
 
   // Update speed history
   useEffect(() => {
-    setSpeedHistory((prev) => [...prev.slice(1), traffic.downloadSpeed || 0]);
-  }, [traffic.downloadSpeed]);
+    setSpeedHistory(prev => isConnected ? [...prev.slice(1), traffic.downloadSpeed || 0] : new Array(24).fill(0));
+  }, [isConnected, traffic]);
 
   // Draw real-time traffic chart
   useEffect(() => {
@@ -123,18 +122,6 @@ export const Dashboard: React.FC<DashboardProps> = ({
     ctx.lineWidth = 2.5;
     ctx.stroke();
   }, [speedHistory]);
-
-  const formatBytes = (bytes: number): string => {
-    if (!bytes || bytes === 0) return '0 B';
-    const k = 1024;
-    const sizes = ['B', 'KB', 'MB', 'GB', 'TB'];
-    const i = Math.floor(Math.log(bytes) / Math.log(k));
-    return `${(bytes / Math.pow(k, i)).toFixed(1)} ${sizes[i]}`;
-  };
-
-  const formatSpeed = (bytesPerSec: number): string => {
-    return `${formatBytes(bytesPerSec)}/s`;
-  };
 
   const formatUptime = (sec: number): string => {
     const h = Math.floor(sec / 3600);
@@ -234,31 +221,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
 
       {/* 2. Real-time Metrics Grid */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
-        <div className="p-4 rounded-xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800/80 shadow-sm">
-          <div className="flex items-center justify-between text-slate-500 dark:text-slate-400 mb-2">
-            <span className="text-xs font-medium">实时下行</span>
-            <ArrowDown className="w-4 h-4 text-emerald-500" />
-          </div>
-          <div className="text-xl font-bold text-slate-900 dark:text-slate-100">
-            {formatSpeed(traffic.downloadSpeed)}
-          </div>
-          <div className="text-[11px] text-slate-400 mt-1">
-            总量: {formatBytes(traffic.totalDownload)}
-          </div>
-        </div>
-
-        <div className="p-4 rounded-xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800/80 shadow-sm">
-          <div className="flex items-center justify-between text-slate-500 dark:text-slate-400 mb-2">
-            <span className="text-xs font-medium">实时上行</span>
-            <ArrowUp className="w-4 h-4 text-blue-500" />
-          </div>
-          <div className="text-xl font-bold text-slate-900 dark:text-slate-100">
-            {formatSpeed(traffic.uploadSpeed)}
-          </div>
-          <div className="text-[11px] text-slate-400 mt-1">
-            总量: {formatBytes(traffic.totalUpload)}
-          </div>
-        </div>
+        <TrafficCards traffic={traffic} connected={isConnected} />
 
         <div className="p-4 rounded-xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800/80 shadow-sm">
           <div className="flex items-center justify-between text-slate-500 dark:text-slate-400 mb-2">

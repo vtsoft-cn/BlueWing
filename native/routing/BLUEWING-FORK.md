@@ -5,6 +5,11 @@ h1:cBg8TP5SPWoMAlWqTqbSNdHGKPUciZisjQbLtqFlMZA=). Original licensing is
 retained. Build from the BlueWing root with `node scripts/build-routing-core.cjs`.
 Go 1.26.10 and the original Windows feature tags are pinned by that script.
 
+The desktop dashboard polls the authenticated local Clash API at
+`/connections?summary=apps`. This returns cumulative bytes by executable
+basename, including closed connections, without paths or destinations. Empty
+names represent unattributed traffic. Ordinary connection listings are unchanged.
+
 The local Apache-2.0 gVisor dependency fixes locally generated IPv4 fragments:
 DF is cleared and a nonzero sequential identification is allocated once per
 datagram before fragmentation. Forwarded DF packets keep the original PMTU

@@ -217,14 +217,25 @@ export interface LatencyResult {
   reason?: string;
 }
 
-export interface TrafficStats {
+interface TrafficCounters {
   uploadSpeed: number; // bytes/s
   downloadSpeed: number; // bytes/s
   totalUpload: number; // bytes
   totalDownload: number; // bytes
+}
+
+export interface ApplicationTraffic extends TrafficCounters {
+  name: string;
+  recentDownload: number; // bytes in the last minute
+  recentUpload: number;
+}
+
+export interface TrafficStats extends TrafficCounters {
   latency: number; // ms
   uptime: number; // seconds
   activeConnections: number;
+  applications?: ApplicationTraffic[];
+  applicationStatus?: 'sampling' | 'ready' | 'disabled' | 'unavailable' | 'unsupported';
 }
 
 export interface LogEntry {

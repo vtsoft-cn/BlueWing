@@ -53,11 +53,11 @@ func (r *Router) searchProcessInfo(ctx context.Context, metadata *adapter.Inboun
 	metadata.ProcessInfo = processInfo
 	if processInfo.ProcessPath != "" {
 		if processInfo.UserName != "" {
-			r.logger.InfoContext(ctx, "found process path: ", processInfo.ProcessPath, ", user: ", processInfo.UserName)
+			r.logger.DebugContext(ctx, "found process path: ", processInfo.ProcessPath, ", user: ", processInfo.UserName)
 		} else if processInfo.UserId != -1 {
-			r.logger.InfoContext(ctx, "found process path: ", processInfo.ProcessPath, ", user id: ", processInfo.UserId)
+			r.logger.DebugContext(ctx, "found process path: ", processInfo.ProcessPath, ", user id: ", processInfo.UserId)
 		} else {
-			r.logger.InfoContext(ctx, "found process path: ", processInfo.ProcessPath)
+			r.logger.DebugContext(ctx, "found process path: ", processInfo.ProcessPath)
 		}
 		return
 	}

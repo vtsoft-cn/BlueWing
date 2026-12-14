@@ -7,6 +7,7 @@ import { execFile } from 'child_process';
 import { promisify } from 'util';
 import { UniversalSubscriptionParser } from '../main/net/UniversalSubscriptionParser';
 import { ConfigGenerator } from '../main/core/ConfigGenerator';
+import { TrafficSampler, fetchTrafficSnapshot } from '../main/core/TrafficSampler';
 import { ProxySelectionService } from '../main/core/ProxySelectionService';
 import { SystemProxy } from '../main/system/SystemProxy';
 import { WinInetProxy } from '../main/system/WinInetProxy';
@@ -55,6 +56,66 @@ const defaultDns: DnsConfig = {
   enableDnsRouting: false,
   servers: [],
 };
+
+describe('Application traffic ranking', () => {
+  test('process lookup works without application routing rules', () => {
+    const config = ConfigGenerator.generate('', [], [], [], defaultDns, defaultSettings);
+    assert.equal(config.route.find_process, true);
+    const disabled = ConfigGenerator.generate('', [], [], [], defaultDns, { ...defaultSettings, clashApiEnabled: false });
+    assert.equal(disabled.route.find_process, undefined);
+  });
+
+  test('rates share the dashboard interval, track new apps and keep completed bursts for one minute', () => {
+    const sampler = new TrafficSampler(0);
+    const snapshot = (down: number, up: number) => ({
+      downloadTotal: down, uploadTotal: up, activeConnections: 0,
+      applications: {
+        'browser.exe': { download: down, upload: 0 },
+        ...(up ? { '': { download: 0, upload: up } } : {}),
+      },
+    });
+    const first = sampler.sample(snapshot(100, 0), 1000);
+    assert.equal(first.downloadSpeed, 0);
+    assert.equal(first.applicationStatus, 'sampling');
+    assert.equal(sampler.unavailable('unavailable').totalDownload, 100);
+    const current = sampler.sample(snapshot(8100, 4000), 3000);
+    assert.equal(current.downloadSpeed, 4000);
+    assert.equal(current.uploadSpeed, 2000);
+    assert.equal(current.applications![0].downloadSpeed, 4000);
+    assert.equal(current.applications![1].name, '');
+    assert.equal(current.applications![1].uploadSpeed, 2000);
+    const idle = sampler.sample(snapshot(8100, 4000), 61_000);
+    assert.equal(idle.applications![0].downloadSpeed, 0);
+    assert.equal(idle.applications![0].recentDownload, 8000);
+    const later = sampler.sample(snapshot(8100, 4000), 63_000);
+    assert.equal(later.applications![0].recentDownload, 0);
+    assert.equal(later.applications![0].totalDownload, 8100);
+    const restarted = sampler.sample(snapshot(5, 10), 64_000);
+    assert.equal(restarted.applicationStatus, 'sampling');
+    assert.equal(restarted.applications![0].recentDownload, 5);
+    assert.equal(restarted.applications![1].uploadSpeed, 0);
+  });
+
+  test('older cores keep aggregate statistics without leaking connection details', async () => {
+    const server = http.createServer((req, res) => {
+      assert.equal(req.url, '/connections?summary=apps');
+      res.end(JSON.stringify({ downloadTotal: 123, uploadTotal: 10, connections: [{ metadata: { host: 'private.example' } }] }));
+    });
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+    try {
+      const address = server.address();
+      assert.ok(address && typeof address !== 'string');
+      const snapshot = await fetchTrafficSnapshot(address.port);
+      assert.equal(snapshot.activeConnections, 1);
+      assert.ok(!JSON.stringify(snapshot).includes('private.example'));
+      const reading = new TrafficSampler().sample(snapshot);
+      assert.equal(reading.totalDownload, 123);
+      assert.equal(reading.applicationStatus, 'unsupported');
+    } finally {
+      server.close();
+    }
+  });
+});
 
 describe('UniversalSubscriptionParser', () => {
   test('Copy → delete → import preserves Reality Vision and transport/TLS settings in the effective outbound', () => {
