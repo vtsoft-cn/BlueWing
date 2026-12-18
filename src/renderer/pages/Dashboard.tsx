@@ -1,5 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { ModalCloseX, ModalShell } from '../components/ModalShell';
+import { canPairUdp, supportsTcpPrimary } from '../../utils/routingPools';
+import { TransportOverview, useRouteHealth } from './ProtocolRouting';
 import { Portal } from '../components/Portal';
 import { formatSpeed, TrafficCards } from '../components/TrafficRanking';
 import {
@@ -60,6 +62,14 @@ export const Dashboard: React.FC<DashboardProps> = ({
   const isConnected = coreState === 'running';
   const isConnecting = coreState === 'starting' || coreState === 'stopping';
   const activeNode = nodes.find((n) => n.id === activeNodeId) || nodes[0];
+  const health = useRouteHealth();
+  const tcpNode = activeNode && supportsTcpPrimary(activeNode);
+  const candidates = tcpNode ? nodes.filter(n => canPairUdp(activeNode, n)) : [];
+  const secondary = settings.clashApiEnabled !== false && activeNode?.protocolFallbackId
+    ? candidates.find(n => n.id === activeNode.protocolFallbackId) : undefined;
+  const primary = activeNode?.type === 'hysteria2'
+    ? nodes.find(n => n.protocolFallbackId === activeNode.id && canPairUdp(n, activeNode)) : undefined;
+  const onUdp = isConnected && secondary && health.some(h => h.ruleId === '@node-' + activeNode.id && h.path === 'backup');
   const directOnly = nodes.length === 0 || settings.routingMode === 'direct';
 
   const [showNodeSelector, setShowNodeSelector] = useState(false);
@@ -166,7 +176,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
               title="选择本机直连或代理节点"
             >
               <div className="h-9 px-2.5 rounded-lg bg-blue-500/10 text-blue-600 dark:text-blue-400 flex items-center justify-center font-bold text-xs uppercase shrink-0">
-                {directOnly ? 'DIRECT' : activeNode?.type || 'PROXY'}
+                {directOnly ? 'DIRECT' : secondary ? (onUdp ? 'UDP' : 'TCP') : activeNode?.type || 'PROXY'}
               </div>
               <div>
                 <div className="flex items-center space-x-2">
@@ -180,8 +190,11 @@ export const Dashboard: React.FC<DashboardProps> = ({
                     <span>普通公网直连，公司资源按 VPN 接入配置分流</span>
                   ) : activeNode ? (
                     <>
-                      <span>{activeNode.server}:{activeNode.port}</span>
-                      {activeNode.ping !== undefined && activeNode.ping > 0 && (
+                      <span>{activeNode.server}:{onUdp ? secondary.port : activeNode.port}</span>
+                      {secondary && <span className="font-medium text-blue-600 dark:text-blue-400">
+                        {onUdp ? 'UDP 备用中 · 自动回切' : '双协议 · TCP 优先'}
+                      </span>}
+                      {!onUdp && activeNode.ping !== undefined && activeNode.ping > 0 && (
                         <span className="text-emerald-600 dark:text-emerald-400 font-medium">
                           {activeNode.ping} ms
                         </span>
@@ -217,6 +230,22 @@ export const Dashboard: React.FC<DashboardProps> = ({
             <span>{isConnected ? (directOnly ? '停止分流' : '断开代理连接') : isConnecting ? '连接中...' : directOnly ? '启动直连分流' : '立即连接代理'}</span>
           </button>
         </div>
+        {!directOnly && tcpNode && (
+          <TransportOverview running={isConnected} udp={!!onUdp}
+            state={secondary ? 'paired' : settings.clashApiEnabled === false ? 'disabled'
+              : candidates.length ? 'available' : activeNode.protocolFallbackId ? 'missing' : 'empty'}
+            manage={() => onNavigate('nodes')} restore={() => onNavigate('backup')} />
+        )}
+        {(!nodes.length || (!directOnly && primary)) && (
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 pt-3 text-xs text-slate-500 dark:border-slate-800 dark:text-slate-400">
+            <span>{primary ? '当前单独使用 UDP，选择 TCP 主节点可自动切换协议。' : '换了电脑？导入加密备份可恢复节点和双协议设置。'}</span>
+            <button type="button" disabled={isConnecting}
+              className="flex items-center gap-1 text-blue-600 hover:underline dark:text-blue-400"
+              onClick={() => primary ? onSelectNode(primary.id) : onNavigate('backup')}>
+              {primary ? '选择 TCP 主节点' : '导入节点备份'} <ChevronRight size={14} />
+            </button>
+          </div>
+        )}
       </div>
 
       {/* 2. Real-time Metrics Grid */}
@@ -230,7 +259,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
           </div>
           <div className="text-xl font-bold text-slate-900 dark:text-slate-100">
             {isConnected
-              ? activeNode?.ping && activeNode.ping > 0
+              ? !onUdp && activeNode?.ping && activeNode.ping > 0
                 ? `${activeNode.ping} ms`
                 : traffic.latency > 0
                 ? `${traffic.latency} ms`

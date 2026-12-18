@@ -263,7 +263,13 @@ export const App: React.FC = () => {
   const handleSaveRules = async (newRules: RouteRule[]) => {
     setRules(newRules);
     if (window.electronAPI) {
-      await window.electronAPI.routing.saveRules(newRules);
+      try {
+        const applied = await window.electronAPI.routing.saveRules(newRules);
+        if (applied === false) toast.error('规则已保存，代理重连失败，请检查日志');
+      } catch {
+        setRules(await window.electronAPI.routing.getRules());
+        toast.error('规则未能应用，请检查日志');
+      }
     }
   };
 
@@ -373,6 +379,7 @@ export const App: React.FC = () => {
 
             {currentTab === 'nodes' && (
               <Nodes
+                running={coreState === 'running'}
                 nodes={nodes}
                 activeNodeId={activeNodeId}
                 onSelectNode={handleSelectNode}
@@ -394,6 +401,7 @@ export const App: React.FC = () => {
             {currentTab === 'routing' && (
               <Routing
                 rules={rules}
+                activeNodeId={activeNodeId}
                 onSaveRules={handleSaveRules}
                 settings={settings}
                 onUpdateSettings={handleUpdateSettings}
@@ -402,7 +410,7 @@ export const App: React.FC = () => {
             )}
 
             {currentTab === 'app-routing' && (
-              <AppRouting appRules={appRules} onSaveAppRules={handleSaveAppRules} />
+              <AppRouting appRules={appRules} onSaveAppRules={handleSaveAppRules} onOpenRouting={() => setCurrentTab('routing')} />
             )}
 
             {currentTab === 'dns' && <DNS dns={dns} onSaveDns={handleSaveDns} />}

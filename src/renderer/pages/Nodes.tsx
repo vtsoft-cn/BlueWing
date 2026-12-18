@@ -22,6 +22,8 @@ import {Plus,
 import { ProxyNode, Subscription } from '../../types';
 import { NodeEditorModal } from './NodeEditorModal';
 import { SingleNodeSpeedModal } from './SingleNodeSpeedModal';
+import { ProtocolStatus, useRouteHealth } from './ProtocolRouting';
+import { canPairUdp } from '../../utils/routingPools';
 import { vlessShareLink } from '../../utils/vlessShareLink';
 
 interface NodesProps {
@@ -31,6 +33,7 @@ interface NodesProps {
   onSelectDirect: () => void;
   directSelected: boolean;
   selectionDisabled?: boolean;
+  running?: boolean;
   subscriptions: Subscription[];
 }
 
@@ -86,8 +89,10 @@ export const Nodes: React.FC<NodesProps> = ({
   onSelectDirect,
   directSelected,
   selectionDisabled,
+  running = false,
   subscriptions,
 }) => {
+  const health = useRouteHealth();
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedGroup, setSelectedGroup] = useState('all'); // subscription group
   const [selectedRegion, setSelectedRegion] = useState('all'); // country / region
@@ -306,6 +311,10 @@ export const Nodes: React.FC<NodesProps> = ({
       const userinfo = btoa(`${node.method}:${node.password}`);
       url = `ss://${userinfo}@${node.server}:${node.port}#${nameEnc}`;
     } else if (node.type === 'hysteria2') {
+      if (node.tlsCertificate) {
+        toast.error('此节点绑定了服务器证书。普通分享链接不包含证书，请使用加密备份。');
+        return;
+      }
       url = `hysteria2://${node.password}@${node.server}:${node.port}?sni=${node.sni || node.server}#${nameEnc}`;
     } else if (node.type === 'tuic') {
       url = `tuic://${node.uuid}:${node.password}@${node.server}:${node.port}?sni=${node.sni || node.server}#${nameEnc}`;
@@ -523,11 +532,8 @@ export const Nodes: React.FC<NodesProps> = ({
             const isTimeout = node.ping === -1;
             const region = detectRegion(node.name, node.server);
 
-            const requestClose = () => {
-    // 关闭动画经 ModalShell(useModalExit)后执行以下真实关闭
-const requestClose = () => { setShowImportModal(false); setImportText(''); };
-  };
-  return (
+            const paired = node.protocolFallbackId && nodes.some(n => n.id === node.protocolFallbackId && canPairUdp(node, n));
+            return (
               <div
                 key={node.id}
                 onClick={() => { if (!selectionDisabled) onSelectNode(node.id); }}
@@ -569,6 +575,8 @@ const requestClose = () => { setShowImportModal(false); setImportText(''); };
                   <p className="text-[11px] text-slate-400 dark:text-slate-500 mt-2 font-mono truncate">
                     {node.server}:{node.port}
                   </p>
+                  {node.protocolFallbackId && <ProtocolStatus paired={!!paired} running={running && isSelected}
+                    status={health.find(h => h.ruleId === '@node-' + node.id)} />}
                 </div>
 
                 {/* Metrics Row: Ping / Download / HTTP badges */}
@@ -725,17 +733,20 @@ const requestClose = () => { setShowImportModal(false); setImportText(''); };
       {(isAdding || editingNode) && (
         <NodeEditorModal
           node={editingNode}
+          nodes={nodes}
           onClose={() => {
             setIsAdding(false);
             setEditingNode(null);
           }}
-          onSave={(saved) => {
-            if (editingNode) {
-              window.electronAPI?.nodes.replace(saved);
-              toast.success(`节点「${saved.name}」已更新`);
-            } else {
-              window.electronAPI?.nodes.add(saved);
-              toast.success(`节点「${saved.name}」添加成功`);
+          onSave={async (saved) => {
+            try {
+              const ok = editingNode
+                ? await window.electronAPI?.nodes.replace(saved)
+                : await window.electronAPI?.nodes.add(saved);
+              if (ok === false) toast.error('节点未能应用，请检查配置和日志');
+              else toast.success(`节点「${saved.name}」${editingNode ? '已更新' : '添加成功'}`);
+            } catch {
+              toast.error('保存节点失败，请检查配置和日志');
             }
           }}
         />

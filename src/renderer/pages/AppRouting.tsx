@@ -8,9 +8,10 @@ import { toast } from '../components/Toast';
 interface AppRoutingProps {
   appRules: AppRule[];
   onSaveAppRules: (rules: AppRule[]) => void;
+  onOpenRouting: () => void;
 }
 
-export const AppRouting: React.FC<AppRoutingProps> = ({ appRules, onSaveAppRules }) => {
+export const AppRouting: React.FC<AppRoutingProps> = ({ appRules, onSaveAppRules, onOpenRouting }) => {
   const [runningApps, setRunningApps] = useState<InstalledAppInfo[]>([]);
   const [isScanning, setIsScanning] = useState(false);
   const [showAddModal, setShowAddModal] = useState(false);
@@ -90,8 +91,10 @@ export const AppRouting: React.FC<AppRoutingProps> = ({ appRules, onSaveAppRules
             Windows 应用分流
           </h3>
           <p className="text-xs text-slate-400">
-            根据程序可执行文件 (.exe) 独立控制走代理、直连或阻止连接;分流规则(国内直连/局域网等)优先级更高,
-            应用规则只决定未命中分流规则的流量去向
+            这里设置程序的默认行为。已命中路由规则的请求优先按规则处理。
+            <button type="button" onClick={onOpenRouting} className="ml-1 text-blue-600 dark:text-blue-400 hover:underline">
+              前往路由，为程序指定节点或独立连接
+            </button>
           </p>
         </div>
 

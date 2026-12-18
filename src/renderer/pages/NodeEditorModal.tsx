@@ -4,26 +4,29 @@ import { useModalClose } from '../components/ModalShell';
 import { X, Check } from 'lucide-react';
 import { ProxyNode, ProxyType } from '../../types';
 import { Select } from '../components/Select';
+import { ProtocolSettings, CertificateInfo } from './ProtocolRouting';
+import { supportsTcpPrimary } from '../../utils/routingPools';
 import { Portal } from '../components/Portal';
 import { FieldLabel, inputCls, Input, Button } from '../components/ui';
 
 interface NodeEditorModalProps {
   node?: ProxyNode | null;
+  nodes?: ProxyNode[];
   onSave: (node: ProxyNode) => void;
   onClose: () => void;
 }
 
-export const NodeEditorModal: React.FC<NodeEditorModalProps> = ({ node, onSave, onClose }) => (
+export const NodeEditorModal: React.FC<NodeEditorModalProps> = ({ node, nodes, onSave, onClose }) => (
   <Portal>
     <ModalShell overlayClassName="bg-black/60 z-[200]" onClose={onClose}>
-      <NodeEditorPanel node={node} onSave={onSave} onClose={onClose} />
+      <NodeEditorPanel nodes={nodes} node={node} onSave={onSave} onClose={onClose} />
     </ModalShell>
   </Portal>
 );
 
 // 面板必须是 ModalShell 的真实子组件:useModalClose 的 Context 只提供给 children,
 // 在外层组件里调用拿到的是默认空函数(X/取消点了没反应的根因)
-const NodeEditorPanel: React.FC<NodeEditorModalProps> = ({ node, onSave, onClose }) => {
+const NodeEditorPanel: React.FC<NodeEditorModalProps> = ({ node, nodes = [], onSave, onClose }) => {
   const [formData, setFormData] = useState<Partial<ProxyNode>>({
     type: 'vless',
     name: '',
@@ -68,6 +71,8 @@ const NodeEditorPanel: React.FC<NodeEditorModalProps> = ({ node, onSave, onClose
       server: formData.server || '',
       port: portNum,
     };
+    if (!supportsTcpPrimary(finalNode)) delete finalNode.protocolFallbackId;
+    if (finalNode.type !== 'hysteria2') delete finalNode.tlsCertificate;
     onSave(finalNode);
     onClose();
   };
@@ -99,7 +104,8 @@ const NodeEditorPanel: React.FC<NodeEditorModalProps> = ({ node, onSave, onClose
         </div>
 
         {/* Form Body */}
-        <form onSubmit={handleSubmit} className="overflow-y-auto space-y-4 py-4 pr-1 flex-1 text-xs">
+        <form onSubmit={handleSubmit} className="flex min-h-0 flex-col text-xs text-slate-800 dark:text-slate-100">
+          <div className="overflow-y-auto space-y-4 py-4 pr-2 min-h-0">
           {/* Protocol Selector */}
           <div>
             <FieldLabel>
@@ -198,6 +204,28 @@ className="font-mono"
             </div>
           )}
 
+          {formData.type === 'vless' && !formData.rawOutbound && (
+            <div>
+              <FieldLabel>连接复用 · SMUX</FieldLabel>
+              <Select
+                ariaLabel="连接复用"
+                value={formData.smuxMode || 'off'}
+                onChange={v => setFormData({ ...formData, smuxMode: v === 'off' ? undefined : v as ProxyNode['smuxMode'] })}
+                className={inputCls}
+                options={[
+                  { value: 'off', label: '关闭' },
+                  { value: 'parallel', label: '并发优先 · 按需建立最多 4 条连接' },
+                  { value: 'reuse', label: '复用优先 · 每条连接优先承载 4 个请求' },
+                ]}
+              />
+              <p className="mt-1.5 text-[11px] text-slate-500 dark:text-slate-400">
+                仅在服务器支持 SMUX 时开启。开启后可在「路由」为不同网站和程序分配独立连接。
+              </p>
+            </div>
+          )}
+
+          <ProtocolSettings node={formData} nodes={nodes}
+            change={protocolFallbackId => setFormData({ ...formData, protocolFallbackId })} />
           {formData.type === 'naive' && (
             <div>
               <FieldLabel>
@@ -219,7 +247,8 @@ className="font-mono"
                 认证密码 (Password / Secret)
               </FieldLabel>
               <Input
-                type="text"
+                type="password"
+                autoComplete="new-password"
                 value={formData.password || ''}
                 onChange={(e) => setFormData({ ...formData, password: e.target.value })}
                 placeholder="节点密码"
@@ -229,7 +258,7 @@ className="font-mono"
           )}
 
           {/* Transport(naive/WireGuard 无传输层概念,隐藏) */}
-          {formData.type !== 'naive' && formData.type !== 'wireguard' && (
+          {formData.type !== 'naive' && formData.type !== 'wireguard' && formData.type !== 'hysteria2' && (
           <>
           <div>
             <FieldLabel>
@@ -278,20 +307,21 @@ className="font-mono"
           </>
           )}
 
+          {formData.type === 'hysteria2' && formData.tlsCertificate && <CertificateInfo />}
           {/* TLS & Reality Settings */}
           <div className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/30 space-y-3">
             <div className="flex items-center justify-between">
               <span className="font-semibold text-slate-700 dark:text-slate-300">TLS 安全加密{formData.type === 'naive' ? '(Naive 强制启用)' : ''}</span>
               <input
                 type="checkbox"
-                checked={formData.type === 'naive' ? true : formData.tls || false}
-                disabled={formData.type === 'naive'}
+                checked={formData.type === 'naive' || formData.type === 'hysteria2' || !!formData.tls}
+                disabled={formData.type === 'naive' || formData.type === 'hysteria2'}
                 onChange={(e) => setFormData({ ...formData, tls: e.target.checked })}
                 className="w-4 h-4 rounded text-blue-600 focus:ring-0"
               />
             </div>
 
-            {(formData.tls || formData.type === 'naive') && (
+            {(formData.tls || formData.type === 'naive' || formData.type === 'hysteria2') && (
               <div className="space-y-3 pt-2">
                 <div>
                   <FieldLabel>
@@ -351,9 +381,10 @@ className="font-mono"
             )}
           </div>
 
+          </div>
           {/* Footer Buttons */}
           <div className="flex items-center justify-end space-x-3 pt-3 border-t border-slate-200 dark:border-slate-800">
-            <Button variant="ghost" onClick={requestClose}>
+            <Button type="button" variant="ghost" onClick={requestClose}>
               取消
             </Button>
             <Button type="submit">

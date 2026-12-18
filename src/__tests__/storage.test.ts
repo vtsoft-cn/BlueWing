@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import fs from 'fs';
 import path from 'path';
 import { Database } from '../main/db/Database';
+import { ConfigGenerator } from '../main/core/ConfigGenerator';
+import { mergeConnectionProfiles } from '../main/db/mergeConnectionProfiles';
 import { CredentialSecurity } from '../main/security/CredentialSecurity';
 import { ProxyNode, Subscription } from '../types';
 
@@ -40,6 +42,43 @@ describe('Database Storage & Recovery', () => {
 
   afterEach(() => {
     cleanTestDir();
+  });
+
+  test('Legacy pool migration preserves independent rules, saves a recovery copy and is idempotent', () => {
+    const base: ProxyNode = {
+      id: 'base', name: 'Demo', groupId: 'default', type: 'vless', server: 'gateway.example.org',
+      port: 443, uuid: 'aaaaaaaa-1111-4444-8888-aaaaaaaaaaaa', tls: true,
+    };
+    const clone = (id: string, label: string, smuxMode: ProxyNode['smuxMode'] = 'parallel') =>
+      ({ ...base, id, name: 'Demo（' + label + '）', rawOutbound: ConfigGenerator.buildNodeOutbound({ ...base, id, smuxMode }) });
+    const family = {
+      nodes: [base, clone('old', '连接复用', 'reuse'), clone('primary', '并发优化'),
+        clone('media', 'Media 专用'), clone('tools', 'Tools 专用')],
+      rules: ['media', 'tools'].map(id => ({ id, enabled: true, name: id, domains: [id + '.example.org'], outbound: id })),
+      activeNodeId: 'primary',
+    };
+    for (const patch of [{ uuid: 'different' }, { groupId: 'subscription' }, { credentialsUnavailable: true },
+      { rawOutbound: { ...family.nodes[4].rawOutbound, tls: { enabled: false } } }]) {
+      const conflict = structuredClone(family);
+      Object.assign(conflict.nodes[4], patch);
+      assert.equal(mergeConnectionProfiles(conflict), conflict);
+    }
+    fs.mkdirSync(TEST_DB_DIR, { recursive: true });
+    const file = path.join(TEST_DB_DIR, 'bluewing.json');
+    fs.writeFileSync(file, JSON.stringify(family));
+    const db = Database.getInstance(TEST_DB_DIR);
+    assert.equal(db.getActiveNodeId(), base.id);
+    assert.equal(db.getNodes().length, 1);
+    assert.equal(db.getNodes()[0].smuxMode, 'parallel');
+    assert.ok(db.getRules().every(r => r.independentConnection && r.outbound === base.id));
+    assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), family);
+    db.flush();
+    db.reloadFromDisk();
+    db.flush();
+    assert.equal(db.getNodes().length, 1);
+    const backups = fs.readdirSync(TEST_DB_DIR).filter(f => f.includes('before-pool-merge'));
+    assert.equal(backups.length, 1);
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(TEST_DB_DIR, backups[0]), 'utf8')), family);
   });
 
   test('Initializes schema v2 and persists data in isolated directory', () => {

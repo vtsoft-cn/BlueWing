@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron';
+import type { RuleHealth } from '../types';
 import { ProxyNode, Subscription, RouteRule, AppRule, DnsConfig, AppSettings, LogEntry, LatencyResult, TrafficStats, VpnProfile as EngineVpnProfile, VpnRuntimeInfo } from '../types';
 import { CorporateVpnAPI, VpnProfile, VpnState } from '../types/corporateVpn';
 
@@ -39,6 +40,12 @@ export const api = {
     stop: () => ipcRenderer.invoke('core:stop'),
     restart: () => ipcRenderer.invoke('core:restart'),
     getState: () => ipcRenderer.invoke('core:getState'),
+    getRuleHealth: (): Promise<RuleHealth[]> => ipcRenderer.invoke('core:getRuleHealth'),
+    onRuleHealth: (callback: (health: RuleHealth[]) => void) => {
+      const listener = (_: unknown, health: RuleHealth[]) => callback(health);
+      ipcRenderer.on('core:ruleHealth', listener);
+      return () => ipcRenderer.removeListener('core:ruleHealth', listener);
+    },
     getVersion: () => ipcRenderer.invoke('core:getVersion'),
     getLiveConfig: (): Promise<string> => ipcRenderer.invoke('core:getLiveConfig'),
     validateConfig: () => ipcRenderer.invoke('core:validateConfig'),
@@ -164,6 +171,7 @@ export const api = {
       ipcRenderer.invoke('speedtest:latency', url, nodeId),
     testDownload: (url?: string, nodeId?: string): Promise<number> =>
       ipcRenderer.invoke('speedtest:download', url, nodeId),
+    testUpload: (ids: string[]): Promise<number[]> => ipcRenderer.invoke('speedtest:upload', ids),
     cancel: (nodeId?: string): Promise<void> => ipcRenderer.invoke('speedtest:cancel', nodeId),
   },
 

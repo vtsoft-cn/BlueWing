@@ -1,12 +1,16 @@
 import path from 'path';
 import fs from 'fs';
+import { attachProtocolPairs } from './ProtocolPair';
 import { coreApiSecret } from '../security/CoreApiAuth';
 import { ProxyNode, RouteRule, AppRule, DnsConfig, AppSettings, VpnSplitConfig } from '../../types';
 import { isValidDomain, isValidIpLiteral } from '../../utils/ip';
 import { VpnRuntime } from '../../types/corporateVpn';
 import { ADAPTIVE_PUBLIC_OUTBOUND, applyCorporateConfig } from '../vpn/CorporateConfig';
+import { canBackUpUpload, smuxOptions, supportsIndependentConnection } from '../../utils/routingPools';
 
 export class ConfigGenerator {
+  // Keep rule IDs outside the core's JSON and bind them to this exact generation.
+  static readonly rulePaths = new WeakMap<object, Map<string, { ruleId: string; nodeId: string }>>();
   /**
    * Generates the configuration for BlueWing's maintained sing-box core.
    */
@@ -107,6 +111,13 @@ export class ConfigGenerator {
       }
       const nodeOutbound = this.buildNodeOutbound(node);
       if (nodeOutbound) {
+        // SMUX has no session heartbeat. Probe the underlying idle TCP socket
+        // before a silent disconnect can strand new streams on the same link.
+        // Keep these runtime defaults out of raw imports and legacy matching.
+        if (!node.rawOutbound && nodeOutbound.multiplex?.enabled && nodeOutbound.multiplex.protocol === 'smux') {
+          nodeOutbound.tcp_keep_alive = '20s';
+          nodeOutbound.tcp_keep_alive_interval = '5s';
+        }
         outbounds.push(nodeOutbound);
         nodeTags.push(nodeOutbound.tag);
       }
@@ -126,7 +137,9 @@ export class ConfigGenerator {
       outbounds: directOnly ? ['direct'] : nodeTags,
       default: directOnly ? 'direct' : validMainTag,
     });
-    if (!directOnly && !useTun && settings.routingMode === 'rule') {
+    // Probes can delay a cold HTTPS request and can select a direct route.
+    // Keep unmatched traffic on the selected proxy unless explicitly opted in.
+    if (!directOnly && !useTun && settings.routingMode === 'rule' && settings.adaptivePublicRouting === true) {
       outbounds.push({
         type: 'bluewing-adaptive',
         tag: ADAPTIVE_PUBLIC_OUTBOUND,
@@ -420,7 +433,10 @@ export class ConfigGenerator {
       if (ruleItem) routeRules.push(ruleItem);
     }
 
-    // Custom Route Rules
+    // Private outbounds are purposefully absent from both user selectors.
+    // Each enabled rule gets its own transport, even for the same node.
+    let poolIndex = 0;
+    const rulePaths = new Map<string, { ruleId: string; nodeId: string }>();
     for (const r of rules) {
       if (!r.enabled) continue;
       const ruleObj: any = {};
@@ -430,6 +446,43 @@ export class ConfigGenerator {
         ruleObj.outbound = 'direct';
       } else if (r.outbound === 'proxy' || r.outbound === 'direct') {
         ruleObj.outbound = r.outbound;
+      } else if (r.independentConnection === true) {
+        const target = nodes.find(n => n.id === r.outbound);
+        const source = outbounds.find(o => o.tag === `node-${r.outbound}`);
+        if (source && supportsIndependentConnection(target)) {
+          const index = ++poolIndex;
+          const pooled = `rule-pool-${index}`;
+          const managed = target?.type === 'vless' && !target.rawOutbound && source.multiplex?.protocol === 'smux';
+          const mode = !managed ? 'reuse' : r.independentMode === 'fresh' ? 'fresh'
+            : r.independentMode === 'reuse' || settings.clashApiEnabled === false ? 'reuse' : 'auto';
+          ruleObj.outbound = pooled;
+          if (mode !== 'fresh') outbounds.push({ ...source, tag: pooled });
+          if (mode === 'fresh' || mode === 'auto') {
+            const fresh = { ...source, tag: `rule-fresh-${index}` };
+            delete fresh.multiplex;
+            outbounds.push(fresh);
+            ruleObj.outbound = fresh.tag;
+            if (mode === 'auto') {
+              ruleObj.outbound = `rule-path-${index}`;
+              rulePaths.set(ruleObj.outbound, { ruleId: r.id, nodeId: r.outbound });
+              const choices = [pooled, fresh.tag];
+              const backup = r.uploadFallbackId && nodes.find(n => n.id === r.uploadFallbackId);
+              if (backup && canBackUpUpload(backup, r.outbound) && nodeTags.includes(`node-${backup.id}`)) {
+                choices.push(`node-${backup.id}`);
+              }
+              outbounds.push({
+                type: 'selector', tag: ruleObj.outbound, outbounds: choices,
+                default: pooled, interrupt_exist_connections: false,
+              });
+            }
+          }
+        } else if (source) {
+          // Turning off multiplexing still preserves the fixed server.
+          ruleObj.outbound = source.tag;
+        } else {
+          // Never send a missing dedicated node's traffic to another provider.
+          ruleObj.action = 'reject';
+        }
       } else if (nodes.some((n) => n.id === r.outbound)) {
         ruleObj.outbound = `node-${r.outbound}`;
       } else {
@@ -520,18 +573,15 @@ export class ConfigGenerator {
       routeRules.push(ruleObj);
     }
 
-    // Mode-specific route rules
+    // Older imports may lack either built-in. A saved entry (even disabled)
+    // owns its position and state, so never append a second copy of it.
     if (settings.routingMode === 'rule') {
-      routeRules.push(
-        {
-          rule_set: ['geosite-cn'],
-          outbound: 'direct',
-        },
-        {
-          rule_set: ['geoip-cn'],
-          outbound: 'direct',
-        }
-      );
+      if (!rules.some(r => r.id === 'rule-cn-domains')) {
+        routeRules.push({ rule_set: ['geosite-cn'], outbound: 'direct' });
+      }
+      if (!rules.some(r => r.id === 'rule-cn-ips')) {
+        routeRules.push({ rule_set: ['geoip-cn'], outbound: 'direct' });
+      }
     }
 
     // App rules 的 proxy/direct 位于域名规则(含国内直连)之后:应用分流只接管未命中的流量,
@@ -608,7 +658,9 @@ export class ConfigGenerator {
       };
     }
 
+    if (!directOnly) attachProtocolPairs(rootConfig, nodes, rulePaths);
     applyCorporateConfig(rootConfig, corporateRuntime);
+    this.rulePaths.set(rootConfig, rulePaths);
     return rootConfig;
   }
 
@@ -947,7 +999,7 @@ export class ConfigGenerator {
     return endpoint;
   }
 
-  private static buildNodeOutbound(node: ProxyNode): any | null {
+  static buildNodeOutbound(node: ProxyNode): any | null {
     if (node.rawOutbound) {
       return {
         ...node.rawOutbound,
@@ -967,6 +1019,8 @@ export class ConfigGenerator {
         };
 
         if (node.flow) outbound.flow = node.flow;
+        const multiplex = smuxOptions(node.smuxMode);
+        if (multiplex) outbound.multiplex = multiplex;
 
         if (node.tls || node.reality) {
           outbound.tls = {
@@ -1096,6 +1150,13 @@ export class ConfigGenerator {
           },
         };
         if (node.alpn && node.alpn.length > 0) outbound.tls.alpn = node.alpn;
+        if (node.tlsCertificate) {
+          if (!/^-----BEGIN CERTIFICATE-----[A-Za-z0-9+/=\s]+-----END CERTIFICATE-----\s*$/.test(node.tlsCertificate)) {
+            throw new Error('Hysteria 2 信任证书格式错误');
+          }
+          outbound.tls.certificate = [node.tlsCertificate];
+          outbound.tls.insecure = false;
+        }
         if (node.upMbps) outbound.up_mbps = node.upMbps;
         if (node.downMbps) outbound.down_mbps = node.downMbps;
         if (node.obfs) {

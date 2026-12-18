@@ -3,6 +3,7 @@ import { coreApiHeaders } from '../security/CoreApiAuth';
 import https from 'https';
 import tls from 'tls';
 import net from 'net';
+import { randomBytes } from 'node:crypto';
 import { URL } from 'url';
 import { TcpPing } from './TcpPing';
 import { LatencyResult } from '../../types';
@@ -17,6 +18,64 @@ export interface NodeSpeedResult {
 }
 
 export class SpeedTestRunner {
+  // All per-node transfers use the same selector. Hold it through the reset
+  // response so a previous test cannot change the route of a later one.
+  private static selectorQueue: Promise<void> = Promise.resolve();
+
+  private static async onTestNode(
+    tag: string, clashPort: number, signal: AbortSignal, run: () => Promise<number>,
+  ): Promise<number> {
+    const previous = this.selectorQueue;
+    let release!: () => void;
+    this.selectorQueue = new Promise<void>(resolve => { release = resolve; });
+    await previous;
+    try {
+      if (signal.aborted || !await this.setSpeedtestSelector(tag, clashPort)) return 0;
+      try {
+        return signal.aborted ? 0 : await run();
+      } finally {
+        await this.resetSpeedtestSelector(clashPort);
+      }
+    } finally {
+      release();
+    }
+  }
+
+  /** Opt-in verification only. Never use a direct connection or replay app data. */
+  static async checkUpload(nodeId: string, clashPort: number, testPort: number, parent: AbortSignal): Promise<number> {
+    return this.checkUploadTag('node-' + nodeId, clashPort, testPort, parent);
+  }
+
+  // Internal transport tags point to a specific path even while the node is on UDP.
+  static async checkUploadTag(tag: string, clashPort: number, testPort: number, parent: AbortSignal): Promise<number> {
+    const signal = AbortSignal.any([parent, AbortSignal.timeout(6000)]);
+    return this.onTestNode(tag, clashPort, signal, async () => {
+      const host = 'speed.cloudflare.com';
+      const body = randomBytes(256 * 1024);
+      const start = performance.now();
+      const socket = await this.createConnectTunnel('127.0.0.1', testPort, host, 443, 3500, signal);
+      try {
+        if (signal.aborted) return 0;
+        return await new Promise<number>(resolve => {
+          const req = https.request({
+            hostname: host, method: 'POST', path: '/__up', signal,
+            createConnection: () => tls.connect({ socket, servername: host, rejectUnauthorized: true }),
+            headers: { 'Content-Type': 'application/octet-stream', 'Content-Length': body.length, Connection: 'close' },
+          }, res => {
+            res.on('error', () => resolve(0));
+            res.on('end', () => resolve(res.statusCode === 200 && res.complete && req.writableFinished
+              ? body.length * 1000 / Math.max(1, performance.now() - start) : 0));
+            res.resume();
+          });
+          req.on('error', () => resolve(0));
+          req.end(body);
+        });
+      } finally {
+        socket.destroy();
+      }
+    }).catch(() => 0);
+  }
+
   // Map of active test task AbortControllers keyed by taskId or nodeId
   private static activeTasks: Map<string, AbortController> = new Map();
 
@@ -182,25 +241,12 @@ export class SpeedTestRunner {
 
     try {
       if (nodeId && speedtestPort) {
-        // Set isolated speedtest-selector in Clash API (NEVER touches 'proxy' selector)
-        const selectorSet = await this.setSpeedtestSelector(nodeId, clashPort);
-        if (!selectorSet) {
-          // 切换失败(核心未就绪等):直接放弃,避免静默测出"本机直连"的错误速度
-          console.warn(`[SpeedTest] Failed to set speedtest-selector for node ${nodeId}, abort test`);
-          return 0;
-        }
-
-        try {
-          const speed = await this.withDownloadWatchdog(
+        return await this.onTestNode(`node-${nodeId}`, clashPort, abortCtrl.signal, () =>
+          this.withDownloadWatchdog(
             this.doDownload(downloadUrl, durationSec, speedtestPort, abortCtrl.signal, onProgress),
             durationSec,
             abortCtrl
-          );
-          return speed;
-        } finally {
-          // Reset speedtest-selector to 'direct'
-          this.resetSpeedtestSelector(clashPort).catch(() => {});
-        }
+          ));
       }
 
       // If no nodeId, download via active proxyPort or direct
@@ -303,9 +349,9 @@ export class SpeedTestRunner {
   /**
    * Switch the dedicated speedtest-selector in Clash API
    */
-  private static setSpeedtestSelector(nodeId: string, clashPort: number): Promise<boolean> {
+  private static setSpeedtestSelector(tag: string, clashPort: number): Promise<boolean> {
     return new Promise((resolve) => {
-      const payload = JSON.stringify({ name: `node-${nodeId}` });
+      const payload = JSON.stringify({ name: tag });
       const req = http.request(
         {
           hostname: '127.0.0.1',
@@ -318,7 +364,7 @@ export class SpeedTestRunner {
           },
           timeout: 2000,
         },
-        (res) => resolve(res.statusCode === 204 || res.statusCode === 200)
+        (res) => { res.resume(); resolve(res.statusCode === 204 || res.statusCode === 200); }
       );
       req.on('error', () => resolve(false));
       req.on('timeout', () => {
@@ -348,7 +394,7 @@ export class SpeedTestRunner {
           },
           timeout: 1000,
         },
-        (res) => resolve(res.statusCode === 204 || res.statusCode === 200)
+        (res) => { res.resume(); resolve(res.statusCode === 204 || res.statusCode === 200); }
       );
       req.on('error', () => resolve(false));
       req.on('timeout', () => {
@@ -636,13 +682,15 @@ export class SpeedTestRunner {
     proxyPort: number,
     targetHost: string,
     targetPort: number,
-    timeoutMs: number
+    timeoutMs: number,
+    signal?: AbortSignal
   ): Promise<net.Socket> {
     return new Promise((resolve, reject) => {
       const req = http.request({
         host: proxyHost,
         port: proxyPort,
         method: 'CONNECT',
+        signal,
         path: `${targetHost}:${targetPort}`,
         headers: {
           Host: `${targetHost}:${targetPort}`,

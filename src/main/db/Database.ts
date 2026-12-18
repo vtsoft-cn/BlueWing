@@ -4,6 +4,7 @@ import { ProxyNode, Subscription, RouteRule, AppRule, DnsConfig, AppSettings, Vp
 import { CredentialSecurity } from '../security/CredentialSecurity';
 import { storedNode, storedEngine, storedSubscription, storedSettings } from '../security/SecretFields';
 import { ImportJournal } from './backup/ImportJournal';
+import { mergeConnectionProfiles } from './mergeConnectionProfiles';
 
 export class Database {
   public static readonly CURRENT_SCHEMA_VERSION = 3;
@@ -28,6 +29,7 @@ export class Database {
   private sessionOnly = false;
   private pendingChanges = false;
   private reconfigureRecords = 0;
+  private preserveBeforePoolMerge = false;
 
   public credentialStatus() {
     return {
@@ -101,6 +103,7 @@ export class Database {
       dnsOptimistic: true,
 
       routingMode: 'rule',
+      adaptivePublicRouting: false,
       logLevel: 'info',
       clashApiEnabled: true,
       clashApiPort: 9090,
@@ -277,6 +280,17 @@ export class Database {
     if (Array.isArray(data.appRules)) this.appRules = data.appRules.filter((r:any)=>r?.id);
     if (data.dns && typeof data.dns === 'object') this.dns = {...this.dns,...data.dns};
     if (typeof data.activeNodeId === 'string') this.activeNodeId = data.activeNodeId;
+    this.preserveBeforePoolMerge = false;
+    if (this.credentialStatus().mode === 'normal' && Array.isArray(data.rules) && Array.isArray(data.nodes)) {
+      const input = { nodes: this.nodes, rules: this.rules, activeNodeId: this.activeNodeId };
+      const merged = mergeConnectionProfiles(input);
+      if (merged !== input) {
+        this.nodes = merged.nodes;
+        this.rules = merged.rules;
+        this.activeNodeId = merged.activeNodeId;
+        this.preserveBeforePoolMerge = true;
+      }
+    }
   }
 
   private recoverFromBackup(): void {
@@ -370,11 +384,17 @@ export class Database {
           const backupTemp = `${bakPath}.tmp`;
           fs.writeFileSync(backupTemp, JSON.stringify(previous), { mode: 0o600 });
           fs.renameSync(backupTemp, bakPath);
-        } catch (error) { if (String((error as Error)?.message).includes('CREDENTIAL_STORE_LOCKED')) throw error; }
+          if (this.preserveBeforePoolMerge) {
+            fs.copyFileSync(bakPath, `${this.dbPath}.before-pool-merge-${Date.now()}.bak`, fs.constants.COPYFILE_EXCL);
+          }
+        } catch (error) {
+          if (this.preserveBeforePoolMerge || CredentialSecurity.isLockedError(error)) throw error;
+        }
       }
 
       // 3. Rename temp file to target file
       fs.renameSync(tempPath, this.dbPath);
+      this.preserveBeforePoolMerge = false;
       this.sessionOnly = false; this.pendingChanges = false;
       this.reconfigureRecords = 0;
      
@@ -569,6 +589,7 @@ export class Database {
       dnsOptimistic: true,
 
       routingMode: 'rule',
+      adaptivePublicRouting: false,
       logLevel: 'info',
       clashApiEnabled: true,
       clashApiPort: 9090,

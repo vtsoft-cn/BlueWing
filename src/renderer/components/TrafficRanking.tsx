@@ -11,7 +11,7 @@ const periods = { live: '实时速度', recent: '近 1 分钟', session: '本次
 const metrics = { download: '下行', upload: '上行', total: '合计' } as const;
 
 function formatBytes(bytes: number) {
-  if (bytes <= 0) return '0 B';
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
   const units = ['B', 'KB', 'MB', 'GB', 'TB', 'PB'];
   const index = Math.min(units.length - 1, Math.floor(Math.log(bytes) / Math.log(1024)));
   return `${(bytes / 1024 ** index).toFixed(1)} ${units[index]}`;

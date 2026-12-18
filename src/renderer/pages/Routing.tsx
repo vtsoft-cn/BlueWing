@@ -1,13 +1,24 @@
-import React, { useState } from 'react';
-import { ModalCloseX, ModalShell } from '../components/ModalShell';
+import React, { useEffect, useState } from 'react';
+import { ModalShell } from '../components/ModalShell';
 import { Portal } from '../components/Portal';
-import {Plus, Trash2, Pencil, RefreshCw, GitFork, Globe, Slash, X, ArrowUp, ArrowDown, ArrowUpToLine, GripVertical} from 'lucide-react';
-import { RouteRule, AppSettings, ProxyNode } from '../../types';
+import { Plus, Trash2, Pencil, RefreshCw, GitFork, Globe, Slash, ArrowUp, ArrowDown, ArrowUpToLine, GripVertical } from 'lucide-react';
+import { RouteRule, RuleHealth, AppSettings, ProxyNode } from '../../types';
 import { toast } from '../components/Toast';
-import { Select } from '../components/Select';
-import { FieldLabel, inputCls, Input } from '../components/ui';
+import { useRouteHealth } from './ProtocolRouting';
+import { RouteRuleEditor } from './RouteRuleEditor';
+import { supportsIndependentConnection } from '../../utils/routingPools';
 
 const ruleDragType = 'application/x-bluewing-route-rule';
+const healthText: Record<RuleHealth['reason'], string> = {
+  'udp-active': 'TCP 连续异常，新连接已切换至 UDP',
+  'tcp-restored': 'TCP 已恢复，新连接已切回主线路',
+  fresh: '握手无响应，已改为单独建连',
+  slow: '检测到慢上传，可在编辑中设置备用节点',
+  checking: '检测到慢上传，正在验证备用节点',
+  backup: '原节点上传慢，新连接已切至备用节点',
+  'no-improvement': '备用测速未达标，保留当前线路',
+  rollback: '备用节点无响应，已回到原节点',
+};
 
 function getDropSlot(event: React.DragEvent<HTMLDivElement>): number {
   const rows = event.currentTarget.children;
@@ -20,6 +31,7 @@ function getDropSlot(event: React.DragEvent<HTMLDivElement>): number {
 
 interface RoutingProps {
   rules: RouteRule[];
+  activeNodeId: string;
   onSaveRules: (rules: RouteRule[]) => void;
   settings: AppSettings;
   onUpdateSettings: (settings: Partial<AppSettings>) => void;
@@ -28,12 +40,14 @@ interface RoutingProps {
 
 export const Routing: React.FC<RoutingProps> = ({
   rules,
+  activeNodeId,
   onSaveRules,
   settings,
   onUpdateSettings,
   nodes,
 }) => {
   const [isAdding, setIsAdding] = useState(false);
+  const health = useRouteHealth();
   // 关闭动画经 ModalShell(useModalExit)后执行真实关闭
   const requestClose = () => {
     setIsAdding(false);
@@ -41,16 +55,6 @@ export const Routing: React.FC<RoutingProps> = ({
   };
   const [editingRule, setEditingRule] = useState<RouteRule | null>(null);
   const [isUpdatingRuleSets, setIsUpdatingRuleSets] = useState(false);
-  const [formData, setFormData] = useState<Partial<RouteRule>>({
-    name: '',
-    outbound: 'direct',
-    domains: [],
-    ip: [],
-    port: '',
-    enabled: true,
-  });
-  const [domainInput, setDomainInput] = useState('');
-  const [ipInput, setIpInput] = useState('');
   const [draggedRuleId, setDraggedRuleId] = useState<string | null>(null);
   const [dropSlot, setDropSlot] = useState<number | null>(null);
 
@@ -123,70 +127,22 @@ export const Routing: React.FC<RoutingProps> = ({
     }
   };
 
-  const openAddModal = () => {
-    setEditingRule(null);
-    setFormData({ name: '', outbound: 'direct', domains: [], ip: [], port: '', enabled: true });
-    setDomainInput('');
-    setIpInput('');
-    setIsAdding(true);
-  };
-
-  const openEditModal = (rule: RouteRule) => {
+  const openEditor = (rule: RouteRule | null) => {
     setEditingRule(rule);
-    setFormData({
-      name: rule.name,
-      outbound: rule.outbound,
-      domains: rule.domains || [],
-      ip: rule.ip || [],
-      port: rule.port || '',
-      enabled: rule.enabled,
-    });
-    setDomainInput((rule.domains || []).join('\n'));
-    setIpInput((rule.ip || []).join('\n'));
     setIsAdding(true);
   };
 
-  const handleSaveRule = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!formData.name) return;
-
-    const domains = domainInput
-      .split('\n')
-      .map((d) => d.trim())
-      .filter(Boolean);
-    const ip = ipInput
-      .split('\n')
-      .map((i) => i.trim())
-      .filter(Boolean);
-
-    const ruleBody = {
-      name: formData.name,
-      domains: domains.length > 0 ? domains : undefined,
-      ip: ip.length > 0 ? ip : undefined,
-      port: formData.port || undefined,
-      outbound: formData.outbound || 'direct',
-    };
-
+  const saveRule = (rule: RouteRule) => {
     if (editingRule) {
-      // 编辑:保留原 id 与启停状态
-      const updated = rules.map((r) =>
-        r.id === editingRule.id ? { ...r, ...ruleBody, id: r.id, enabled: r.enabled } : r
-      );
-      onSaveRules(updated);
-    } else {
-      const newRule: RouteRule = {
-        id: Math.random().toString(36).substring(2),
-        enabled: true,
-        ...ruleBody,
-      };
-      onSaveRules([...rules, newRule]);
+      onSaveRules(rules.map(r => r.id === editingRule.id ? rule : r));
+      return;
     }
-
-    setIsAdding(false);
-    setEditingRule(null);
-    setFormData({ name: '', outbound: 'direct', enabled: true });
-    setDomainInput('');
-    setIpInput('');
+    // Specific websites must be able to override a broad domestic default.
+    // Applications honor domestic routes unless explicitly reordered.
+    const next = [...rules];
+    const domestic = rules.findIndex(r => r.id === 'rule-cn-domains' || r.id === 'rule-cn-ips');
+    next.splice(rule.processName?.length || domestic < 0 ? next.length : domestic, 0, rule);
+    onSaveRules(next);
   };
 
   return (
@@ -214,7 +170,7 @@ export const Routing: React.FC<RoutingProps> = ({
             <GitFork className="w-5 h-5 mt-0.5 flex-shrink-0" />
             <div>
               <div className="font-bold text-xs">规则分流 (推荐)</div>
-              <div className="text-[11px] opacity-80 mt-0.5">国内直连，国外走代理，拦截广告</div>
+              <div className="text-[11px] opacity-80 mt-0.5">按规则分流，默认国内直连、国外走代理</div>
             </div>
           </button>
 
@@ -248,6 +204,22 @@ export const Routing: React.FC<RoutingProps> = ({
             </div>
           </button>
         </div>
+        {settings.routingMode === 'rule' && !settings.tunEnabled && nodes.length > 0 && (
+          <label className="flex cursor-pointer items-start gap-2.5 pt-1">
+            <input
+              type="checkbox"
+              className="mt-0.5 h-4 w-4 shrink-0 rounded accent-blue-600"
+              checked={settings.adaptivePublicRouting === true}
+              onChange={event => onUpdateSettings({ adaptivePublicRouting: event.target.checked })}
+            />
+            <span className="text-xs font-medium text-slate-800 dark:text-slate-200">
+              允许自动尝试直连
+              <span className="mt-1 block text-[11px] font-normal text-slate-500 dark:text-slate-400">
+                关闭时，未匹配规则的公网请求直接走代理。开启后会对部分 HTTPS 网站测试直连和代理，首次访问可能变慢，也可能改走直连。
+              </span>
+            </span>
+          </label>
+        )}
       </div>
 
       {/* 2. Custom Routing Rules List */}
@@ -258,7 +230,7 @@ export const Routing: React.FC<RoutingProps> = ({
               分流规则列表
             </h4>
             <p className="text-xs text-slate-400">
-              规则从上到下匹配。可拖动左侧把手或点击右侧按钮调整顺序。公司网络等例外规则应放在国内直连之前，内置规则也可排序和停用。
+              按网站或 Windows 程序分流。可拖动排序，企业 VPN 资源仍按接入策略处理。
             </p>
           </div>
 
@@ -273,11 +245,11 @@ export const Routing: React.FC<RoutingProps> = ({
               <span>{isUpdatingRuleSets ? '更新中...' : '更新规则数据'}</span>
             </button>
             <button
-              onClick={openAddModal}
+              onClick={() => openEditor(null)}
               className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 dark:bg-blue-500 dark:hover:bg-blue-400 text-white text-xs font-medium flex items-center space-x-1.5 shadow-sm shadow-blue-500/25 transition-colors whitespace-nowrap"
             >
               <Plus className="w-4 h-4" />
-              <span>添加自定义规则</span>
+              <span>添加规则</span>
             </button>
           </div>
         </div>
@@ -296,6 +268,10 @@ export const Routing: React.FC<RoutingProps> = ({
             const isDirect = rule.outbound === 'direct';
             const isBlock = rule.outbound === 'block';
             const isDefault = isDefaultRule(rule.id);
+            const target = nodes.find(node => node.id === rule.outbound);
+            const isolated = rule.independentConnection && supportsIndependentConnection(target);
+            const status = rule.enabled && isolated ? health.find(h => h.ruleId === rule.id) : undefined;
+            const current = status ? nodes.find(n => n.id === status.nodeId) : target;
 
             return (
               <div
@@ -342,8 +318,13 @@ export const Routing: React.FC<RoutingProps> = ({
                     <div className="flex items-center space-x-2 text-[11px] text-slate-400 mt-0.5">
                       {rule.domains && <span>{rule.domains.length} 域名规则</span>}
                       {rule.ip && <span>{rule.ip.length} IP 规则</span>}
+                      {!!rule.processName?.length && <span className="truncate">{rule.processName.join('、')}</span>}
+                      {!!rule.processPath?.length && <span>{rule.processPath.length} 个程序路径</span>}
                       {rule.port && <span>端口: {rule.port}</span>}
                     </div>
+                    {status && <div role="status" className="mt-1 text-[11px] leading-4 text-amber-700 dark:text-amber-400">
+                      {healthText[status.reason]}
+                    </div>}
                   </div>
                 </div>
 
@@ -382,23 +363,27 @@ export const Routing: React.FC<RoutingProps> = ({
                   </div>
                   {/* Outbound Badge */}
                   <span
-                    className={`text-[10px] font-bold uppercase px-2.5 py-0.5 rounded-full whitespace-nowrap ${
+                    title={current?.name}
+                    className={`max-w-[170px] truncate text-[11px] font-medium px-2.5 py-0.5 rounded-full whitespace-nowrap ${
                       isProxy
                         ? 'bg-blue-500/10 text-blue-600 dark:text-blue-400 border border-blue-500/20'
                         : isDirect
                         ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20'
                         : isBlock
                         ? 'bg-red-500/10 text-red-600 border border-red-500/20'
-                        : 'bg-purple-500/10 text-purple-600 border border-purple-500/20'
+                        : 'bg-purple-500/10 text-purple-700 dark:text-purple-300 border border-purple-500/20'
                     }`}
                   >
-                    {isProxy ? '代理 (Proxy)' : isDirect ? '直连 (Direct)' : isBlock ? '阻止 (Block)' : '指定节点'}
+                    {isProxy ? '跟随当前代理' : isDirect ? '直连' : isBlock ? '阻止' :
+                      !current ? '节点已失效' : (status?.path === 'backup' ? '备用 · ' :
+                        status?.path === 'fresh' || (isolated && rule.independentMode === 'fresh' && !current.rawOutbound) ? '新建 · ' :
+                        isolated ? '独立 · ' : '指定 · ') + current.name}
                   </span>
 
                   {!isDefault && (
                     <>
                       <button
-                        onClick={() => openEditModal(rule)}
+                        onClick={() => openEditor(rule)}
                         className="p-1 rounded-md text-slate-400 hover:text-blue-600 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
                         title="编辑此规则"
                       >
@@ -406,6 +391,7 @@ export const Routing: React.FC<RoutingProps> = ({
                       </button>
                       <button
                         onClick={() => handleDeleteRule(rule.id)}
+                        title="删除此规则"
                         className="p-1 rounded-md text-slate-400 hover:text-red-600 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
@@ -422,93 +408,10 @@ export const Routing: React.FC<RoutingProps> = ({
       {/* Add Rule Modal */}
       {isAdding && (
         <Portal>
-        <ModalShell overlayClassName="bg-black/60 z-[200]" onClose={requestClose}>
-      <div className="bg-white dark:bg-slate-900 rounded-2xl max-w-md w-full p-5 border border-slate-200 dark:border-slate-800 shadow-2xl space-y-4">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-200 dark:border-slate-800">
-              <h3 className="font-bold text-sm text-slate-900 dark:text-slate-100">
-                {editingRule ? '编辑分流规则' : '添加自定义分流规则'}
-              </h3>
-              <ModalCloseX onClick={requestClose} />
-            </div>
-
-            <form onSubmit={handleSaveRule} className="space-y-3 text-xs">
-              <div>
-                <FieldLabel>
-                  规则名称
-                </FieldLabel>
-                <Input
-                  type="text"
-                  required
-                  value={formData.name}
-                  onChange={(e) => setFormData({ ...formData, name: e.target.value })}
-                  placeholder="例如: 我的特定域名代理"
-                />
-              </div>
-
-              <div>
-                <FieldLabel>
-                  分流动作 (Outbound)
-                </FieldLabel>
-                <Select
-                  value={formData.outbound || 'proxy'}
-                  onChange={(v) => setFormData({ ...formData, outbound: v })}
-                  className={inputCls}
-                  options={[
-                    { value: 'proxy', label: '代理 (Proxy)' },
-                    { value: 'direct', label: '直连 (Direct)' },
-                    { value: 'block', label: '阻止 / 屏蔽 (Block)' },
-                    ...nodes.map((n) => ({ value: n.id, label: `指定节点: ${n.name}` })),
-                  ]}
-                />
-              </div>
-
-              <div>
-                <FieldLabel>
-                  匹配域名 (一行一个，支持 domain:, full:, geosite:)
-                </FieldLabel>
-                <textarea
-                  rows={3}
-                  value={domainInput}
-                  onChange={(e) => setDomainInput(e.target.value)}
-                  placeholder="domain:google.com&#10;geosite:github"
-                  className="w-full p-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 font-mono text-xs focus:outline-none"
-                />
-              </div>
-
-              <div>
-                <FieldLabel>
-                  匹配 IP (一行一个，支持 CIDR 或 geoip:)
-                </FieldLabel>
-                <textarea
-                  rows={2}
-                  value={ipInput}
-                  onChange={(e) => setIpInput(e.target.value)}
-                  placeholder="geoip:cn&#10;192.168.1.0/24"
-                  className="w-full p-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 font-mono text-xs focus:outline-none"
-                />
-              </div>
-
-              <div className="flex items-center justify-end space-x-3 pt-3 border-t border-slate-200 dark:border-slate-800">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setIsAdding(false);
-                    setEditingRule(null);
-                  }}
-                  className="px-4 py-2 rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
-                >
-                  取消
-                </button>
-                <button
-                  type="submit"
-                  className="px-5 py-2 rounded-lg bg-blue-600 text-white hover:bg-blue-700"
-                >
-                  {editingRule ? '保存修改' : '添加规则'}
-                </button>
-              </div>
-            </form>
-          </div>
-    </ModalShell>
+          <ModalShell overlayClassName="bg-black/60 z-[200]" onClose={requestClose}>
+            <RouteRuleEditor rule={editingRule} nodes={nodes} activeNodeId={activeNodeId} onSave={saveRule}
+              canRecover={settings.clashApiEnabled !== false} />
+          </ModalShell>
         </Portal>
       )}
     </div>

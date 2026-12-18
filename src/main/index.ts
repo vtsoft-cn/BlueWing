@@ -1,6 +1,7 @@
 import { app, BrowserWindow, dialog, ipcMain as electronIpcMain, nativeTheme, powerMonitor, screen, shell } from 'electron';
 import { guardedIpc } from './security/IpcSecurity';
 import { ConnectionIntent } from './core/ConnectionIntent';
+import { canBackUpUpload } from '../utils/routingPools';
 import { fetchTrafficSnapshot, TrafficSampler } from './core/TrafficSampler';
 import path from 'path';
 import { pathToFileURL } from 'url';
@@ -8,6 +9,7 @@ import fs from 'fs';
 import dns from 'dns';
 import { spawn } from 'child_process';
 import { Database } from './db/Database';
+import { applyPendingPairing } from './db/ProtocolPairing';
 import { resolveDataDir } from './system/DataDirResolver';
 import { launchDataDir } from './system/LaunchDataDir';
 import { isRunningAsAdmin } from './system/Elevation';
@@ -309,6 +311,8 @@ app.whenReady().then(async () => {
   await warnAndExitIfForeignInstance();
   if (quitState !== 'running') return;
   bootLog('foreign-instance check passed');
+  const pairing = applyPendingPairing(Database.getInstance());
+  if (pairing !== 'none') bootLog('protocol pairing: ' + pairing);
 
   initializeCoreLifecycle();
   createWindow();
@@ -982,6 +986,8 @@ ipcMain.handle('core:restart', async () => {
   return handleCoreStart({ userInitiated: true });
 });
 ipcMain.handle('core:getState', () => SingBoxManager.getInstance().getState());
+ipcMain.handle('core:getRuleHealth', () => SingBoxManager.getInstance().getRuleHealth());
+
 ipcMain.handle('core:getVersion', () => SingBoxManager.getInstance().getVersion());
 ipcMain.handle('core:getLiveConfig', () => SingBoxManager.getInstance().getLiveConfig());
 ipcMain.handle('core:validateConfig', () => {
@@ -1010,6 +1016,10 @@ const proxyLifecycle = new ProxyLifecycle({
   pid: () => SingBoxManager.getInstance().getPid(),
 }, () => Database.getInstance().getSettings());
 function initializeCoreLifecycle(): void {
+  // Creating the manager reads the encrypted database. Register listeners only after app readiness.
+  SingBoxManager.getInstance().on('ruleHealth', health => {
+    if (quitState === 'running') mainWindow?.webContents.send('core:ruleHealth', health);
+  });
 SingBoxManager.getInstance().setConfigEnricher(async config=>{
   const runtime=await getCorporateVpn().prepareRuntime(true);
   SystemProxy.setCorporateRouting(runtime.profiles.length>0);
@@ -1074,11 +1084,18 @@ ipcMain.handle('nodes:bulkUpdateFields', (_, patches) => {
   if (applied > 0) broadcastNodesChanged();
   return applied;
 });
-ipcMain.handle('nodes:updateFull', (_, node) => {
-  const ok = Database.getInstance().updateNode(node);
+ipcMain.handle('nodes:updateFull', async (_, node) => {
+  const db = Database.getInstance();
+  const previous = db.getNodes().find(n => n.id === node.id);
+  const ok = db.updateNode(node);
   if (ok) {
     TrayManager.getInstance().updateMenu();
     broadcastNodesChanged();
+    const inUse = db.getActiveNodeId() === node.id || db.getRules().some(r => r.enabled && r.outbound === node.id);
+    if (inUse && SingBoxManager.getInstance().getState() === 'running' &&
+        JSON.stringify(ConfigGenerator.buildNodeOutbound(previous!)) !== JSON.stringify(ConfigGenerator.buildNodeOutbound(node))) {
+      return handleCoreStart();
+    }
   }
   return ok;
 });
@@ -1302,12 +1319,13 @@ ipcMain.handle('subs:update', (_, id) => updateSubscriptionById(id));
 
 // Routing & Apps
 ipcMain.handle('routing:getRules', () => Database.getInstance().getRules());
-ipcMain.handle('routing:saveRules', (_, rules) => {
+ipcMain.handle('routing:saveRules', async (_, rules) => {
   Database.getInstance().saveRules(rules);
   // 核心运行中:自动重载使新规则立即生效(修复:此前改动需手动重连才生效)
   if (SingBoxManager.getInstance().getState() === 'running') {
-    handleCoreStart();
+    return handleCoreStart();
   }
+  return true;
 });
 ipcMain.handle('routing:getAppRules', () => Database.getInstance().getAppRules());
 ipcMain.handle('routing:saveAppRules', (_, rules) => {
@@ -1392,6 +1410,29 @@ ipcMain.handle('speedtest:download', (_, url, nodeId) => {
     nodeId,
     settings.clashApiPort || 9090
   );
+});
+ipcMain.handle('speedtest:upload', async (_, ids: string[]) => {
+  const db = Database.getInstance();
+  const core = SingBoxManager.getInstance();
+  const settings = db.getSettings();
+  const nodes = db.getNodes();
+  if (core.getState() !== 'running' || settings.clashApiEnabled === false ||
+      !Array.isArray(ids) || !ids.length || ids.length > 2 || new Set(ids).size !== ids.length ||
+      !ids.every(id => typeof id === 'string' && nodes.some(n => n.id === id && canBackUpUpload(n, '')))) return [];
+  const controller = new AbortController();
+  const cancel = () => controller.abort();
+  core.once('stateChange', cancel);
+  try {
+    const results: number[] = [];
+    for (const id of ids) {
+      if (controller.signal.aborted) return [];
+      results.push(await SpeedTestRunner.checkUpload(id, settings.clashApiPort || 9090,
+        (settings.mixedPort || 2080) + 1, controller.signal));
+    }
+    return controller.signal.aborted ? [] : results;
+  } finally {
+    core.off('stateChange', cancel);
+  }
 });
 ipcMain.handle('speedtest:cancel', (_, nodeId) => SpeedTestRunner.cancel(nodeId));
 
@@ -1580,6 +1621,7 @@ ipcMain.handle('settings:save', async (_, s) => {
     'dnsCache',
     'dnsOptimistic',
     'routingMode',
+    'adaptivePublicRouting',
     'logLevel',
     'clashApiEnabled',
     'clashApiPort',

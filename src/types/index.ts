@@ -39,6 +39,7 @@ export interface ProxyNode {
   alterId?: number; // VMess
   network?: string; // tcp, udp
   flow?: string; // xtls-rprx-vision
+  smuxMode?: 'parallel' | 'reuse';
   
   // TLS & Reality
   tls?: boolean;
@@ -65,6 +66,10 @@ export interface ProxyNode {
   mtu?: number;
   reserved?: number[];
   
+  // Same-host, authenticated UDP failover for a VLESS TCP node.
+  protocolFallbackId?: string;
+  // Public trust anchor for a private Hysteria 2 server (PEM, never a private key).
+  tlsCertificate?: string;
   // Hysteria / TUIC specific
   upMbps?: number;
   downMbps?: number;
@@ -108,7 +113,20 @@ export interface RouteRule {
   protocol?: string; // http, tls, dns, bittorrent
   processName?: string[]; // chrome.exe
   processPath?: string[];
+  /** A separate multiplex client for this rule's fixed node. */
+  independentConnection?: boolean;
+  /** Built-in VLESS only. Absent means automatic recovery when the local API is available. */
+  independentMode?: 'reuse' | 'fresh';
+  /** Explicit opt-in for a measured upload fallback on this rule only. */
+  uploadFallbackId?: string;
   outbound: 'proxy' | 'direct' | 'block' | string; // 'proxy' or node ID
+}
+
+export interface RuleHealth {
+  ruleId: string;
+  nodeId: string;
+  path: 'primary' | 'fresh' | 'backup';
+  reason: 'fresh' | 'slow' | 'checking' | 'backup' | 'no-improvement' | 'rollback' | 'udp-active' | 'tcp-restored';
 }
 
 export interface AppRule {
@@ -193,6 +211,7 @@ export interface AppSettings {
   
   // Core & Routing
   routingMode: 'rule' | 'global' | 'direct';
+  adaptivePublicRouting?: boolean;
   logLevel: 'panic' | 'error' | 'warn' | 'info' | 'debug' | 'trace';
   clashApiEnabled: boolean;
   clashApiPort: number;

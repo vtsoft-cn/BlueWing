@@ -5,6 +5,8 @@ import path from 'path';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
 import { ConfigGenerator } from '../main/core/ConfigGenerator';
+import { PoolStalls, watchIndependentPools } from '../main/core/PoolRecovery';
+import { UploadHealth, fasterUpload } from '../main/core/UploadHealth';
 import { UniversalSubscriptionParser } from '../main/net/UniversalSubscriptionParser';
 import { SpeedTestRunner } from '../main/net/SpeedTestRunner';
 import { ProcessScanner } from '../main/system/ProcessScanner';
@@ -251,7 +253,192 @@ describe('Routing and App Rules in ConfigGenerator', () => {
     assert.equal(config.outbounds.find((o: any) => o.tag === 'proxy').default, 'node-node-test');
   });
 
-  test('Adaptive HTTPS runs after explicit and managed routes, and stays out of global and TUN modes', () => {
+  test('Rule mode emits each domestic default once and respects disabled built-ins', () => {
+    const dns: DnsConfig = {
+      mode: 'standard', remoteDns: 'https://1.1.1.1/dns-query', directDns: '223.5.5.5',
+      fakeIpRange: '198.18.0.0/15', enableDnsRouting: true, servers: [],
+    };
+    const domains: RouteRule = {
+      id: 'rule-cn-domains', name: 'CN domains', enabled: true, domains: ['geosite:cn'], outbound: 'direct',
+    };
+    const ips: RouteRule = {
+      id: 'rule-cn-ips', name: 'CN IPs', enabled: true, ip: ['geoip:cn'], outbound: 'direct',
+    };
+    const domestic = (rules: RouteRule[]) => ConfigGenerator.generate(
+      sampleNode.id, [sampleNode], rules, [], dns, { ...defaultSettings, routingMode: 'rule' },
+    ).route.rules.filter((r: any) => r.outbound === 'direct')
+      .flatMap((r: any) => r.rule_set || []).filter((tag: string) => ['geosite-cn', 'geoip-cn'].includes(tag));
+
+    assert.deepEqual(domestic([ips, domains]), ['geoip-cn', 'geosite-cn']);
+    assert.deepEqual(domestic([{ ...domains, enabled: false }, ips]), ['geoip-cn']);
+    assert.deepEqual(domestic([domains, { ...ips, enabled: false }]), ['geosite-cn']);
+    assert.deepEqual(domestic([]), ['geosite-cn', 'geoip-cn'], 'legacy configs without built-ins retain split routing');
+  });
+
+  test('A priority domain follows the active proxy and preserves its imported SMUX limits', () => {
+    const dns: DnsConfig = {
+      mode: 'standard', remoteDns: 'https://1.1.1.1/dns-query', directDns: '223.5.5.5',
+      fakeIpRange: '198.18.0.0/15', enableDnsRouting: true, servers: [],
+    };
+    const multiplex = { enabled: true, protocol: 'smux', max_connections: 4, min_streams: 1 };
+    const [imported] = UniversalSubscriptionParser.parse(JSON.stringify({ outbounds: [{
+      tag: 'parallel', type: 'vless', server: 'proxy.example.com', server_port: 443,
+      uuid: 'aaaaaaaa-1111-4444-8888-aaaaaaaaaaaa', multiplex,
+    }] }));
+    const rules: RouteRule[] = [
+      { id: 'work', name: 'Work', enabled: true, domains: ['domain:work.example.com'], outbound: 'proxy' },
+      { id: 'rule-cn-domains', name: 'CN domains', enabled: true, domains: ['geosite:cn'], outbound: 'direct' },
+    ];
+    for (const selected of [imported, sampleNode]) {
+      const config = ConfigGenerator.generate(selected.id, [sampleNode, imported], rules, [], dns,
+        { ...defaultSettings, routingMode: 'rule' });
+      const priority = config.route.rules.findIndex((r: any) => r.domain_suffix?.includes('work.example.com'));
+      const domestic = config.route.rules.findIndex((r: any) => r.rule_set?.includes('geosite-cn'));
+      assert.ok(priority >= 0 && priority < domestic);
+      assert.equal(config.route.rules[priority].outbound, 'proxy');
+      const outbound = (tag: string) => config.outbounds.find((o: any) => o.tag === tag);
+      assert.equal(outbound('proxy').default, `node-${selected.id}`);
+      assert.deepEqual(outbound(`node-${imported.id}`).multiplex, multiplex);
+      assert.equal(outbound(`node-${imported.id}`).tcp_keep_alive, undefined);
+      assert.equal(outbound(`node-${imported.id}`).tcp_keep_alive_interval, undefined);
+      assert.equal(outbound(`node-${sampleNode.id}`).multiplex, undefined);
+    }
+  });
+
+  test('Dedicated site and app rules use separate connections without adding selectable nodes', () => {
+    const node: ProxyNode = {
+      ...sampleNode, type: 'vless', id: 'shared', smuxMode: 'parallel',
+      server: 'gateway.example.org', port: 443, uuid: 'aaaaaaaa-1111-4444-8888-aaaaaaaaaaaa',
+    };
+    const rules: RouteRule[] = [
+      { id: 'site', name: 'Site', enabled: true, domains: ['media.example.org'], outbound: node.id, independentConnection: true },
+      { id: 'app', name: 'App', enabled: true, processName: ['Editor.exe'], outbound: node.id, independentConnection: true },
+      { id: 'disabled', name: 'Disabled', enabled: false, domains: ['off.example.org'], outbound: node.id, independentConnection: true },
+      { id: 'ordinary', name: 'Ordinary', enabled: true, domains: ['ordinary.example.org'], outbound: 'proxy' },
+    ];
+    const dns: DnsConfig = {
+      mode: 'standard', remoteDns: 'https://1.1.1.1/dns-query', directDns: '223.5.5.5',
+      fakeIpRange: '198.18.0.0/15', enableDnsRouting: true, servers: [],
+    };
+    const build = (target: ProxyNode | undefined, mode: AppSettings['routingMode'] = 'rule') =>
+      ConfigGenerator.generate(sampleNode.id, target ? [sampleNode, target] : [sampleNode], rules, [], dns,
+        { ...defaultSettings, routingMode: mode });
+    const generated = build(node);
+    const pools = (c: any) => c.outbounds.filter((o: any) => o.tag.startsWith('rule-pool-'));
+    const app = (c: any) => c.route.rules.find((r: any) => r.process_name?.includes('Editor.exe'));
+    const site = generated.route.rules.find((r: any) => r.domain_suffix?.includes('media.example.org'));
+    const main = generated.outbounds.find((o: any) => o.tag === 'node-shared');
+    assert.equal(pools(generated).length, 2);
+    const outbound = (tag: string) => generated.outbounds.find((o: any) => o.tag === tag);
+    assert.deepEqual(pools(generated).map((o: any) => o.tag), [outbound(site.outbound).default, outbound(app(generated).outbound).default]);
+    assert.notEqual(site.outbound, app(generated).outbound);
+    for (const pool of pools(generated)) assert.deepEqual({ ...pool, tag: main.tag }, main);
+    assert.deepEqual(main.multiplex, { enabled: true, protocol: 'smux', max_connections: 4, min_streams: 1 });
+    assert.equal(main.tcp_keep_alive, '20s');
+    assert.equal(main.tcp_keep_alive_interval, '5s');
+    const plain = build({ ...node, smuxMode: undefined }).outbounds.find((o: any) => o.tag === main.tag);
+    assert.equal(plain.tcp_keep_alive, undefined);
+    assert.equal(plain.tcp_keep_alive_interval, undefined);
+    for (const selector of generated.outbounds.filter((o: any) => o.type === 'selector')) {
+      if (selector.tag.startsWith('rule-path-')) {
+        assert.equal(selector.interrupt_exist_connections, false);
+        assert.equal(selector.outbounds[0], selector.default);
+        const fresh = outbound(selector.outbounds[1]);
+        const expected = { ...main, tag: fresh.tag };
+        delete expected.multiplex;
+        assert.deepEqual(fresh, expected);
+      } else {
+        assert.ok(!selector.outbounds.some((tag: string) => tag.startsWith('rule-')));
+      }
+    }
+    assert.equal(app(build({ ...node, smuxMode: undefined })).outbound, 'node-shared');
+    assert.equal(app(build(undefined)).action, 'reject');
+    assert.equal(pools(build(node, 'direct')).length, 0);
+    assert.equal(app(build(node, 'direct')).outbound, 'direct');
+    assert.equal(pools(build({ ...node, smuxMode: 'reuse' }))[0].multiplex.min_streams, 4);
+    const unmanaged = build({ ...node, rawOutbound: main });
+    assert.equal(app(unmanaged).outbound, 'rule-pool-2');
+    assert.equal(watchIndependentPools(unmanaged, assert.fail), undefined);
+    const disabled = ConfigGenerator.generate(node.id, [node], rules, [], dns, { ...defaultSettings, clashApiEnabled: false });
+    assert.equal(app(disabled).outbound, 'rule-pool-2');
+    assert.equal(watchIndependentPools(disabled, assert.fail), undefined);
+    const choices = (cfg: any) => cfg.outbounds.find((o: any) => o.tag === app(cfg).outbound)?.outbounds ?? [];
+    assert.equal(choices(generated).length, 2);
+    assert.equal(ConfigGenerator.rulePaths.get(generated)?.get(app(generated).outbound)?.ruleId, 'app');
+    for (const id of ['missing', 'direct', node.id]) {
+      rules[1].uploadFallbackId = id;
+      assert.equal(choices(build(node)).length, 2);
+    }
+    rules[1].uploadFallbackId = sampleNode.id;
+    assert.deepEqual(choices(build(node)), ['rule-pool-2', 'rule-fresh-2', 'node-' + sampleNode.id]);
+    assert.deepEqual(choices(build(node, 'direct')), []);
+    const bypass = { ...sampleNode, rawOutbound: { type: 'direct', server: 'ignored.invalid' } };
+    assert.equal(choices(ConfigGenerator.generate(node.id, [node, bypass], rules, [], dns, defaultSettings)).length, 2);
+    rules[1].independentMode = 'fresh';
+    rules[0].independentMode = 'reuse';
+    const manual = build(node);
+    assert.equal(app(manual).outbound, 'rule-fresh-2');
+    assert.equal(pools(manual).length, 1);
+    assert.equal(watchIndependentPools(manual, assert.fail), undefined);
+  });
+
+  test('Sustained slow upload is scoped to one current transport, including after a completed TLS handshake', () => {
+    const health = new UploadHealth();
+    const paths = new Set(['a','b']);
+    const sample = (id: string, tag: string, upload: number, download = 2989) => ({
+      id, chains: [tag], upload, download, metadata: { network: 'tcp', destinationPort: 443 }, start: '',
+    });
+    for (let i = 0; i <= 15; i++) {
+      const step = 48 * 1024 * i;
+      const rates = health.observe([
+        sample('ok', 'a', step), sample('fast', 'b', 4 * step), sample('idle', 'b', 3_000_000),
+        sample('duplex', 'b', step, i * 1000), sample('other', 'proxy', step),
+        sample('bursts', 'b', Math.floor(i / 3) * 144 * 1024),
+        { ...sample('udp', 'b', step), metadata: { network: 'udp', destinationPort: 443 } },
+      ], paths, i * 2000);
+      assert.deepEqual([...rates], i === 15 ? [['a', 24 * 1024]] : []);
+    }
+    assert.ok(fasterUpload(24 * 1024, 100 * 1024));
+    for (const speed of [0, 48 * 1024, Infinity, NaN]) assert.ok(!fasterUpload(24 * 1024, speed));
+    assert.ok(!fasterUpload(55 * 1024, 90 * 1024));
+    assert.ok(!fasterUpload(100 * 1024, 500 * 1024));
+  });
+
+  test('Connection replacement, sleep, path changes and counter resets start a new observation', () => {
+    const health = new UploadHealth();
+    for (let i = 0; i <= 16; i++) {
+      const row = { chains: ['a'], upload: 48000 * i, download: 1024,
+        metadata: {network: 'tcp', destinationPort: '443'}, start: '' };
+      const result = health.observe([
+        { ...row, id: 'socket' + (i < 10 ? 1 : 2) },
+        { ...row, id: 'reset', upload: (i % 10) * 48000 },
+        { ...row, id: 'move', chains: i < 10 ? ['a'] : ['b'] },
+        ...(i === 10 ? [] : [{ ...row, id: 'gone' }]),
+      ], new Set(['a', 'b']), i * 2000);
+      assert.equal(result.size, 0);
+    }
+    assert.equal(health.observe([{id:'move', chains:['b'], upload:900000, download:1024, start:'',
+      metadata:{network:'tcp', destinationPort:443}}], new Set(['b']), 92000).size, 0);
+  });
+
+  test('Only two distinct unanswered TCP handshakes in a minute affect a single managed rule', () => {
+    const t = Date.now();
+    const pools = new Set(['a', 'b']);
+    const stalls = new PoolStalls();
+    const one = { id: '1', start: new Date(t - 7100).toISOString(), chains: ['a', 'selector'], upload: 167, download: 0,
+      metadata: { network: 'tcp', destinationPort: '443' } };
+    const two = { ...one, id: '2' };
+    assert.equal(stalls.observe([one], pools, t).size, 0);
+    for (const patch of [{ id: '1' }, { start: new Date(t).toISOString() }, { start: 'unknown' },
+      { metadata: { network: 'udp', destinationPort: '443' } }, { metadata: { network: 'tcp', destinationPort: '22' } },
+      { download: 1 }, { upload: 0 }, { upload: 123456 }, { chains: ['b'] }, { chains: ['proxy'] }]) {
+      assert.equal(stalls.observe([{ ...two, ...patch }], pools, t + 1000).size, 0);
+    }
+    assert.deepEqual([...stalls.observe([one, two], pools, t + 2500)], ['a']);
+    assert.equal(stalls.observe([{...two, start: new Date(t + 53000).toISOString()}], pools, t + 61000).size, 0);
+  });
+
+  test('Unmatched HTTPS uses the proxy without probing unless adaptive routing is explicitly enabled', () => {
     const dns: DnsConfig = {
       mode: 'standard', remoteDns: 'https://1.1.1.1/dns-query', directDns: '223.5.5.5',
       fakeIpRange: '198.18.0.0/15', enableDnsRouting: true, servers: [],
@@ -270,17 +457,28 @@ describe('Routing and App Rules in ConfigGenerator', () => {
     } as VpnRuntime);
     const generate = (overrides: Partial<AppSettings>, company?: VpnRuntime) =>
       ConfigGenerator.generate(sampleNode.id, [sampleNode], [explicit], [], dns, { ...settings, ...overrides }, false, company);
-    const split = generate({}, runtime('split')).route.rules;
+    for (const company of [undefined, runtime('split'), runtime('custom')]) {
+      const standard = generate({}, company);
+      assert.equal(standard.route.final, 'proxy');
+      assert.ok(!standard.outbounds.some((o: any) => o.type === 'bluewing-adaptive'));
+      assert.ok(!standard.route.rules.some((r: any) => r.outbound === 'adaptive-public'));
+      if (company?.profiles[0].profile.trafficMode === 'split') {
+        assert.ok(standard.route.rules.some((r: any) => r.outbound === 'proxy' &&
+          r.rules?.some((nested: any) => nested.rule_set?.includes('corp-internet-company'))));
+      }
+    }
+    const optIn = { adaptivePublicRouting: true };
+    const split = generate(optIn, runtime('split')).route.rules;
     const firstAdaptive = split.findIndex((rule: any) => rule.outbound === 'adaptive-public');
     assert.ok(firstAdaptive > split.findIndex((rule: any) => rule.domain?.includes('pinned.example.com')));
     assert.ok(firstAdaptive > split.findIndex((rule: any) => rule.rule_set?.includes('corp-guard-company')));
     assert.ok(split[firstAdaptive].rules.some((rule: any) => rule.rule_set?.includes('corp-internet-company')));
     assert.equal(split[firstAdaptive + 1].outbound, 'proxy');
-    const custom = generate({}, runtime('custom')).route.rules;
+    const custom = generate(optIn, runtime('custom')).route.rules;
     assert.equal(custom.filter((rule: any) => rule.outbound === 'adaptive-public').length, 1);
     assert.equal(custom.at(-1).outbound, 'adaptive-public');
     for (const override of [{ routingMode: 'global' }, { routingMode: 'direct' }, { tunEnabled: true }] as const) {
-      const config = generate(override);
+      const config = generate({ ...optIn, ...override });
       assert.ok(!config.outbounds.some((outbound: any) => outbound.tag === 'adaptive-public'));
     }
   });
@@ -366,7 +564,7 @@ describe('Routing and App Rules in ConfigGenerator', () => {
     const appRules: AppRule[] = [
       { id: '1', name: 'Google Chrome', exePath: 'chrome.exe', action: 'proxy', enabled: true },
     ];
-    const settings = { ...defaultSettings, routingMode: 'rule' as const };
+    const settings = { ...defaultSettings, routingMode: 'rule' as const, adaptivePublicRouting: true };
 
     const config = ConfigGenerator.generate('node-test', [sampleNode], rules, appRules, dns, settings);
     const gen: any[] = config.route.rules;
@@ -415,6 +613,37 @@ describe('Routing and App Rules in ConfigGenerator', () => {
     } finally {
       (fs as any).existsSync = origExists;
     }
+  });
+});
+
+describe('Isolated upload checks', () => {
+  test('A queued transfer waits for the preceding selector reset even after failure', async t => {
+    const runner = SpeedTestRunner as any;
+    const order: string[] = [];
+    t.mock.method(runner, 'setSpeedtestSelector', async (id: string) => { order.push('select ' + id); return true; });
+    t.mock.method(runner, 'resetSpeedtestSelector', async () => {
+      await new Promise<void>(resolve => setImmediate(resolve));
+      order.push('reset');
+      return true;
+    });
+    const signal = new AbortController().signal;
+    const first = runner.onTestNode('one', 9090, signal, async () => { order.push('run one'); throw Error('timeout'); });
+    const second = runner.onTestNode('two', 9090, signal, async () => { order.push('run two'); return 42; });
+    await assert.rejects(first, /timeout/);
+    assert.equal(await second, 42);
+    assert.deepEqual(order, ['select one', 'run one', 'reset', 'select two', 'run two', 'reset']);
+  });
+
+  test('A stopped core or a rejected selector must never start a probe', async t => {
+    const runner = SpeedTestRunner as any;
+    const select = t.mock.method(runner, 'setSpeedtestSelector', async () => false);
+    const tunnel = t.mock.method(runner, 'createConnectTunnel', () => assert.fail('unexpected upload'));
+    const controller = new AbortController();
+    assert.equal(await SpeedTestRunner.checkUpload('test', 9090, 2081, controller.signal), 0);
+    controller.abort();
+    assert.equal(await SpeedTestRunner.checkUpload('test', 9090, 2081, controller.signal), 0);
+    assert.equal(select.mock.callCount(), 1);
+    assert.equal(tunnel.mock.callCount(), 0);
   });
 });
 

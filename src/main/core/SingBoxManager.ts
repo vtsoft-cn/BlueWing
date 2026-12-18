@@ -7,17 +7,22 @@ import net from 'net';
 import http from 'http';
 import { createInterface } from 'readline';
 import { EventEmitter } from 'events';
-import { CoreState } from '../../types';
+import { CoreState, RuleHealth } from '../../types';
+import { ConfigGenerator } from './ConfigGenerator';
 import { LogManager } from '../log/LogManager';
 import { Database } from '../db/Database';
 import { isRunningAsAdmin } from '../system/Elevation';
 import { TunAdapter } from '../system/TunAdapter';
 import { WindowsNetQuery } from '../system/vpn/WindowsNetQuery';
+import { watchIndependentPools } from './PoolRecovery';
 
 export class SingBoxManager extends EventEmitter {
   private static instance: SingBoxManager;
   private process: ChildProcess | null = null;
   private state: CoreState = 'stopped';
+  private stopPoolRecovery?: () => void;
+  private readonly ruleHealth = new Map<string, RuleHealth>();
+  getRuleHealth(): RuleHealth[] { return [...this.ruleHealth.values()]; }
   private configPath: string;
   private binaryPath: string;
   /** 本次 start() 是否因非管理员权限剥除了配置中的 TUN 入站(供上层兜底联动) */
@@ -231,12 +236,9 @@ export class SingBoxManager extends EventEmitter {
   }
 
   public async validate(config: Record<string, any>): Promise<{ valid: boolean; error?: string }> {
-    const testConfigPath = `${this.configPath}.test.json`;
     try {
-      privateDirectory(path.dirname(this.configPath));
-      fs.writeFileSync(testConfigPath, JSON.stringify(config, null, 2), 'utf8');
       return new Promise((resolve) => {
-        const proc = spawn(this.binaryPath, ['check', '-c', testConfigPath], {
+        const proc = spawn(this.binaryPath, ['check', '-c', 'stdin'], {
           // 与 run 一致:配置在 hosts/VPN 分流激活时省略 default_domain_resolver,
           // check 子进程必须携带同一 deprecated 豁免,否则启动前校验即 FATAL
           windowsHide: true,
@@ -246,6 +248,8 @@ export class SingBoxManager extends EventEmitter {
             ENABLE_DEPRECATED_MISSING_DOMAIN_RESOLVER: 'true',
           },
         });
+        proc.stdin?.on('error', () => {});
+        proc.stdin?.end(JSON.stringify(config));
         let stderr = '';
         // check 挂起会永久占住 start() 的互斥锁(state 卡 starting、stop 排队永不执行,
         // 界面"无法停止"),超时强杀兜底
@@ -253,13 +257,11 @@ export class SingBoxManager extends EventEmitter {
           try {
             proc.kill();
           } catch {}
-          try { fs.unlinkSync(testConfigPath); } catch {}
           resolve({ valid: false, error: '配置校验超时 (sing-box check 未退出)' });
         }, 10000);
         proc.stderr?.on('data', (d) => (stderr += d.toString()));
         proc.on('close', (code) => {
           clearTimeout(timer);
-          try { fs.unlinkSync(testConfigPath); } catch {}
           if (code === 0) {
             resolve({ valid: true });
           } else {
@@ -268,7 +270,6 @@ export class SingBoxManager extends EventEmitter {
         });
         proc.on('error', (err) => {
           clearTimeout(timer);
-          try { fs.unlinkSync(testConfigPath); } catch {}
           resolve({ valid: false, error: err.message });
         });
       });
@@ -323,12 +324,16 @@ export class SingBoxManager extends EventEmitter {
         }
 
         privateDirectory(path.dirname(this.configPath));
-        fs.writeFileSync(this.configPath, JSON.stringify(config, null, 2), { encoding: 'utf8', mode: 0o600 });
+        // Only the diagnostic copy is persisted. Credentials travel through an anonymous pipe.
+        const snapshot = JSON.stringify(config, (key, value) =>
+          /^(password|private_key|pre_shared_key|secret|uuid|username|auth_str|headers|key)$/i.test(key)
+            ? '[REDACTED]' : value, 2);
+        fs.writeFileSync(this.configPath, snapshot, { encoding: 'utf8', mode: 0o600 });
 
         const workingDir = path.dirname(this.binaryPath);
         this.log('info', `正在拉起核心引擎进程: ${this.binaryPath}`, 'core');
 
-        this.process = spawn(this.binaryPath, ['run', '-c', this.configPath], {
+        this.process = spawn(this.binaryPath, ['run', '-c', 'stdin'], {
           cwd: workingDir,
           windowsHide: true,
           // sing-box 对配置中 DNS 旧版地址过滤字段直接拒启(FATAL);DNS 旧版"缺省
@@ -343,6 +348,8 @@ export class SingBoxManager extends EventEmitter {
         });
 
         const child = this.process;
+        child.stdin?.on('error', () => {}); // An early exit is handled by the process error/close listeners.
+        child.stdin?.end(JSON.stringify(config));
         const systemRouting = config.route?.auto_detect_interface !== true &&
           !config.inbounds?.some((inbound: any) => inbound.type === 'tun');
         let lastRouteLookup = 0;
@@ -419,6 +426,27 @@ export class SingBoxManager extends EventEmitter {
           // 曾导致"界面已切换节点、核心仍走旧节点"(旧节点不可用时表现为全网络极慢);
           // 就绪后按应用记录的活跃节点校正,不阻塞启动
           this.syncActiveSelection(config, clashPort).catch(() => {});
+          const paths = ConfigGenerator.rulePaths.get(config);
+          this.stopPoolRecovery = watchIndependentPools(config, (selector, reason, path, backupId) => {
+            const rule = paths?.get(selector) ?? (selector.startsWith('node-')
+              ? { nodeId: selector.slice(5), ruleId: '@' + selector } : undefined);
+            if (rule) {
+              this.ruleHealth.set(rule.ruleId, { ...rule, nodeId: backupId ?? rule.nodeId, reason, path });
+              this.emit('ruleHealth', this.getRuleHealth());
+            }
+            const message = {
+              'udp-active': 'TCP 连续检测异常，UDP 上传验证通过，新连接切换到 Hysteria 2。',
+              'tcp-restored': '已验证 TCP 可用，新连接切回 TCP。',
+              fresh: '多次握手无响应，新连接改用原节点单独建连。',
+              slow: '持续上传较慢，可在路由中选择上传备用节点。',
+              checking: '持续上传较慢，正在验证备用节点。',
+              backup: '备用上传测速通过，新连接使用备用节点。',
+              'no-improvement': '备用测速失败或提升不足，保持当前线路。',
+              rollback: '备用节点多次握手无响应，新连接已恢复原节点。',
+            }[reason];
+            this.log(reason === 'tcp-restored' ? 'info' : 'warn',
+              (selector.startsWith('node-') ? '节点协议' : '独立规则 ' + selector) + ' ' + message, 'core');
+          });
           return true;
         } else {
           this.log('error', 'Sing-box 核心就绪超时或中途异常退出', 'core');
@@ -654,6 +682,14 @@ export class SingBoxManager extends EventEmitter {
   }
 
   private setState(state: CoreState) {
+    if (state !== 'running') {
+      this.stopPoolRecovery?.();
+      this.stopPoolRecovery = undefined;
+      if (this.ruleHealth.size) {
+        this.ruleHealth.clear();
+        this.emit('ruleHealth', []);
+      }
+    }
     this.state = state;
     this.emit('stateChange', state);
   }
