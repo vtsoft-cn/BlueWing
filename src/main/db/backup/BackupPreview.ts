@@ -15,6 +15,7 @@ import {
   BackupPreviewItem,
 } from '../../../types';
 import { BackupFormatType } from './BackupValidator';
+import { planNodeMerge } from './NodeImport';
 import { VpnProfile } from '../../../types/corporateVpn';
 import { withoutSecrets } from '../../security/SecretFields';
 
@@ -47,7 +48,7 @@ export class BackupPreview {
     const categories: BackupCategories = {
       profiles: requestedCategories?.profiles ?? (!!incoming.nodes?.length || !!incoming.subscriptions?.length),
       rules: requestedCategories?.rules ?? (!!incoming.rules?.length || !!incoming.appRules?.length),
-      settings: requestedCategories?.settings ?? (!!incoming.settings && Object.keys(incoming.settings).length > 0),
+      settings: requestedCategories?.settings ?? (!!incoming.dns || Object.keys(incoming.settings ?? {}).length > 0),
       ...((requestedCategories?.corporateVpn!==undefined||incoming.corporateVpn?.length)?{corporateVpn:requestedCategories?.corporateVpn??!!incoming.corporateVpn?.length}:{}),
     };
 
@@ -89,14 +90,9 @@ export class BackupPreview {
     let nodeUpdate = 0;
     let nodeSkip = 0;
     const incomingNodes = categories.profiles && incoming.nodes ? incoming.nodes : [];
+    const plan = planNodeMerge(current.nodes, incomingNodes);
     for (const node of incomingNodes) {
-      const match = current.nodes.find(
-        (n) =>
-          (node.server && n.server === node.server && n.port === node.port && n.type === node.type) ||
-          (node.uuid && n.uuid === node.uuid) ||
-          n.name === node.name
-      );
-      if (match) {
+      if (plan.updates.has(plan.mapped.get(node.id)!)) {
         nodeUpdate++;
         itemsPreview.push({
           type: 'node',

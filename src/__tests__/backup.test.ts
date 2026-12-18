@@ -10,6 +10,9 @@ import { WindowsBackupCodec } from '../main/db/backup/WindowsBackupCodec';
 import { BackupValidator } from '../main/db/backup/BackupValidator';
 import { BackupPreview } from '../main/db/backup/BackupPreview';
 import { BackupTransaction } from '../main/db/backup/BackupTransaction';
+import { planNodeMerge } from '../main/db/backup/NodeImport';
+import { protocolPairs } from '../main/core/ProtocolPair';
+import { ConfigGenerator } from '../main/core/ConfigGenerator';
 import { BackupIdMapper } from '../main/db/backup/BackupIdMapper';
 import { Database } from '../main/db/Database';
 import { ProxyNode, Subscription, RouteRule, AppSettings } from '../types';
@@ -345,6 +348,56 @@ test('Anti-wipe protection: prevents emptying existing nodes on empty import', (
   const afterNodes = db.getNodes();
   assert.ok(afterNodes.length > 0);
   assert.strictEqual(afterNodes[0].name, 'Must Keep Node');
+});
+
+test('Windows encrypted migration keeps local IDs and restores the same transport pair after a restart', () => {
+  const db = Database.getInstance();
+  const tcp: ProxyNode = { id: 'tcp', type: 'vless', server: 'gateway.example', groupId: 'default',
+    port: 443, name: 'primary', uuid: 'd58a5332-7bbb-44d1-ad60-f4dd248d60b4', tls: true, protocolFallbackId: 'udp' };
+  const udp: ProxyNode = { id: 'udp', type: 'hysteria2', server: tcp.server, groupId: 'default',
+    port: 443, name: 'fallback', password: 'example-password', tls: true };
+  const categories = { profiles: true, rules: true, settings: false };
+  const passphrase = 'fixture-import-passphrase';
+  const file = WindowsBackupCodec.encode([tcp, udp], [], [
+    { id: 'rule-import', name: 'import', enabled: true, outbound: tcp.id, uploadFallbackId: udp.id },
+  ], [], db.getDns(), db.getSettings(), categories, undefined, { passphrase });
+  assert.ok(!file.includes(udp.password!));
+  const decoded = WindowsBackupCodec.decode(file, passphrase);
+  const localTcp = { ...tcp, id: 'here-tcp', protocolFallbackId: undefined };
+  const localUdp = { ...udp, id: 'here-udp', insecure: true, rawOutbound: { type: 'hysteria2' } };
+  db.saveNodes([localTcp, localUdp]);
+  const payload = { nodes: decoded.nodes, rules: decoded.routing!.rules };
+  const preview = BackupPreview.generatePreview({ ...payload, format: 'bluewing_windows' },
+    { nodes: db.getNodes(), subscriptions: [], rules: [], appRules: [], settings: db.getSettings() }, categories);
+  assert.equal(preview.counts.nodes.update, 2);
+  BackupTransaction.execute(payload, categories);
+  BackupTransaction.execute(payload, categories);
+  db.reloadFromDisk();
+  assert.equal(db.getActiveNodeId(), localTcp.id);
+  assert.equal(db.getNodes().length, 2);
+  assert.equal(db.getNodes()[0].protocolFallbackId, localUdp.id);
+  assert.equal(db.getNodes()[1].rawOutbound, undefined);
+  assert.ok(!db.getNodes()[1].insecure);
+  assert.equal(db.getRules().find(r => r.id === 'rule-import')?.outbound, localTcp.id);
+  assert.equal(db.getRules().find(r => r.id === 'rule-import')?.uploadFallbackId, localUdp.id);
+  const config = ConfigGenerator.generate(localTcp.id, db.getNodes(), [], [], db.getDns(),
+    { ...db.getSettings(), routingMode: 'rule', clashApiEnabled: true });
+  assert.equal(protocolPairs(config)[0]?.backup, 'node-' + localUdp.id);
+});
+
+test('Import does not collapse unrelated nodes or bind to coincident local IDs', () => {
+  const udp: ProxyNode = { id: 'udp', groupId: 'default', name: 'fallback', server: 'gateway.example',
+    port: 443, type: 'hysteria2', password: 'sample' };
+  const tcp: ProxyNode = { ...udp, id: 'tcp', type: 'vless', name: 'primary', uuid: 'fixture', protocolFallbackId: 'udp' };
+  const other = { ...udp, server: 'other.example' };
+  const current = [other, { ...other, id: 'also-local' }];
+  const restored = planNodeMerge(current, [udp, tcp]);
+  assert.equal(restored.nodes.length, 4);
+  assert.deepEqual(restored.nodes.slice(0, 2), current);
+  assert.notEqual(restored.nodes[3].protocolFallbackId, other.id);
+  assert.equal(restored.nodes[3].protocolFallbackId, restored.nodes[2].id);
+  assert.equal(planNodeMerge(current, [tcp]).nodes[2].protocolFallbackId, undefined);
+  assert.throws(() => planNodeMerge(current, [tcp, tcp]), /重复/);
 });
 
 test('Multi-protocol support: Shadowsocks, WireGuard, Hysteria2', () => {

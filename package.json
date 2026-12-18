@@ -31,6 +31,7 @@
     "public:source": "node scripts/public-source.cjs",
     "release:check": "node scripts/release-check.cjs",
     "test:security-ui": "node scripts/security-renderer-smoke.cjs",
+    "test:backup:ui": "node scripts/backup-import-smoke.cjs",
     "test:startup": "node scripts/startup-smoke.cjs"
   },
   "dependencies": {

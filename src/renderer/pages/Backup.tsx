@@ -1,5 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { ModalCloseX, ModalShell } from '../components/ModalShell';
+import { BackupUnlockDialog } from './BackupUnlockDialog';
+import { backupProtection, MAX_BACKUP_FILE_BYTES, validBackupPassphrase } from '../../utils/backupFormat';
 import { Portal } from '../components/Portal';
 import { confirmDialog } from '../components/ConfirmDialog';
 import {
@@ -29,6 +31,16 @@ import {
   BackupImportResult,
 } from '../../types';
 
+interface ImportFile {
+  content: string;
+  name: string;
+}
+
+type ImportStep =
+  | { kind: 'reading' }
+  | { kind: 'locked'; file: ImportFile }
+  | { kind: 'preview'; file: ImportFile; result: BackupPreviewResult; passphrase?: string };
+
 interface BackupProps {
   settings: AppSettings;
   onUpdateSettings: (settings: Partial<AppSettings>) => void;
@@ -40,7 +52,7 @@ export const Backup: React.FC<BackupProps> = ({
   onUpdateSettings,
   onRefreshAllData,
 }) => {
-  const [backupPassphrase, setBackupPassphrase] = useState('');
+  const [exportPassphrase, setExportPassphrase] = useState('');
   // Category selection for Export
   const [exportCategories, setExportCategories] = useState<BackupCategories>({
     profiles: true,
@@ -81,13 +93,12 @@ export const Backup: React.FC<BackupProps> = ({
   const [syncStatus, setSyncStatus] = useState<string | null>(null);
 
   // Preview & Modal State
-  const [pendingFileContent, setPendingFileContent] = useState<string | null>(null);
-  const [pendingFileName, setPendingFileName] = useState<string>('');
-  const [previewResult, setPreviewResult] = useState<BackupPreviewResult | null>(null);
-  const [, setIsPreviewLoading] = useState(false);
-  const [previewModalOpen, setPreviewModalOpen] = useState(false);
+  const [step, setStep] = useState<ImportStep | null>(null);
+  const previewResult = step?.kind === 'preview' ? step.result : null;
   const [importMode, setImportMode] = useState<'merge' | 'replace'>('merge');
   const [isImporting, setIsImporting] = useState(false);
+  const canImport = !!previewResult && (Object.keys(previewResult.categories) as (keyof BackupCategories)[])
+    .some(key => previewResult.categories[key] && importCategories[key]);
 
   // Status banners & feedback
   const [actionNotice, setActionNotice] = useState<{
@@ -144,13 +155,13 @@ export const Backup: React.FC<BackupProps> = ({
   const handleExportWindows = async () => {
     if (!window.electronAPI?.backup) return;
     try {
-      if (backupPassphrase && backupPassphrase.length < 12) throw new Error('加密备份口令需要至少 12 个字符；留空可导出不含密码的普通配置');
-      const data = await window.electronAPI.backup.exportData(exportCategories, backupPassphrase || undefined);
+      if (exportPassphrase && !validBackupPassphrase(exportPassphrase)) throw new Error('请为加密备份设置 12～1024 个字符的口令');
+      const data = await window.electronAPI.backup.exportData(exportCategories, exportPassphrase || undefined);
       const timestamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
       downloadFile(data, `BlueWingConnect_Win_Backup_${timestamp}.bluewingbackup`);
       setActionNotice({
         type: 'success',
-        message: backupPassphrase ? '加密备份已生成；请另行保管口令，遗失后无法恢复。' : '普通配置已导出（不含密码和密钥），恢复后请重新填写凭据。',
+        message: exportPassphrase ? '加密备份已生成；请另行保管口令，遗失后无法恢复。' : '普通配置已导出（不含密码和密钥），恢复后请重新填写凭据。',
       });
     } catch (e: any) {
       setActionNotice({
@@ -180,58 +191,56 @@ export const Backup: React.FC<BackupProps> = ({
     }
   };
 
-  // 4. Action: 选择文件准备导入并打开 Preview Modal
-  const handleSelectImportFile = (e: React.ChangeEvent<HTMLInputElement>, isMobileSpecific = false) => {
-    const file = e.target.files?.[0];
-    if (!file || !window.electronAPI?.backup) return;
+  // Keep the verified passphrase tied to this file until confirmation or cancellation.
+  const previewFile = async (file: ImportFile, passphrase?: string): Promise<string | undefined> => {
+    try {
+      const result = await window.electronAPI.backup.previewImport(file.content, undefined, passphrase);
+      setImportCategories({ ...result.categories, corporateVpn: !!result.categories.corporateVpn });
+      setImportMode('merge');
+      setStep({ kind: 'preview', file, result, passphrase });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : '';
+      if (message.includes('备份口令不正确')) return '口令不正确或文件已损坏，请核对原口令后重试。';
+      if (message.includes('加密备份格式不正确')) return '加密备份不完整，请从原电脑重新复制文件。';
+      if (backupProtection(file.content) === 'local') return '这是本机备份。请在原电脑用口令加密导出 Windows 备份后再迁移。';
+      return '无法读取备份，请检查文件格式和内容是否完整。';
+    }
+  };
 
-    setPendingFileName(file.name);
-    setIsPreviewLoading(true);
-
-    const reader = new FileReader();
-    reader.onload = async (event) => {
-      try {
-        const content = event.target?.result as string;
-        setPendingFileContent(content);
-
-        // Run dry-run preview in background
-        const preview: BackupPreviewResult = await window.electronAPI.backup.previewImport(
-          content,
-          importCategories, backupPassphrase || undefined
-        );
-        setPreviewResult(preview);
-        setPreviewModalOpen(true);
-      } catch (err: any) {
-        setActionNotice({
-          type: 'error',
-          message: `解析备份文件失败: ${err.message}`,
-        });
-      } finally {
-        setIsPreviewLoading(false);
-        // reset input value so re-selecting same file works
-        e.target.value = '';
+  const handleSelectImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const selected = e.currentTarget.files?.[0];
+    e.currentTarget.value = '';
+    if (!selected || step || !window.electronAPI?.backup) return;
+    setActionNotice(null);
+    if (selected.size > MAX_BACKUP_FILE_BYTES || !selected.size) {
+      setActionNotice({ type: 'error', message: selected.size ? '备份文件超过 46 MiB。' : '备份文件为空。' });
+      return;
+    }
+    setStep({ kind: 'reading' });
+    try {
+      const file = { name: selected.name, content: await selected.text() };
+      if (backupProtection(file.content) === 'portable') {
+        setStep({ kind: 'locked', file });
+        return;
       }
-    };
-
-    reader.readAsText(file);
+      const message = await previewFile(file);
+      if (!message) return;
+      setActionNotice({ type: 'error', message });
+    } catch {
+      setActionNotice({ type: 'error', message: '无法打开文件，请检查文件是否可读。' });
+    }
+    setStep(null);
   };
 
   // 5. Action: Confirm Import inside Modal
   const handleConfirmImport = async () => {
-    if (!pendingFileContent || !window.electronAPI?.backup) return;
-
+    if (step?.kind !== 'preview' || !canImport || isImporting || !window.electronAPI?.backup) return;
     setIsImporting(true);
     try {
       const result: BackupImportResult = await window.electronAPI.backup.importWithTransaction(
-        pendingFileContent,
-        importCategories,
-        importMode, backupPassphrase || undefined
+        step.file.content, importCategories, importMode, step.passphrase
       );
-
-      setPreviewModalOpen(false);
-      setPendingFileContent(null);
-      setPreviewResult(null);
-
+      setStep(null);
       setActionNotice({
         type: 'success',
         message: '🎉 备份数据导入成功！',
@@ -242,11 +251,9 @@ export const Backup: React.FC<BackupProps> = ({
 
       onRefreshAllData();
       loadLocalBackupInfo();
-    } catch (err: any) {
-      setActionNotice({
-        type: 'error',
-        message: `导入失败并已自动回滚: ${err.message}`,
-      });
+    } catch {
+      setStep(null);
+      setActionNotice({ type: 'error', message: '未能应用备份，请检查本机存储是否可用后重试。' });
     } finally {
       setIsImporting(false);
     }
@@ -356,7 +363,7 @@ export const Backup: React.FC<BackupProps> = ({
     }
   };
 
-  const requestClose = () => { setPreviewModalOpen(false); };
+  const requestClose = () => { if (!isImporting) setStep(null); };
   return (
     <div className="space-y-5 pb-8">
       {/* Top Banner Notice */}
@@ -448,9 +455,9 @@ export const Backup: React.FC<BackupProps> = ({
         </div>
 
         <label className="block my-3 text-sm">
-          <span>备份口令（可选；加密完整备份时至少 12 个字符）</span>
-          <input type="password" aria-label="备份口令" autoComplete="new-password" value={backupPassphrase} onChange={e => setBackupPassphrase(e.target.value)} className="block w-full mt-1 px-3 py-2 rounded-xl border dark:bg-slate-800" />
-          <small>留空导出不含密码的普通配置；填写口令可加密导出完整备份。分享和 Android 导出均脱敏。</small>
+          <span>导出口令（仅在导出时填写）</span>
+          <input type="password" aria-label="导出口令" placeholder="留空仅导出普通配置，完整迁移请设置 12～1024 个字符的口令" autoComplete="new-password" value={exportPassphrase} onChange={e => setExportPassphrase(e.target.value)} className="block w-full mt-1 px-3 py-2 rounded-xl border dark:bg-slate-800" />
+          <small>迁移双协议节点时，请勾选「节点/分组」并设置口令。导入时直接选择文件，按提示输入原口令。</small>
         </label>
         {/* The 4 Primary Action Buttons Grid */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -519,7 +526,7 @@ export const Backup: React.FC<BackupProps> = ({
                 从文件导入
               </div>
               <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed mb-3">
-                导入 .bluewingbackup 或通用备份文件，自动解析并弹窗确认变更明细。
+                选择备份文件。加密备份会提示输入原口令，解锁后可预览变更。
               </p>
               <label className="w-full py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-medium flex items-center justify-center space-x-1.5 cursor-pointer transition-colors shadow-sm shadow-emerald-500/20">
                 <CloudUpload className="w-3.5 h-3.5" />
@@ -527,7 +534,7 @@ export const Backup: React.FC<BackupProps> = ({
                 <input
                   type="file"
                   accept=".bluewingbackup,.json,.zip"
-                  onChange={(e) => handleSelectImportFile(e, false)}
+                  disabled={!!step} onChange={handleSelectImportFile}
                   className="hidden"
                 />
               </label>
@@ -557,7 +564,7 @@ export const Backup: React.FC<BackupProps> = ({
                 <input
                   type="file"
                   accept=".json,.zip"
-                  onChange={(e) => handleSelectImportFile(e, true)}
+                  disabled={!!step} onChange={handleSelectImportFile}
                   className="hidden"
                 />
               </label>
@@ -804,7 +811,11 @@ export const Backup: React.FC<BackupProps> = ({
       </div>
 
       {/* 4. Dry-Run Import Preview Modal */}
-      {previewModalOpen && previewResult && (
+      {step?.kind === 'locked' && (
+        <BackupUnlockDialog filename={step.file.name} onCancel={requestClose}
+          onUnlock={passphrase => previewFile(step.file, passphrase)} />
+      )}
+      {step?.kind === 'preview' && previewResult && (
         <Portal>
         <ModalShell overlayClassName="bg-black/50" onClose={requestClose}>
       <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl shadow-2xl max-w-2xl w-full max-h-[85vh] flex flex-col overflow-hidden">
@@ -816,10 +827,10 @@ export const Backup: React.FC<BackupProps> = ({
                 </div>
                 <div>
                   <h3 className="font-bold text-sm text-slate-900 dark:text-slate-100">
-                    导入预检与变更确认 (Dry-Run Preview)
+                    预览并确认导入
                   </h3>
                   <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                    来源文件: <span className="font-mono">{pendingFileName}</span> (识别格式:{' '}
+                    来源文件: <span className="font-mono">{step.file.name}</span> (识别格式:{' '}
                     <span className="font-semibold text-blue-600 dark:text-blue-400">
                       {previewResult.format === 'bluewing_android'
                         ? 'Android 手机端备份'
@@ -953,7 +964,7 @@ export const Backup: React.FC<BackupProps> = ({
                   </div>
                   <div className="text-[11px] text-slate-400">
                     {importMode === 'merge'
-                      ? '安全增量合并：保留本地已有节点和规则，仅更新同名项或追加新项'
+                      ? '保留本地配置，匹配已有节点并更新，自动关联双协议备用节点。'
                       : '全量替换覆盖：清空所选分类下的旧数据，替换为导入数据（防误删保护已开启）'}
                   </div>
                 </div>
@@ -1027,7 +1038,7 @@ export const Backup: React.FC<BackupProps> = ({
             <div className="p-4 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between bg-slate-50/50 dark:bg-slate-800/40">
               <span className="text-[11px] text-slate-400 flex items-center space-x-1">
                 <ShieldCheck className="w-3.5 h-3.5 text-emerald-500" />
-                <span>导入执行前将自动生成 pre-import 防灾快照</span>
+                <span>如已连接公司 VPN，确认导入会断开连接。</span>
               </span>
 
               <div className="flex items-center space-x-2">
@@ -1042,7 +1053,7 @@ export const Backup: React.FC<BackupProps> = ({
                 <button
                   type="button"
                   onClick={handleConfirmImport}
-                  disabled={isImporting}
+                  disabled={isImporting || !canImport}
                   className="px-5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 dark:bg-blue-500 dark:hover:bg-blue-400 text-white text-xs font-medium flex items-center space-x-1.5 transition-colors shadow-sm shadow-blue-500/25"
                 >
                   {isImporting ? (

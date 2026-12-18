@@ -8,6 +8,7 @@ import path from 'path';
 import fs from 'fs';
 import { Database } from '../Database';
 import { BackupSnapshot } from './BackupSnapshot';
+import { planNodeMerge } from './NodeImport';
 import {
   ProxyNode,
   Subscription,
@@ -64,6 +65,7 @@ export class BackupTransaction {
       let finalDns = origDns;
       let finalSettings = origSettings;
 
+      let importedIds = new Map<string, string>();
       let importedGroupsCount = 0;
       let importedNodesCount = 0;
       let importedRulesCount = 0;
@@ -102,20 +104,10 @@ export class BackupTransaction {
           }
           finalSubs = Array.from(subMap.values());
 
-          // Merge nodes
-          const nodeMap = new Map<string, ProxyNode>();
-          origNodes.forEach((n) => nodeMap.set(`${n.type}-${n.server}-${n.port}`, n));
-          for (const n of incomingNodes) {
-            const key = `${n.type}-${n.server}-${n.port}`;
-            const existing = nodeMap.get(key);
-            if (existing) {
-              nodeMap.set(key, { ...existing, ...n, id: existing.id });
-            } else {
-              nodeMap.set(key, n);
-              importedNodesCount++;
-            }
-          }
-          finalNodes = Array.from(nodeMap.values());
+          const plan = planNodeMerge(origNodes, incomingNodes);
+          finalNodes = plan.nodes;
+          importedIds = plan.mapped;
+          importedNodesCount = incomingNodes.length - plan.updates.size;
         }
       }
 
@@ -137,7 +129,12 @@ export class BackupTransaction {
           // Merge rules
           const ruleMap = new Map<string, RouteRule>();
           origRules.forEach((r) => ruleMap.set(r.name, r));
-          for (const r of incomingRules) {
+          for (const source of incomingRules) {
+            const r = { ...source };
+            if (!['proxy', 'direct', 'block'].includes(r.outbound)) {
+              r.outbound = importedIds.get(r.outbound) ?? r.outbound;
+            }
+            if (r.uploadFallbackId) r.uploadFallbackId = importedIds.get(r.uploadFallbackId) ?? r.uploadFallbackId;
             const existing = ruleMap.get(r.name);
             if (existing) {
               ruleMap.set(r.name, { ...existing, ...r, id: existing.id });
