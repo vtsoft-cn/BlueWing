@@ -16,6 +16,10 @@
   <a href="#开始使用">快速上手</a>
   ·
   <a href="#接入范围与当前边界">支持的 VPN</a>
+  ·
+  <a href="#开源许可与发布">开源许可</a>
+  ·
+  <a href="src/README.md">桌面端原创代码可选 MIT</a>
 </p>
 
 ## 为什么开发 BlueWing
@@ -192,6 +196,12 @@ npm run dist                   # 本地构建安装包，不自动发布
 
 ## 开源许可与发布
 
-原创代码采用 [AGPL-3.0-only](LICENSE)，第三方组件保留各自许可，见 [第三方声明](THIRD_PARTY_NOTICES.md)。免费使用与开源授权不免除再分发时的许可和对应源码义务。
+BlueWing 默认采用 [AGPL-3.0-only](LICENSE)。**`src/` 下独立原创的桌面端代码可任选 [MIT](src/LICENSE-MIT) 或 AGPL-3.0-only**，具体文件范围见[桌面端许可说明](src/README.md)。MIT 选项不覆盖图标、第三方内容、两个内核或完整安装包。
 
-`npm run public:source` 生成不含私有 Git 历史、运行数据和第三方二进制的源码快照，不会自动上传或公开仓库。公开发布应使用审阅后的快照，并完成 [发布检查](PUBLIC_RELEASE_CHECKLIST.md)。
+| 你想做什么 | 需要了解的内容 |
+| --- | --- |
+| 在公司电脑上使用客户端 | 单纯运行客户端无需公开自己的业务代码。 |
+| 单独复用桌面端原创代码 | 按 MIT 使用时，保留[版权声明和许可全文](src/LICENSE-MIT)。涉及其他模块或第三方内容时，请核对[各目录的许可范围](COPYRIGHT.md)。 |
+| 分发安装包或提供修改后的网络服务 | 查阅[第三方声明](THIRD_PARTY_NOTICES.md)和[发布检查清单](PUBLIC_RELEASE_CHECKLIST.md)，按适用条款提供许可声明和对应源码。 |
+
+`npm run public:source` 在本地生成桌面端源码快照，排除 Git 历史、运行数据、Android 工程和 `bin/`。公开分发前，请按实际交付的版本核对快照是否涵盖全部所需源码和构建材料。

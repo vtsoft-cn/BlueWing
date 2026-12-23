@@ -5,7 +5,11 @@ const read = f => fs.readFileSync(path.join(root,f));
 const hash = b => createHash('sha256').update(b).digest('hex');
 const pkg = JSON.parse(read('package.json'));
 assert.equal(pkg.license,'AGPL-3.0-only');
-for (const file of ['LICENSE','COPYRIGHT.md','PRIVACY.md','SECURITY.md','THIRD_PARTY_NOTICES.md','LICENSES/AGPL-3.0.txt','LICENSES/GPL-3.0.txt','LICENSES/upstream/Wintun-prebuilt.txt']) assert.ok(read(file).length > 100,file);
+for (const file of ['LICENSE', 'COPYRIGHT.md', 'src/LICENSE-MIT', 'src/README.md', 'PRIVACY.md', 'THIRD_PARTY_NOTICES.md']) {
+  assert.ok(read(file).length > 100, file);
+  assert.ok(pkg.build.extraResources.some(entry => entry.from === file && entry.to === file), `Missing packaged notice: ${file}`);
+}
+for (const file of ['SECURITY.md','LICENSES/AGPL-3.0.txt','LICENSES/GPL-3.0.txt','LICENSES/upstream/Wintun-prebuilt.txt']) assert.ok(read(file).length > 100,file);
 const materials = JSON.parse(read('PUBLIC_RELEASE_MATERIALS.json'));
 assert.equal(materials.maintainerRightsConfirmed,true);
 const cores=[];

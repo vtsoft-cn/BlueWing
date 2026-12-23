@@ -25,8 +25,9 @@ for (const [kind, binary, source] of [['vpn', 'bluewing-vpn-core.exe', 'vpn'], [
   walk(base); assert.equal(hash(JSON.stringify(sources)), manifest.sourceSha256, `${kind} source drift`);
   verified.push({ kind, revision: manifest.revision, sourceFiles: sources.length, binarySHA256: manifest.sha256 });
 }
-assert.deepEqual(fs.readFileSync(path.join(resources, 'THIRD_PARTY_NOTICES.md')), fs.readFileSync(path.join(root, 'THIRD_PARTY_NOTICES.md')));
-for (const file of ['LICENSE', 'PRIVACY.md']) assert.deepEqual(fs.readFileSync(path.join(resources, file)), fs.readFileSync(path.join(root, file)), file);
+for (const file of ['LICENSE', 'COPYRIGHT.md', 'src/LICENSE-MIT', 'src/README.md', 'PRIVACY.md', 'THIRD_PARTY_NOTICES.md']) {
+  assert.deepEqual(fs.readFileSync(path.join(resources, file)), fs.readFileSync(path.join(root, file)), file);
+}
 let licenseFiles = 0;
 function verifyLicenses(dir) {
   for (const entry of fs.readdirSync(dir, {withFileTypes:true})) {

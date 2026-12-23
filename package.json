@@ -70,6 +70,18 @@
         "to": "LICENSE"
       },
       {
+        "from": "COPYRIGHT.md",
+        "to": "COPYRIGHT.md"
+      },
+      {
+        "from": "src/LICENSE-MIT",
+        "to": "src/LICENSE-MIT"
+      },
+      {
+        "from": "src/README.md",
+        "to": "src/README.md"
+      },
+      {
         "from": "PRIVACY.md",
         "to": "PRIVACY.md"
       },
