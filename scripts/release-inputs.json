@@ -174,16 +174,6 @@
       "group": "ruleSnapshots",
       "url": "https://codeload.github.com/v2fly/domain-list-community/zip/dd4e3c080cee602512768e8109f89fafaa94b8ca",
       "sha256": "64eddb46f23fc1aa2a7ebb59346f141dc1cebab79adcdd9270e481381ec59558"
-    },
-    "geo-ChinaMax.txt": {
-      "group": "ruleSnapshots",
-      "url": "https://raw.githubusercontent.com/blackmatrix7/ios_rule_script/933875d42861a7fdfd9f945cd18605d74fa7e943/rule/Clash/ChinaMax/ChinaMax_Domain.txt",
-      "sha256": "39376bfefc2f5676fb2fb78486a4c971608b9bcfc2a08e2aea7e7140754f99d6"
-    },
-    "geo-2-LICENSE": {
-      "group": "ruleSnapshots",
-      "url": "https://raw.githubusercontent.com/blackmatrix7/ios_rule_script/933875d42861a7fdfd9f945cd18605d74fa7e943/LICENSE",
-      "sha256": "8177f97513213526df2cf6184d8ff986c675afb514d4e68a404010521b880643"
     }
   },
   "runtime": {
@@ -191,7 +181,7 @@
     "bin/rules/geoip-cn.srs": "29e1d721bfbe77cda8e8745afae9227575bee3aaff9180d5f3ae1eec1afa06c6",
     "bin/rules/geoip-private.srs": "aa5331117805821ed6c4bcf30d4e844e73af4a1b3c8ad9bc8e67b1c26e3a75a7",
     "bin/rules/geosite-category-ads-all.srs": "5d7e3f38ceb008c793f12c4b84108ed61c64ae11e16a920af961e0c33a7e9233",
-    "bin/rules/geosite-cn.srs": "aab1ee5e109403b890c30c0710b482f9a799fc02d0c98626c35690e5f7135c6c",
+    "bin/rules/geosite-cn.srs": "e2d36c5f91d04612699ee3223467533a491afecc0b342e4b1320577d397746df",
     "bin/vpn/openconnect/iconv.dll": "74e23093e962adceccf77d2b05af4f4c7d6deee4a524140a296609f849700fc2",
     "bin/vpn/openconnect/libgcc_s_seh-1.dll": "7d5458682d7dcc2838c38c4401bcf25a15af0e2b0bc95ad6f5d2eafc0eaccb4f",
     "bin/vpn/openconnect/libgmp-10.dll": "f08b10f629adba4fb0dac80b5cef1e71ea409a7b0def52f65abd217ceac6669d",
@@ -225,8 +215,9 @@
       "matchingUpstreamBlob": "663a8feb835d5c2d918d06cbbb698f45498aec3f"
     },
     "bin/rules/geosite-cn.srs": {
-      "jsonSha256": "44c433b90502e6f38b680e34aa4ce5249a48e98019e4987fe41b69cded7aa298",
-      "matchingUpstreamBlob": "a1e0b2fde96cff1d14e679907b5714fb8d01b9f0"
+      "jsonSha256": "4a554fdaff63d2ad9d4b58f0cd90e6c2566e0d1669bcfc90a3494e588ffadfbb",
+      "source": "v2fly-community.zip",
+      "category": "cn"
     }
   },
   "git": {

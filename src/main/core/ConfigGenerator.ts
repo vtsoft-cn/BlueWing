@@ -1,5 +1,5 @@
 import path from 'path';
-import fs from 'fs';
+import { localRuleFile, ruleUrls, STATIC_RULES } from './RuleSources';
 import { attachProtocolPairs } from './ProtocolPair';
 import { coreApiSecret } from '../security/CoreApiAuth';
 import { ProxyNode, RouteRule, AppRule, DnsConfig, AppSettings, VpnSplitConfig } from '../../types';
@@ -287,35 +287,12 @@ export class ConfigGenerator {
     ];
 
     // 5. Route Rules & Rule Sets
-    // 静态规则集优先使用本地文件(用户数据目录的最新更新版 > 安装包内置版,零网络依赖);
-    // 单个文件缺失时该条回退远程 + cache_file 兜底,保证配置始终可生成
-    const rulesDir = this.locateRulesDir();
-    const mkRuleSet = (tag: string, file: string, remotePath: string): any => {
-      if (rulesDir) {
-        const localPath = path.join(rulesDir, file);
-        if (fs.existsSync(localPath)) {
-          return { tag, type: 'local', format: 'binary', path: localPath.replace(/\\/g, '/') };
-        }
-      }
-      return {
-        tag,
-        type: 'remote',
-        format: 'binary',
-        url: `https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@sing/geo/${remotePath}`,
-        // 下载走 default http_client(未设 detour 即直连,不依赖尚未就绪的代理出站),
-        // 成功后随 experimental.cache_file 落盘缓存,后续启动零网络依赖(冷缓存遇
-        // CDN 阻断会 FATAL,由应用重试)。注意不能同时写 download_detour:
-        // sing-box 1.14 起与 http_client 字段冲突,启动即 FATAL(check 查不出来)
-        http_client: 'default',
-      };
-    };
-
-    const ruleSets: any[] = [
-      mkRuleSet('geosite-cn', 'geosite-cn.srs', 'geosite/cn.srs'),
-      mkRuleSet('geoip-cn', 'geoip-cn.srs', 'geoip/cn.srs'),
-      mkRuleSet('geosite-category-ads-all', 'geosite-category-ads-all.srs', 'geosite/category-ads-all.srs'),
-      mkRuleSet('geoip-private', 'geoip-private.srs', 'geoip/private.srs'),
-    ];
+    // Resolve each file separately so a partial cache never hides bundled rules.
+    const ruleSets: any[] = STATIC_RULES.map(tag => {
+      const local = localRuleFile(tag);
+      if (local) return { tag, type: 'local', format: 'binary', path: local.replace(/\\/g, '/') };
+      return { tag, type: 'remote', format: 'binary', url: ruleUrls(tag)[0], http_client: 'default' };
+    });
 
     const routeRules: any[] = [
       {
@@ -710,25 +687,6 @@ export class ConfigGenerator {
       if (!out.includes(cidr)) out.push(cidr);
     }
     return out;
-  }
-
-  /** 定位本地规则目录:优先用户数据目录(更新规则按钮写入的最新数据),其次应用内置(随包分发);都找不到返回 null(回退远程规则) */  private static locateRulesDir(): string | null {
-    const dataRules = process.env.BLUEWING_DATA_DIR
-      ? path.join(process.env.BLUEWING_DATA_DIR, 'rules')
-      : '';
-    const candidates = [
-      dataRules,
-      process.resourcesPath ? path.join(process.resourcesPath, 'bin', 'rules') : '',
-      path.join(path.dirname(process.execPath || ''), 'resources', 'bin', 'rules'),
-      path.join(process.cwd(), 'bin', 'rules'),
-      path.join(__dirname, '../../bin/rules'),
-    ];
-    for (const c of candidates) {
-      if (c && fs.existsSync(path.join(c, 'geosite-cn.srs'))) {
-        return c;
-      }
-    }
-    return null;
   }
 
   /**

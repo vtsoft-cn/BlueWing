@@ -4695,8 +4695,8 @@
     },
     {
       "file": "bin/rules/geosite-cn.srs",
-      "sha256": "aab1ee5e109403b890c30c0710b482f9a799fc02d0c98626c35690e5f7135c6c",
-      "bytes": 441943
+      "sha256": "e2d36c5f91d04612699ee3223467533a491afecc0b342e4b1320577d397746df",
+      "bytes": 32271
     },
     {
       "file": "bin/sing-box.exe",

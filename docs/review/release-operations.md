@@ -24,10 +24,8 @@ npm run release:vpn -- openconnect
 
 通过后，程序按协议增量写入 `docs/review/vpn-acceptance.json`，内容限于日期、协议、检查布尔值和代码指纹。不会写入网络基线、主机地址、用户名或凭据。单项失败或取消不会写入该次通过记录。复核后将该文件随代码提交，两类接入全部通过且指纹匹配时，下个版本自动识别。VPN 实现或验收工具变动后旧记录失效。
 
-## 发布前还需确认的外部条件
+## 国内域名规则切换
 
-- ChinaMax 同一修订包含 [GPL 文件](https://github.com/blackmatrix7/ios_rule_script/blob/933875d42861a7fdfd9f945cd18605d74fa7e943/LICENSE)和[学习研究用途声明](https://github.com/blackmatrix7/ios_rule_script/blob/933875d42861a7fdfd9f945cd18605d74fa7e943/README.md)。当前不自动确认分发条件。可取得明确的分发依据，或改用经过审核的名单后比较域名增删和路由效果。不要直接勾选通过。
+当前版本使用 v2fly 的 `cn` 分类，来源见[规则记录](component-sources.md)。对比上一版按相同或父级后缀判断，旧版 110,534 个后缀中有 104,740 个未被新名单的后缀直接覆盖。此比较不包括完整域名、正则、IP 分流和其他规则，不能直接换算成访问失败率。
 
-以当前锁定的 v2fly/domain-list-community 为候选，对比其 cn 分类与现有 geosite-cn 的后缀。按相同后缀或任一父级后缀判断，现有 110,534 条中有 104,740 条未被候选的后缀直接覆盖。此比较不包括完整域名、正则、IP 分流和其他规则，不能直接换算成访问失败率。
-
-规则分发条件确认后，在 PUBLIC_RELEASE_MATERIALS.json 对应项记录审核结果和证据路径，重新执行 `npm run release:status`。请勿在公开仓库保存非公开授权资料。
+更新规则时，客户端从 BlueWing 仓库获取这份编译结果，单独缓存在 `rules/v2fly/`。旧版缓存保留但不再用于国内域名匹配，用户自定义路由和其他三份规则的更新来源保持不变。

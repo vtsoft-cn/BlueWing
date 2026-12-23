@@ -2,6 +2,8 @@ import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'fs';
 import path from 'path';
+import os from 'os';
+import { cachedRuleFile, localRuleFile, ruleUrls, STATIC_RULES } from '../main/core/RuleSources';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
 import { ConfigGenerator } from '../main/core/ConfigGenerator';
@@ -14,6 +16,32 @@ import { ProxyNode, RouteRule, AppRule, DnsConfig, AppSettings } from '../types'
 import { VpnRuntime } from '../types/corporateVpn';
 
 const execFileAsync = promisify(execFile);
+
+test('CN domains use v2fly without consuming legacy caches or hiding other rule updates', () => {
+  const data = fs.mkdtempSync(path.join(os.tmpdir(), 'bluewing-rule-source-'));
+  try {
+    const legacy = path.join(data, 'rules', 'geosite-cn.srs');
+    fs.mkdirSync(path.dirname(legacy));
+    fs.writeFileSync(legacy, 'old');
+    const ips = cachedRuleFile(data, 'geoip-cn');
+    fs.writeFileSync(ips, 'ips');
+    assert.equal(localRuleFile('geoip-cn', data), ips);
+    assert.notEqual(localRuleFile('geosite-cn', data), legacy);
+    assert.ok(localRuleFile('geosite-cn', data)?.endsWith(path.join('bin', 'rules', 'geosite-cn.srs')));
+    const next = cachedRuleFile(data, 'geosite-cn');
+    assert.equal(next, path.join(data, 'rules', 'v2fly', 'geosite-cn.srs'));
+    fs.mkdirSync(path.dirname(next));
+    fs.writeFileSync(next, 'new');
+    assert.equal(localRuleFile('geosite-cn', data), next);
+    assert.equal(fs.readFileSync(legacy, 'utf8'), 'old');
+    assert.ok(ruleUrls('geosite-cn').every(url => url.includes('vtsoft-cn/BlueWing') && url.endsWith('/bin/rules/geosite-cn.srs')));
+    for (const tag of STATIC_RULES.filter(tag => tag !== 'geosite-cn')) {
+      assert.ok(ruleUrls(tag).every(url => url.includes('MetaCubeX/meta-rules-dat@sing/geo/')));
+    }
+  } finally {
+    fs.rmSync(data, { recursive: true, force: true });
+  }
+});
 
 const defaultSettings: AppSettings = {
   theme: 'system',

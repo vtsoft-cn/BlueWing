@@ -2,9 +2,9 @@
 
 ## 生成和复核
 
-在 Windows x64 上安装 Node 24、Go 1.26.12、PowerShell 7、Python 3、Git 与 7-Zip，使用系统的 tar.exe 和 curl.exe。先按项目脚本构建两个内核并运行 `npm run licenses:inventory`，再运行 `npm run release:materials`。上游输入默认缓存在 `temp/oss-sources/`。使用 `npm run release:materials -- --offline` 需要所有依赖、工具链、固定输入和对照用域名文件已在本机就绪。
+在 Windows x64 上安装 Node 24、Go 1.26.12、PowerShell 7、Python 3、Git 与 7-Zip，使用系统的 tar.exe 和 curl.exe。先按项目脚本构建两个内核并运行 `npm run licenses:inventory`，再运行 `npm run release:materials`。上游输入默认缓存在 `temp/oss-sources/`。使用 `npm run release:materials -- --offline` 需要所有依赖、工具链、固定输入和规则数据已在本机就绪。
 
-标签构建会自动执行相同校验。仅验证不发版时，在 Actions → Verify Windows build → Run workflow 勾选来源检查。修改第三方文件后，先核对上游原件与版本，再更新 `scripts/release-inputs.json` 中的 URL 和摘要。遇到上游变更时不要直接接受新摘要。原始 MSI、安装器 RPM 和构建日志只用于核验，不重复分发。
+标签构建会自动执行相同校验。仅验证不发版时，在 Actions → Verify Windows build → Run workflow 勾选来源检查。修改第三方文件后，先核对上游原件与版本，再更新 `scripts/release-inputs.json` 中的 URL 和摘要。遇到上游变更时不要直接接受新摘要。安装器 RPM 和构建日志只用于核验，不重复分发。
 
 - `component-evidence.json` 记录两个源码包的 SHA-256、DLL 对应关系、Wintun API、模块数量和重建结果。
 - `third-party-sources.zip` 中的 `release-inputs.json` 记录锁定的下载地址和 SHA-256。按组件收录源码、构建配方和规则输入。文件名相同但版本不同的依赖必须各自保留。
@@ -51,18 +51,20 @@ vendor.chromiumBuild 列出这些版本和第三方声明数量。收录了源�
 
 ## 5. 规则来源
 
-四个 .srs 文件都已在 MetaCubeX/meta-rules-dat 仓库通过 Git 对象逐字节核对。用 release-inputs.json 的 matchingUpstreamBlob 可访问 `https://api.github.com/repos/MetaCubeX/meta-rules-dat/git/blobs/<对象ID>`。归档中的 metaHistorical.yml 和 metaLICENSE 来自[同一时期的上游提交](https://github.com/MetaCubeX/meta-rules-dat/tree/4178770badecb1b349fbcd62c737e0d7a2079729)，仅供追溯构建流程，无法据此确定原始数据批次。
+三份原有 .srs（两个 IP 集合与广告规则）均与 MetaCubeX/meta-rules-dat 的 Git 对象逐字节匹配。可通过 release-inputs.json 中的 matchingUpstreamBlob 复核。国内域名规则由 BlueWing 从 v2fly 源数据生成。
 
-本次已从固定的独立源数据重建四份 JSON，哈希与原输入一致，继续编译后与四份 .srs 字节完全匹配。以下固定版本是经验证可复现的输入，无法确定最初下载日期。
+四份规则都从固定原始数据重建，核对 JSON 摘要并编译，要求结果与随包 .srs 逐字节匹配。
 
 | 规则 | 输入与转换 |
 | --- | --- |
 | geoip-cn | [china-operator-ip 2026-10-15](https://github.com/gaoyifan/china-operator-ip/tree/d1c8af69aeb45fb8a073c99bc80111bf17de5de2) 的 china.txt 和 china6.txt，合并相邻网段得到 10,009 条。归档保留 MIT 原文。 |
 | geoip-private | [Loyalsoldier/geoip 的 private.go](https://github.com/Loyalsoldier/geoip/blob/dcfc269a27da86bb335031e68e2cff63cd1b6057/plugin/special/private.go) 中的地址按 IP 版本合并得到 18 条，保留 CC BY-SA 4.0 声明。 |
 | geosite-category-ads-all | [v2fly/domain-list-community](https://github.com/v2fly/domain-list-community/tree/dd4e3c080cee602512768e8109f89fafaa94b8ca) 的 102 份文件，按固定行号取出 158 个完整域名、744 个后缀和一条正则，保留 MIT 声明。 |
-| geosite-cn | 以 ChinaMax 933875d 为对照，排除 31 条，保留旧版的字面后缀 full，得到 110,534 条。暂未解决[上游使用范围](https://github.com/blackmatrix7/ios_rule_script/blob/933875d42861a7fdfd9f945cd18605d74fa7e943/README.md)问题，公开发行仍受阻。 |
+| geosite-cn | 从 [v2fly 的 data/cn](https://github.com/v2fly/domain-list-community/blob/dd4e3c080cee602512768e8109f89fafaa94b8ca/data/cn) 递归处理 include、属性筛选和归属标记，保留 6,143 个后缀、12 个完整域名和 3 条正则，保留 MIT 声明。 |
 
-在解开的源码包中运行 `python rebuild-rules.py`。对照用 ChinaMax 原始名单不重复分发，缺少它时只生成前三份。拥有适用授权时可把对应文件按清单命名放入 ruleSnapshots 再运行。使用配套 sing-box.exe 执行 `rule-set compile -o 输出.srs 输入.json`。发行任务必须全部匹配才能继续。
+在解开的源码包中运行 `python rebuild-rules.py`，即可离线重新生成全部规则。使用配套 sing-box.exe 执行 `rule-set compile -o 输出.srs 输入.json`。
+
+本次另用上游 Go 生成器的 `-exportlists=cn` 导出列表。忽略不参与匹配的属性，移除父级后缀已覆盖的子项后，三类集合与本地脚本完全相同。名单更新时按同样方法复核。来源声明见发行文件 LICENSES/upstream。
 
 ## 6. Go 内核
 

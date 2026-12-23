@@ -3,21 +3,14 @@ import { execFile } from 'child_process';
 import { promisify } from 'util';
 import fs from 'fs';
 import path from 'path';
+import { cachedRuleFile, ruleUrls, STATIC_RULES } from './RuleSources';
 import { Database } from '../db/Database';
 import { SingBoxManager } from './SingBoxManager';
 
 const execFileAsync = promisify(execFile);
 
-const MIRRORS = [
-  'fastly.jsdelivr.net',
-  'gcore.jsdelivr.net',
-  'testingcf.jsdelivr.net',
-];
-
 /** 固定 IP 兜底:本地 DNS 解析失败(如域名被阻断返回空解析)时,直接向这些任播边缘 IP 发起请求 */
 const PINNED_IPS = ['151.101.65.229', '151.101.193.229', '104.17.207.5', '104.17.208.5'];
-
-const STATIC_RULES = ['geosite-cn', 'geoip-cn', 'geosite-category-ads-all', 'geoip-private'];
 
 /** sing-box .srs 二进制以 "SRS" 魔数开头;以此识别并拒存 404 文本页等垃圾内容(注意 geoip-private 仅 ~150B,不能按大小一刀切) */
 function isSrsBuffer(buf: Buffer): boolean {
@@ -79,11 +72,10 @@ async function netFetchTo(url: string): Promise<AttemptResult> {
 }
 
 async function fetchSrs(
-  relPath: string,
+  tag: string,
   opts: { coreRunning: boolean; proxyPort?: number }
 ): Promise<Buffer> {
-  const urlPath = `gh/MetaCubeX/meta-rules-dat@sing/geo/${relPath}`;
-  const urls = MIRRORS.map((m) => `https://${m}/${urlPath}`);
+  const urls = ruleUrls(tag);
   const tmp = path.join(Database.getInstance().getDataDir(), '.rule-dl.part');
   const attempts: (() => Promise<AttemptResult>)[] = [];
   const errors: string[] = [];
@@ -96,8 +88,8 @@ async function fetchSrs(
 
   // ① 核心已连接:优先走本地核心代理下载——域名由节点侧解析,完全绕开本地 DNS 问题
   if (opts.coreRunning && opts.proxyPort) {
-    for (const mirror of MIRRORS) {
-      attempts.push(async () => collect(await curlTo(`https://${mirror}/${urlPath}`, tmp, opts.proxyPort)));
+    for (const url of urls) {
+      attempts.push(async () => collect(await curlTo(url, tmp, opts.proxyPort)));
     }
   }
   // ② Chromium 网络栈(自动跟随系统代理)
@@ -109,9 +101,9 @@ async function fetchSrs(
     attempts.push(async () => collect(await curlTo(url, tmp)));
   }
   // ④ 固定 IP 兜底:跳过本地 DNS,直接向任播边缘 IP 发起请求
-  for (const mirror of MIRRORS) {
+  for (const url of urls) {
     for (const ip of PINNED_IPS) {
-      attempts.push(async () => collect(await curlTo(`https://${mirror}/${urlPath}`, tmp, undefined, ip)));
+      attempts.push(async () => collect(await curlTo(url, tmp, undefined, ip)));
     }
   }
 
@@ -134,7 +126,7 @@ export interface RuleSetUpdateResult {
 export class RuleSetUpdater {
   /**
    * 更新分流规则集数据(.srs)到用户数据目录 data/rules/,
-   * 优先级高于应用内置的 resources/bin/rules(见 ConfigGenerator.locateRulesDir)。
+   * 优先级高于应用内置的 resources/bin/rules(见 RuleSources.localRuleFile)。
    * 范围:内置 4 条静态规则集 + 用户分流规则中引用的 geosite:/geoip: 分类。
    * 下载顺序:核心已连接→优先走自身代理;随后 Chromium 网络栈、直连、固定 IP 兜底。
    */
@@ -155,37 +147,29 @@ export class RuleSetUpdater {
       }
     }
 
-  const coreRunning = SingBoxManager.getInstance().getState() === 'running';
-  const proxyPort = coreRunning ? db.getSettings().mixedPort : undefined;
-
-  // 应用内置的规则文件目录:某个规则集下载失败时回退复制,保证 data/rules 文件集完整
-  // (生成的配置按文件存在性切换本地/远程,缺文件会导致配置校验失败)
-  const bundledCandidates = [
-    process.resourcesPath ? path.join(process.resourcesPath, 'bin', 'rules') : '',
-    path.join(path.dirname(process.execPath || ''), 'resources', 'bin', 'rules'),
-    path.join(process.cwd(), 'bin', 'rules'),
-  ];
-  const bundledDir = bundledCandidates.find((c) => c && fs.existsSync(path.join(c, 'geosite-cn.srs')));
-
-  const updated: string[] = [];
-  const failed: string[] = [];
-  for (const tag of tags) {
-    const kind = tag.startsWith('geosite-') ? 'geosite' : 'geoip';
-    const relPath = `${kind}/${tag.replace(/^(geosite|geoip)-/, '')}.srs`;
-    const target = path.join(rulesDir, `${tag}.srs`);
-    try {
-      const buf = await fetchSrs(relPath, { coreRunning, proxyPort });
-      fs.writeFileSync(target, buf);
-      updated.push(tag);
-    } catch (e: any) {
-      // 下载失败:若目标文件尚不存在,从内置目录补齐,保证配置始终可生成
-      const bundledFile = bundledDir ? path.join(bundledDir, `${tag}.srs`) : '';
-      if (!fs.existsSync(target) && bundledFile && fs.existsSync(bundledFile)) {
-        fs.copyFileSync(bundledFile, target);
+    const coreRunning = SingBoxManager.getInstance().getState() === 'running';
+    const proxyPort = coreRunning ? db.getSettings().mixedPort : undefined;
+    const updated: string[] = [];
+    const failed: string[] = [];
+    for (const tag of tags) {
+      try {
+        if (!/^(?:geosite|geoip)-[a-z0-9_!@.+-]+$/i.test(tag)) throw new Error('无效的规则分类');
+        const target = cachedRuleFile(dataDir, tag);
+        const buf = await fetchSrs(tag, { coreRunning, proxyPort });
+        fs.mkdirSync(path.dirname(target), { recursive: true });
+        const tmp = target + '.part';
+        try {
+          fs.writeFileSync(tmp, buf);
+          fs.renameSync(tmp, target);
+        } finally {
+          fs.rmSync(tmp, { force: true });
+        }
+        updated.push(tag);
+      } catch (e: any) {
+        // Keep the last good file. Missing entries fall back to bundled data per tag.
+        failed.push(`${tag}: ${e.message}`);
       }
-      failed.push(`${tag}: ${e.message}`);
     }
+    return { updated, failed, coreRunning };
   }
-  return { updated, failed, coreRunning };
-}
 }

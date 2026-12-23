@@ -116,12 +116,20 @@ function rules(dir) {
   const exe = path.join(root,'bin/sing-box.exe');
   assert.equal(hash(exe),require('../bin/routing-core-manifest.json').sha256);
   fs.mkdirSync(dir);
+  compare('LICENSES/upstream/v2fly-domain-list-community.txt',entry(input('v2fly-community.zip'),'*/LICENSE'),true);
+  compare('LICENSES/upstream/Loyalsoldier-geoip.txt',entry(input('geo-private.zip'),'*/LICENSE'),true);
+  compare('LICENSES/upstream/china-operator-ip.txt',fs.readFileSync(input('geo-cn-LICENSE')),true);
   const counts = JSON.parse(run('python.exe',[path.join(__dirname,'rebuild-rules.py'),cache,dir]));
   assert.deepEqual(Object.keys(lock.rules).sort(),Object.keys(lock.runtime).filter(f => f.endsWith('.srs')).sort());
   for (const [file,pin] of Object.entries(lock.rules)) {
     const bytes = fs.readFileSync(path.join(root,file));
     const id = createHash('sha1').update('blob ' + bytes.length + '\0').update(bytes).digest('hex');
-    assert.equal(id,pin.matchingUpstreamBlob,file);
+    if (file === 'bin/rules/geosite-cn.srs') {
+      assert.equal(pin.source,'v2fly-community.zip');
+      assert.equal(pin.category,'cn');
+    } else {
+      assert.equal(id,pin.matchingUpstreamBlob,file);
+    }
     const source = path.join(dir,path.basename(file,'.srs')+'.json');
     const roundtrip = source + '.srs';
     assert.ok(counts[path.basename(file,'.srs')] > 0,'Missing rule source: '+file);
@@ -160,7 +168,7 @@ function packComponents(out, goSources, offline = false) {
     const windows = verifyWindows(scratch,getModule);
     const cronet = verifyCronet(getModule);
     const ruleCounts=rules(path.join(stage,'rules'));
-    const excluded = new Set(['wintun.zip','oc-44.rpm','oc-builder-live.log.gz','protobuf-arena','geo-ChinaMax.txt']);
+    const excluded = new Set(['wintun.zip','oc-44.rpm','oc-builder-live.log.gz','protobuf-arena']);
     const sources = new Map();
     for (const [name,{group,sha256}] of Object.entries(lock.inputs)) {
       // Installer downloads and raw build logs are verification inputs only.
@@ -194,16 +202,9 @@ async function prepare(offline) {
   const binaries = require('../LICENSES/inventory.json').binaries;
   checkRuntime(binaries);
   for (const file of binaries) assert.equal(hash(path.join(root,file.file)),file.sha256,file.file);
-  const reference=input('geo-ChinaMax.txt');
-  const transient=!offline && !fs.existsSync(reference);
-  try {
-    await fetchInputs(offline);
-    const goSources = require('./release-go-sources.cjs').pack(out);
-    packComponents(out,goSources,offline);
-  } finally {
-    if (transient && fs.existsSync(reference) && hash(reference)===lock.inputs['geo-ChinaMax.txt'].sha256)
-      fs.unlinkSync(reference);
-  }
+  await fetchInputs(offline);
+  const goSources = require('./release-go-sources.cjs').pack(out);
+  packComponents(out,goSources,offline);
 }
 
 if (require.main === module) prepare(process.argv.includes('--offline')).catch(error => {
