@@ -30,7 +30,7 @@ git push origin refs/tags/v1.2.3
 | 7 · 传统 VPN · `traditionalVpnGatewayValidation` | 经授权在隔离 Windows 环境验收真实网关的连接、凭据保存、断开、异常恢复，含 RAS。仅归档脱敏版本、测试结论和复核记录。 |
 | 8 · 私密报告 · `privateSecurityContactConfigured` | 管理员按 [SECURITY.md](SECURITY.md) 启用并验证报告入口，或配置已验收的私密联系渠道。 |
 | 9 · 干净 Windows CI · `cleanWindowsValidation` | [托管 Windows 检查记录](https://github.com/vtsoft-cn/BlueWing/actions/runs/51316147805)覆盖内核、集成、安装维护、界面和打包检查，每个标签重新跑。真实网关单列为第 7 项。 |
-| 10 · 签名或来源证明 · `artifactSigningOrProvenance` | 工作流为发行文件生成 GitHub 构建来源证明。首次成功后记录运行和核验结果。下载后执行 `gh attestation verify 安装包路径 --repo vtsoft-cn/BlueWing`。Windows Authenticode 代码签名需要另配证书。 |
+| 10 · 签名或来源证明 · `artifactSigningOrProvenance` | 已验证 [v1.0.1-rc.1 的六份文件及构建来源](docs/review/provenance-v1.0.1-rc.1.md)。每次发版均重新生成证明。下载后可执行 `gh attestation verify 安装包路径 --repo vtsoft-cn/BlueWing`。Windows Authenticode 代码签名需要另配证书。 |
 
 ## 其他发布检查
 
@@ -46,7 +46,7 @@ git push origin refs/tags/v1.2.3
 - [ ] 为固定规则快照提供源数据、上游许可和转换来源。
 - [ ] 决定采用脱敏后的新公开快照还是协调清理历史；不要将私有开发历史或内部现场材料直接镜像公开。
 - [ ] 若发现真实凭据曾泄露，先撤销/轮换，再处理历史和已有公开副本。
-- [ ] 为发行文件配置签名/来源证明；私钥和签名服务凭据只放入受保护的发布环境。
+- [x] 为发行文件生成 GitHub 构建来源证明，并对下载的文件核验来源。
 - [ ] 配置可用的私密安全报告渠道及维护版本说明。
 - [x] RAS 凭据改走私有管道与 Windows RasSetCredentialsW；取消密码 argv 和 PSK 明文电话簿写入，覆盖结构编译、管道和失败清理回归。
 - [ ] 在授权真实网关上验收 RAS 系统凭据写入、拨号、断开及异常恢复；实验功能不因单测通过而自动转为已认证支持。
