@@ -36,7 +36,9 @@ function verifyLicenses(dir) {
   }
 }
 verifyLicenses(path.join(root, 'LICENSES'));
-assert.equal(JSON.parse(asar.extractFile(path.join(resources, 'app.asar'), 'package.json').toString()).license, 'AGPL-3.0-only');
+const packaged = JSON.parse(asar.extractFile(path.join(resources, 'app.asar'), 'package.json').toString());
+assert.equal(packaged.license, 'AGPL-3.0-only');
+assert.equal(packaged.version, require('../package.json').version, 'packaged application version');
 assert.ok(fs.statSync(path.join(resources, '..', 'LICENSE.electron.txt')).size > 100);
 assert.ok(fs.statSync(path.join(resources, '..', 'LICENSES.chromium.html')).size > 1000);
 // Exercise the shipped release entry point without reading/modifying real proxy settings.

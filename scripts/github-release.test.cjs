@@ -1,0 +1,103 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { createHash } = require('node:crypto');
+const { createRelease, filesFor, versionFromTag } = require('./github-release.cjs');
+const { pendingMaterials } = require('./release-materials.cjs');
+
+const sha = 'f'.repeat(40);
+const digest = data => 'sha256:' + createHash('sha256').update(data).digest('hex');
+
+test('release tags produce Windows versions and predictable installer names', () => {
+  for (const version of ['1.0.1', '1.0.1-rc.1', '2.0.0-beta.2', '0.1.0-alpha.1']) {
+    assert.equal(versionFromTag('v' + version), version);
+    assert.ok(filesFor(version, sha)[`BlueWingConnect-${version}-win-x64-fffffff-Setup.exe`]);
+  }
+  for (const tag of ['1.2.3', 'v1', 'v01.0.0', 'v1.0.0-rc.0', 'v2.3.65536', 'v1.2.3/a', 'v1.2.3;dir']) {
+    assert.throws(() => versionFromTag(tag));
+  }
+});
+
+test('missing keys, empty evidence and nonexistent paths cannot authorize publication', () => {
+  const m = structuredClone(require('../PUBLIC_RELEASE_MATERIALS.json'));
+  for (const group of [m.binaryRedistribution, m.releaseOperations]) {
+    for (const key of Object.keys(group)) {
+      group[key] = true;
+      m.evidence[key] = 'PUBLIC_RELEASE_CHECKLIST.md';
+    }
+  }
+  assert.deepEqual(pendingMaterials(m), []);
+  delete m.binaryRedistribution.wintun;
+  m.evidence.ruleSnapshots = ' ';
+  m.evidence.cleanWindowsValidation = 'docs/nonexistent.md';
+  assert.deepEqual(pendingMaterials(m), ['wintun', 'ruleSnapshots', 'cleanWindowsValidation']);
+});
+
+function fixture() {
+  const calls = [];
+  const options = {
+    tag: 'v1.2.3', sha, repo: {owner: 'test', repo: 'fixture'}, pending: [],
+    assets: ['setup.exe', 'SHA256SUMS.txt'], read: name => Buffer.from(name),
+    find: async () => undefined,
+    api: {
+      getCommit: async () => ({data: {sha}}),
+      createRelease: async params => {
+        assert.equal(params.draft, true);
+        calls.push('draft');
+        return {data: {id: 1, ...params}};
+      },
+      uploadReleaseAsset: async ({name, data}) => {
+        calls.push(name);
+        return {data: {state: 'uploaded', digest: digest(data)}};
+      },
+      updateRelease: async params => {
+        assert.equal(params.draft, false);
+        calls.push('publish');
+        return {data: params};
+      },
+    },
+  };
+  return { options, calls };
+}
+
+test('missing evidence leaves an uploaded draft even for a stable tag', async () => {
+  const {options, calls} = fixture();
+  options.pending = ['ruleSnapshots'];
+  const release = await createRelease(options);
+  assert.equal(release.draft, true);
+  assert.match(release.body, /ruleSnapshots/);
+  assert.deepEqual(calls, ['draft', ...options.assets]);
+});
+
+test('complete evidence allows publish only after upload, with RC marked as prerelease', async () => {
+  for (const tag of ['v1.2.3', 'v1.2.3-rc.1']) {
+    const {options, calls} = fixture();
+    const result = await createRelease({...options, tag});
+    assert.equal(result.prerelease, tag.includes('-'));
+    assert.deepEqual(calls, ['draft', ...options.assets, 'publish']);
+  }
+});
+
+test('digest mismatch or a moved tag cannot publish', async () => {
+  const {options, calls} = fixture();
+  options.api.uploadReleaseAsset = async () => ({data: {state: 'uploaded', digest: 'wrong'}});
+  await assert.rejects(createRelease(options));
+  assert.deepEqual(calls, ['draft']);
+  const moved = fixture();
+  let n = 0;
+  moved.options.api.getCommit = async () => ({data: {sha: ++n === 1 ? sha : 'moved'}});
+  await assert.rejects(createRelease(moved.options), /tested commit/);
+  assert.ok(!moved.calls.includes('publish'));
+});
+
+test('retries leave existing releases alone and resume only the matching draft', async () => {
+  const {options, calls} = fixture();
+  for (const other of [{draft: false}, {draft: true, body: 'manual draft'}]) {
+    await assert.rejects(createRelease({...options, find: async () => other}), /overwrite/);
+  }
+  assert.deepEqual(calls, []);
+  const draft = await createRelease({...options, pending: ['wintun']});
+  draft.assets = [{name: 'setup.exe', state: 'uploaded', digest: digest('setup.exe')}];
+  calls.length = 0;
+  await createRelease({...options, find: async () => draft, pending: ['wintun']});
+  assert.deepEqual(calls, ['SHA256SUMS.txt']);
+});

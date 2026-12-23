@@ -1,0 +1,64 @@
+name: Verify BlueWing on Windows
+description: Build and audit both cores, run regressions, build the desktop app and collect licenses.
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      with:
+        node-version: '24'
+        cache: npm
+    - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      with:
+        go-version: '1.26.12'
+        cache-dependency-path: |
+          native/vpn/go.sum
+          native/routing/go.sum
+    - name: Test release policy
+      shell: pwsh
+      run: node --test scripts/github-release.test.cjs
+    - name: Install dependencies
+      shell: pwsh
+      run: npm ci
+    - shell: pwsh
+      run: npm audit --audit-level=low --registry=https://registry.npmjs.org
+    - shell: pwsh
+      run: npm run build:vpn-core
+    - shell: pwsh
+      run: npm run build:routing-core
+    - shell: pwsh
+      run: go install golang.org/x/vuln/cmd/govulncheck@v1.9.0
+    - shell: pwsh
+      run: govulncheck -mode=binary bin/bluewing-vpn-core.exe
+    - shell: pwsh
+      run: govulncheck -mode=binary bin/sing-box.exe
+    - name: Source security regression
+      shell: pwsh
+      run: npx tsx --import ./src/__tests__/helpers/encryption.ts --test src/__tests__/public-release-security.test.ts
+    - name: Full application tests with bundled runtime materials
+      if: hashFiles('bin/rules/geosite-cn.srs') != ''
+      shell: pwsh
+      run: npm test
+    - shell: pwsh
+      run: npm run test:vpn-core
+    - name: Full runtime integration
+      if: hashFiles('bin/rules/geosite-cn.srs') != ''
+      shell: pwsh
+      run: npm run test:vpn:integration
+    - name: Record source-only coverage limit
+      if: hashFiles('bin/rules/geosite-cn.srs') == ''
+      shell: pwsh
+      run: Write-Output 'Source snapshot has no redistributable rule bundle. Full application and runtime integration remain release prerequisites; source security, native, renderer and build checks still run.'
+    - shell: pwsh
+      run: npm run test:installer
+    - shell: pwsh
+      run: npm run build
+    - shell: pwsh
+      run: npm run test:security-ui
+    - shell: pwsh
+      run: npm run test:startup
+    - shell: pwsh
+      run: npm run test:vpn:state-ui
+    - shell: pwsh
+      run: npm run test:vpn:ui
+    - shell: pwsh
+      run: npm run licenses:inventory

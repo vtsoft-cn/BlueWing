@@ -196,6 +196,8 @@ npm run dist                   # 本地构建安装包，不自动发布
 
 ## 开源许可与发布
 
+维护者推送 `v1.2.3` 或 `v1.2.3-rc.1` 这样的新标签后，GitHub Actions 会在 Windows 上运行全部检查，构建 x64 安装包并上传到 GitHub Releases。发行材料未齐时只创建草稿。详见[标签发版与审核步骤](PUBLIC_RELEASE_CHECKLIST.md)。
+
 BlueWing 默认采用 [AGPL-3.0-only](LICENSE)。**`src/` 下独立原创的桌面端代码可任选 [MIT](src/LICENSE-MIT) 或 AGPL-3.0-only**，具体文件范围见[桌面端许可说明](src/README.md)。MIT 选项不覆盖图标、第三方内容、两个内核或完整安装包。
 
 | 你想做什么 | 需要了解的内容 |

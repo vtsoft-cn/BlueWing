@@ -24,7 +24,16 @@ for (const [core,binary] of [['vpn','bluewing-vpn-core.exe'],['routing','sing-bo
 }
 const inventory=JSON.parse(read('LICENSES/inventory.json'));
 for(const item of inventory.binaries)assert.equal(hash(read(item.file)),item.sha256,'Outdated inventory: '+item.file);
-const pending=[];
-for(const category of ['binaryRedistribution','releaseOperations'])for(const [key,value] of Object.entries(materials[category]))if(value!==true||!materials.evidence[key])pending.push(key);
+const pending = require('./release-materials.cjs').pendingMaterials(materials);
+if (process.argv.includes('--github')) {
+  // A missing rule bundle would have skipped the full runtime tests.
+  assert.ok(read('bin/rules/geosite-cn.srs').length, 'Cannot release a source-only build');
+  fs.appendFileSync(process.env.GITHUB_OUTPUT, `ready=${pending.length === 0}\n`);
+  if (pending.length) {
+    fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,
+      `## 仅上传 Release 草稿\n\n公开发行还缺 ${pending.length} 项材料。请参考 PUBLIC_RELEASE_CHECKLIST.md。\n\n`
+      + pending.map(key => `- \`${key}\`\n`).join(''));
+  }
+}
 console.log(JSON.stringify({technicalChecks:'PASS',cores,publicBinaryReleaseReady:pending.length===0,pending,sourceSnapshotCommand:'npm run public:source'},null,2));
 if(process.argv.includes('--public')&&pending.length){console.error('Public binary distribution blocked: missing reviewed release evidence.');process.exitCode=1;}
