@@ -6,8 +6,8 @@
   "binaryRedistribution": {
     "wintun": true,
     "openvpnAndLibraries": false,
-    "openconnectAndLibraries": false,
-    "cronetAndChromium": false,
+    "openconnectAndLibraries": true,
+    "cronetAndChromium": true,
     "ruleSnapshots": false,
     "coreDependencyCorrespondingSource": true
   },
@@ -19,6 +19,8 @@
   },
   "evidence": {
     "wintun": "docs/review/component-sources.md",
+    "openconnectAndLibraries": "docs/review/component-sources.md",
+    "cronetAndChromium": "docs/review/component-sources.md",
     "coreDependencyCorrespondingSource": "docs/review/component-sources.md",
     "cleanWindowsValidation": "https://github.com/vtsoft-cn/BlueWing/actions/runs/51316147805",
     "artifactSigningOrProvenance": "docs/review/provenance-v1.0.1-rc.1.md"

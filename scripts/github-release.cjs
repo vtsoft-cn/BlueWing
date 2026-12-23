@@ -2,7 +2,7 @@ const assert = require('node:assert/strict');
 const { createHash } = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
-const { pendingMaterials } = require('./release-materials.cjs');
+const { review } = require('./release-materials.cjs');
 
 const sha256 = data => createHash('sha256').update(data).digest('hex');
 
@@ -93,8 +93,11 @@ async function upload({ github, context, core }) {
   const sha = context.sha;
   const version = versionFromTag(tag);
   const materials = require('../PUBLIC_RELEASE_MATERIALS.json');
-  const pending = pendingMaterials(materials);
-  assert.equal(process.env.RELEASE_READY, String(pending.length === 0));
+  const current = review(materials,true);
+  const prior = JSON.parse(process.env.RELEASE_PENDING);
+  assert.ok(Array.isArray(prior));
+  assert.equal(process.env.RELEASE_READY,String(prior.length === 0));
+  const pending = [...new Set([...prior,...current.pending])];
   const files = Object.keys(filesFor(version, sha));
   const checksums = files.map(name => sha256(fs.readFileSync(path.join('release-assets', name))) + '  ' + name + '\n');
   assert.equal(fs.readFileSync('release-assets/SHA256SUMS.txt', 'utf8'), checksums.join(''));

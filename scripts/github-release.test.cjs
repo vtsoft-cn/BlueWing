@@ -5,6 +5,64 @@ const { createRelease, filesFor, versionFromTag } = require('./github-release.cj
 const { pendingMaterials } = require('./release-materials.cjs');
 const { checkRuntime, verifyWintun } = require('./release-components.cjs');
 const { moduleKey } = require('./release-go-sources.cjs');
+const { reportingStatus } = require('./release-materials.cjs');
+const { credits, checkFedoraSources } = require('./release-vendor-evidence.cjs');
+const { valid, stateOK, protocols, checks } = require('./vpn-acceptance.cjs');
+
+test('a public reporting endpoint can satisfy only the reporting requirement', () => {
+  const materials = require('../PUBLIC_RELEASE_MATERIALS.json');
+  const key = 'privateSecurityContactConfigured';
+  const m = {...materials,releaseOperations:{...materials.releaseOperations,[key]:false}};
+  const approved = reportingStatus(()=> '{"enabled":true}');
+  assert.equal(approved,true);
+  const live = pendingMaterials(m,undefined,{reporting:approved});
+  assert.deepEqual(live,pendingMaterials(m).filter(k=>k!==key));
+  for (const query of [()=> '{"enabled":"true"}',()=> '{"enabled":false}',()=>'<html>',()=>{throw Error('timeout');}]) {
+    assert.ok(pendingMaterials(m,undefined,{reporting:reportingStatus(query)}).includes(key));
+  }
+});
+
+test('acceptance requires a complete, current, sanitized record with all protocols', () => {
+  const sample = {schema:1,fingerprint:'test',tests:{}};
+  const ok = Object.fromEntries(checks.map(k=>[k,true]));
+  for (const p of protocols) sample.tests[p]={date:'2020-01-01',...ok};
+  assert.ok(valid(sample,'test'));
+  assert.ok(!valid(sample,'old'));
+  sample.tests.ras.recovered=false;
+  assert.ok(!valid(sample,'test'));
+  sample.tests.ras.recovered=true;
+  sample.tests.ras.username='fixture';
+  assert.ok(!valid(sample,'test'));
+  delete sample.tests.ras;
+  assert.ok(!valid(sample,'test'));
+  assert.ok(valid(sample,'test',true));
+});
+
+test('VPN observer rejects dirty baselines and incomplete restoration', () => {
+  const off = {present:false,active:false,network:'A'.repeat(64)};
+  const on = {present:true,active:true,network:'B'.repeat(64)};
+  assert.ok(stateOK(off,on,true));
+  assert.ok(stateOK(off,off,false));
+  assert.ok(!stateOK(on,on,true));
+  assert.ok(!stateOK(off,{...off,network:on.network},false));
+  assert.ok(!stateOK(off,{...off,present:true},false));
+});
+
+test('Fedora checks all source digests and the full declared input list', () => {
+  const hash = createHash('sha512').update(require('node:fs').readFileSync(__filename)).digest('hex');
+  const record = 'SHA512 (sample) = '+hash;
+  checkFedoraSources(record,{sample:__filename});
+  assert.throws(()=>checkFedoraSources(record,{}));
+  assert.throws(()=>checkFedoraSources(record,{sample:require.resolve('./release-inputs.json')}));
+});
+
+test('license notices retain attribution for identical texts', () => {
+  const x=credits();
+  x.add('upstream1','Example license text with a newline\r\n');
+  x.add('upstream2','Example license text with a newline\n');
+  assert.equal(x.render().match(/Example/g).length,1);
+  assert.match(x.render(),/upstream1\nupstream2/);
+});
 
 const sha = 'f'.repeat(40);
 const digest = data => 'sha256:' + createHash('sha256').update(data).digest('hex');

@@ -81,6 +81,7 @@ function verifyWindows(scratch, getModule) {
   const msiSigner = signature(input('openvpn.msi'),'CN=OpenVPN Inc.');
   extract(input('openvpn.msi'),ov,Object.keys(files));
   for (const [from,to] of Object.entries(files)) compare('bin/vpn/openvpn/'+to,fs.readFileSync(path.join(ov,from)),to.endsWith('.txt'));
+  const runtimeSigner=signature(path.join(ov,'vcruntime140.dll'),'CN=Microsoft Corporation');
   // SHA-512 expectations come directly from the two pinned upstream build trees.
   for (const [port,archive] of Object.entries({lz4:'lz4.tar.gz',lzo:'lzo.tar.gz',openssl:'openssl-ref.tar.gz','pkcs11-helper':'pkcs11.tar.bz2'})) {
     const custom = port === 'pkcs11-helper';
@@ -117,13 +118,14 @@ function verifyWindows(scratch, getModule) {
     openconnect: Array.from(c.matchAll(/Resolve\((Wintun\w+)\)/g),x=>x[1]),
     go: Array.from(bindings.matchAll(/(?:modwintun|dll)\.NewProc\("(\w+)"\)/g),x=>x[1]),
   });
-  return {wintun:{signer:wtSigner,calls},openvpn:{signer:msiSigner,files},openconnect:{files:ocFiles,versions:lock.fedora}};
+  return {wintun:{signer:wtSigner,calls},openvpn:{signer:msiSigner,runtimeSigner,files},openconnect:{files:ocFiles,versions:lock.fedora}};
 }
 
 function rules(dir) {
   const exe = path.join(root,'bin/sing-box.exe');
   assert.equal(hash(exe),require('../bin/routing-core-manifest.json').sha256);
   fs.mkdirSync(dir);
+  const counts = JSON.parse(run('python.exe',[path.join(__dirname,'rebuild-rules.py'),cache,dir]));
   assert.deepEqual(Object.keys(lock.rules).sort(),Object.keys(lock.runtime).filter(f => f.endsWith('.srs')).sort());
   for (const [file,pin] of Object.entries(lock.rules)) {
     const bytes = fs.readFileSync(path.join(root,file));
@@ -131,12 +133,13 @@ function rules(dir) {
     assert.equal(id,pin.matchingUpstreamBlob,file);
     const source = path.join(dir,path.basename(file,'.srs')+'.json');
     const roundtrip = source + '.srs';
-    run(exe,['rule-set','decompile','-o',source,path.join(root,file)]);
+    assert.ok(counts[path.basename(file,'.srs')] > 0,'Missing rule source: '+file);
     assert.equal(hash(source),pin.jsonSha256,'Reconstructed input changed: ' + file);
     run(exe,['rule-set','compile','-o',roundtrip,source]);
     compare(file,fs.readFileSync(roundtrip));
     fs.unlinkSync(roundtrip);
   }
+  return counts;
 }
 
 function verifyCronet(getModule) {
@@ -149,7 +152,7 @@ function verifyCronet(getModule) {
   return {chromium, module: path.basename(file)};
 }
 
-function packComponents(out, goSources) {
+function packComponents(out, goSources, offline = false) {
   const scratch = fs.mkdtempSync(path.join(require('node:os').tmpdir(),'bw-components-'));
   try {
     const stage = path.join(scratch,'source');
@@ -165,8 +168,8 @@ function packComponents(out, goSources) {
     };
     const windows = verifyWindows(scratch,getModule);
     const cronet = verifyCronet(getModule);
-    rules(path.join(stage,'rules'));
-    const excluded = new Set(['wintun.zip','openvpn.msi','oc-44.rpm','oc-builder-live.log.gz']);
+    const ruleCounts=rules(path.join(stage,'rules'));
+    const excluded = new Set(['wintun.zip','openvpn.msi','oc-44.rpm','oc-builder-live.log.gz','protobuf-arena','geo-ChinaMax.txt']);
     const sources = new Map();
     for (const [name,{group,sha256}] of Object.entries(lock.inputs)) {
       // Installer downloads and raw build logs are verification inputs only.
@@ -179,11 +182,15 @@ function packComponents(out, goSources) {
     fs.writeFileSync(path.join(stage,'wintun.h'),entry(input('wintun.zip'),'wintun/include/wintun.h'));
     fs.copyFileSync(path.join(root,'LICENSES/upstream/Wintun-prebuilt.txt'),path.join(stage,'Wintun-prebuilt.txt'));
     fs.copyFileSync(path.join(__dirname,'release-inputs.json'),path.join(stage,'release-inputs.json'));
+    for (const name of ['rebuild-rules.py','rule-selection.json']) {
+      fs.copyFileSync(path.join(__dirname,name),path.join(stage,name));
+    }
     fs.copyFileSync(path.join(root,'docs/review/component-sources.md'),path.join(stage,'README.md'));
+    const vendor=require('./release-vendor-evidence.cjs').supplement(stage,scratch,offline);
     const archive = path.join(out,'third-party-sources.zip');
     run('tar.exe',['-a','-cf',archive,'-C',stage,'.']);
     const report = {schemaVersion:1, inputs:hash(path.join(stage,'release-inputs.json')),
-      ...windows, cronet, rules:lock.rules, archived:Object.fromEntries(sources),
+      ...windows, cronet, vendor, ruleCounts, rules:lock.rules, archived:Object.fromEntries(sources),
       go:{modules:goSources.modules.length,identicalRebuilds:goSources.cores.map(c => ({name:c.name,sha256:c.sha256}))},
       sha256:{'third-party-sources.zip':hash(archive),'go-dependency-sources.zip':hash(path.join(out,'go-dependency-sources.zip'))}};
     fs.writeFileSync(path.join(out,'component-evidence.json'),JSON.stringify(report,null,2)+'\n');
@@ -196,9 +203,16 @@ async function prepare(offline) {
   const binaries = require('../LICENSES/inventory.json').binaries;
   checkRuntime(binaries);
   for (const file of binaries) assert.equal(hash(path.join(root,file.file)),file.sha256,file.file);
-  await fetchInputs(offline);
-  const goSources = require('./release-go-sources.cjs').pack(out);
-  packComponents(out,goSources);
+  const reference=input('geo-ChinaMax.txt');
+  const transient=!offline && !fs.existsSync(reference);
+  try {
+    await fetchInputs(offline);
+    const goSources = require('./release-go-sources.cjs').pack(out);
+    packComponents(out,goSources,offline);
+  } finally {
+    if (transient && fs.existsSync(reference) && hash(reference)===lock.inputs['geo-ChinaMax.txt'].sha256)
+      fs.unlinkSync(reference);
+  }
 }
 
 if (require.main === module) prepare(process.argv.includes('--offline')).catch(error => {

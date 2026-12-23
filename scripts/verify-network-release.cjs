@@ -36,6 +36,10 @@ function verifyLicenses(dir) {
   }
 }
 verifyLicenses(path.join(root, 'LICENSES'));
+if (process.env.GITHUB_REF_TYPE === 'tag') {
+  const notices = fs.readFileSync(path.join(resources,'LICENSES/COMPONENT-NOTICES.txt'));
+  assert.equal(hash(notices),require('../release-evidence/component-evidence.json').vendor.noticesSha256);
+}
 for (const {file, sha256} of require('../LICENSES/inventory.json').binaries) {
   assert.equal(hash(fs.readFileSync(path.join(resources, file))), sha256, file);
 }

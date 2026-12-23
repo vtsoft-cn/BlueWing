@@ -149,6 +149,81 @@
       "group": "ruleSnapshots",
       "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/4178770badecb1b349fbcd62c737e0d7a2079729/.github/workflows/run.yml",
       "sha256": "37813dea8ae503e580582698fc3fe31ff40695882e9699b8b285b770c2a9dbe8"
+    },
+    "gnutls-src.sig": {
+      "group": "openconnectAndLibraries",
+      "url": "https://www.gnupg.org/ftp/gcrypt/gnutls/v3.8/gnutls-3.8.13.tar.xz.sig",
+      "sha256": "fbe8e5a702febffba6df45bbcfc0e6f46300e68fb380b0757f3ad0c3544abada"
+    },
+    "gnutls-upstream.gpg": {
+      "group": "openconnectAndLibraries",
+      "url": "https://gnutls.org/gnutls-release-keyring.gpg",
+      "sha256": "a47ae67e65375cedf0e0af830db4f29b29365283c1c3661a47d3d67601b9eada"
+    },
+    "leancrypto-upstream.tar.gz": {
+      "group": "openconnectAndLibraries",
+      "url": "https://codeload.github.com/smuellerDD/leancrypto/tar.gz/refs/tags/v1.6.0",
+      "sha256": "b5057cfb990108c4a9f21832f1f35f3d98115012d1628e00650558e6b49e8285"
+    },
+    "gmp-src.xz": {
+      "group": "openconnectAndLibraries",
+      "url": "https://mirrors.kernel.org/gnu/gmp/gmp-6.2.1.tar.xz",
+      "sha256": "fd4829912cddd12f84181c3451cc752be224643e87fac497b69edddadc49b4f2"
+    },
+    "perfetto-LICENSE": {
+      "group": "cronetAndChromium",
+      "url": "https://raw.githubusercontent.com/google/perfetto/9ede949f025303868fa0c42418f122ac47312539/LICENSE",
+      "sha256": "9a682a56cffc9524dfa9b0b1c0dca9cb81a19e96d5bd0793aaf02c08a95ee7ca"
+    },
+    "protobuf-LICENSE": {
+      "group": "cronetAndChromium",
+      "url": "https://raw.githubusercontent.com/chromium/chromium/150.0.7871.63/third_party/protobuf/LICENSE",
+      "sha256": "6e5e117324afd944dcf67f36cf329843bc1a92229a8cd9bb573d7a83130fea7d"
+    },
+    "protobuf-readme": {
+      "group": "cronetAndChromium",
+      "url": "https://raw.githubusercontent.com/chromium/chromium/150.0.7871.63/third_party/protobuf/README.chromium",
+      "sha256": "c0608351e42dd0e988565e04a0db25d1be4a243ad1379310a6ca37838a926bf8"
+    },
+    "protobuf-arena": {
+      "group": "cronetAndChromium",
+      "url": "https://raw.githubusercontent.com/chromium/chromium/150.0.7871.63/third_party/protobuf/src/google/protobuf/arena.cc",
+      "sha256": "483e01ac58a1c7f028a8932094e5615dea4dfe06b1db2504485659f1ad1011fe"
+    },
+    "cn-1-china.txt": {
+      "group": "ruleSnapshots",
+      "url": "https://raw.githubusercontent.com/gaoyifan/china-operator-ip/d1c8af69aeb45fb8a073c99bc80111bf17de5de2/china.txt",
+      "sha256": "cb184297522317f5bdb89f7bbea12b96afc199329a1d5316bf59b3610d942d3a"
+    },
+    "cn-1-china6.txt": {
+      "group": "ruleSnapshots",
+      "url": "https://raw.githubusercontent.com/gaoyifan/china-operator-ip/d1c8af69aeb45fb8a073c99bc80111bf17de5de2/china6.txt",
+      "sha256": "7ba48a8455d61cd8bcb04ac0c526387971147b70acbf3e9e3fae27c0704e2537"
+    },
+    "geo-cn-LICENSE": {
+      "group": "ruleSnapshots",
+      "url": "https://raw.githubusercontent.com/gaoyifan/china-operator-ip/b2b8edc0ddd9cf2bc638ec77587301bbf84b8db9/LICENSE",
+      "sha256": "8f4d03a581484143945a9fac471c3b669d5aada68361fd1f25886c3ddbdd786a"
+    },
+    "geo-private.zip": {
+      "group": "ruleSnapshots",
+      "url": "https://codeload.github.com/Loyalsoldier/geoip/zip/dcfc269a27da86bb335031e68e2cff63cd1b6057",
+      "sha256": "aacebdf61fe25d233c1e95327b398eec590a99ddfc054121a02d59056f2bf448"
+    },
+    "v2fly-community.zip": {
+      "group": "ruleSnapshots",
+      "url": "https://codeload.github.com/v2fly/domain-list-community/zip/dd4e3c080cee602512768e8109f89fafaa94b8ca",
+      "sha256": "64eddb46f23fc1aa2a7ebb59346f141dc1cebab79adcdd9270e481381ec59558"
+    },
+    "geo-ChinaMax.txt": {
+      "group": "ruleSnapshots",
+      "url": "https://raw.githubusercontent.com/blackmatrix7/ios_rule_script/933875d42861a7fdfd9f945cd18605d74fa7e943/rule/Clash/ChinaMax/ChinaMax_Domain.txt",
+      "sha256": "39376bfefc2f5676fb2fb78486a4c971608b9bcfc2a08e2aea7e7140754f99d6"
+    },
+    "geo-2-LICENSE": {
+      "group": "ruleSnapshots",
+      "url": "https://raw.githubusercontent.com/blackmatrix7/ios_rule_script/933875d42861a7fdfd9f945cd18605d74fa7e943/LICENSE",
+      "sha256": "8177f97513213526df2cf6184d8ff986c675afb514d4e68a404010521b880643"
     }
   },
   "runtime": {
@@ -198,6 +273,24 @@
     "bin/rules/geosite-cn.srs": {
       "jsonSha256": "44c433b90502e6f38b680e34aa4ce5249a48e98019e4987fe41b69cded7aa298",
       "matchingUpstreamBlob": "a1e0b2fde96cff1d14e679907b5714fb8d01b9f0"
+    }
+  },
+  "git": {
+    "gnutls": {
+      "url": "https://src.fedoraproject.org/rpms/gnutls.git",
+      "commit": "272f7a38412003bb14257e7270e195527a0f585c",
+      "tree": "05d03c8d7ba145a3bb5f5f8b10c9a1ca560318fb"
+    },
+    "mingw-gcc": {
+      "url": "https://src.fedoraproject.org/rpms/mingw-gcc.git",
+      "commit": "054f7cb0896af1b96aaee217dd59352f1546ec4e",
+      "tree": "cc37835a21ce1e250b517b6f2113638e772463dc"
+    },
+    "gcc": {
+      "url": "https://gcc.gnu.org/git/gcc.git",
+      "tarSha256": "479159550212a280803bbea275e0806a27a12f5f999d215aa98f7c659123ad22",
+      "commit": "f4e68dc3bdc8f1c5d202db92c8c7bcd89c638688",
+      "tree": "04bf9b11ab3b56b9449087bea6f3ac2a830ee9f8"
     }
   }
 }

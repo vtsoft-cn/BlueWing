@@ -29,6 +29,8 @@
     "postinstall": "node node_modules/electron/install.js",
     "licenses:inventory": "node scripts/release-inventory.cjs",
     "release:materials": "node scripts/release-components.cjs",
+    "release:status": "node scripts/release-check.cjs --online",
+    "release:vpn": "node scripts/vpn-acceptance.cjs",
     "public:source": "node scripts/public-source.cjs",
     "release:check": "node scripts/release-check.cjs",
     "test:security-ui": "node scripts/security-renderer-smoke.cjs",

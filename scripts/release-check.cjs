@@ -25,10 +25,14 @@ for (const [core,binary] of [['vpn','bluewing-vpn-core.exe'],['routing','sing-bo
 const inventory=JSON.parse(read('LICENSES/inventory.json'));
 for(const item of inventory.binaries)assert.equal(hash(read(item.file)),item.sha256,'Outdated inventory: '+item.file);
 require('./release-components.cjs').checkRuntime(inventory.binaries);
-const pending = require('./release-materials.cjs').pendingMaterials(materials);
+const online = ['--online','--github','--public'].some(x => process.argv.includes(x));
+const {pending,reporting,accepted} = require('./release-materials.cjs').review(materials,online);
 if (process.argv.includes('--github')) {
   const proof=JSON.parse(read('release-evidence/component-evidence.json'));
   assert.equal(proof.inputs,hash(read('scripts/release-inputs.json')),'Upstream inputs changed');
+  assert.equal(proof.vendor.noticesSha256,hash(read('LICENSES/COMPONENT-NOTICES.txt')),'Vendor notices changed');
+  assert.deepEqual(Object.keys(proof.ruleCounts).sort(),Object.keys(require('./release-inputs.json').rules)
+    .map(file=>path.basename(file,'.srs')).sort(),'Missing rebuilt rule set');
   for(const file of ['go-dependency-sources.zip','third-party-sources.zip']){
     assert.equal(proof.sha256[file],hash(read('release-evidence/'+file)),file);
   }
@@ -39,11 +43,14 @@ if (process.argv.includes('--github')) {
   // A missing rule bundle would have skipped the full runtime tests.
   assert.ok(read('bin/rules/geosite-cn.srs').length, 'Cannot release a source-only build');
   fs.appendFileSync(process.env.GITHUB_OUTPUT, `ready=${pending.length === 0}\n`);
+  fs.appendFileSync(process.env.GITHUB_OUTPUT, `pending=${JSON.stringify(pending)}\n`);
+  fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,
+    `GitHub 私密报告入口 ${reporting === null ? '查询失败' : reporting ? '已开启' : '未开启'} · 传统 VPN 实测记录 ${accepted ? '通过' : '未齐'}\n\n`);
   if (pending.length) {
     fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,
       `## 公开发行材料未齐\n\n公开发行还缺 ${pending.length} 项材料。请参考 PUBLIC_RELEASE_CHECKLIST.md。\n\n`
       + pending.map(key => `- \`${key}\`\n`).join(''));
   }
 }
-console.log(JSON.stringify({technicalChecks:'PASS',cores,publicBinaryReleaseReady:pending.length===0,pending,sourceSnapshotCommand:'npm run public:source'},null,2));
+console.log(JSON.stringify({technicalChecks:'PASS',cores,reporting,accepted,publicBinaryReleaseReady:pending.length===0,pending,sourceSnapshotCommand:'npm run public:source'},null,2));
 if(process.argv.includes('--public')&&pending.length){console.error('Public binary distribution blocked: missing reviewed release evidence.');process.exitCode=1;}
