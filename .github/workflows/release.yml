@@ -33,6 +33,8 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           npm version $version --no-git-tag-version --allow-same-version --ignore-scripts
       - uses: ./.github/actions/verify-windows
+      - name: Verify upstream packages and rebuild both cores offline
+        run: npm run release:materials
       - name: Verify release inputs and report outstanding evidence
         id: checks
         run: node scripts/release-check.cjs --github

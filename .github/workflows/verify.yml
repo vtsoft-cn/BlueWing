@@ -4,6 +4,11 @@ on:
     branches: ['**']
   pull_request:
   workflow_dispatch:
+    inputs:
+      materials:
+        description: 'Verify source archives and offline rebuilds without publishing'
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -18,5 +23,11 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/verify-windows
+      - name: Verify vendor sources and offline rebuilds
+        if: github.event_name == 'workflow_dispatch' && inputs.materials
+        run: npm run release:materials
+      - name: Validate release evidence without publishing
+        if: github.event_name == 'workflow_dispatch' && inputs.materials
+        run: node scripts/release-check.cjs --github
       # A local directory build, with no upload, signing credentials or publication.
       - run: node scripts/dist-wrapper.js --dir --config.directories.output=release-ci --config.npmRebuild=false

@@ -28,6 +28,7 @@
     "test:installer": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/test-network-maintenance.ps1",
     "postinstall": "node node_modules/electron/install.js",
     "licenses:inventory": "node scripts/release-inventory.cjs",
+    "release:materials": "node scripts/release-components.cjs",
     "public:source": "node scripts/public-source.cjs",
     "release:check": "node scripts/release-check.cjs",
     "test:security-ui": "node scripts/security-renderer-smoke.cjs",

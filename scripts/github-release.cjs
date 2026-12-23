@@ -20,6 +20,9 @@ function filesFor(version, sha) {
     [`BlueWing-${version}-source.zip`]: 'release-public-source/BlueWing-source.zip',
     'vpn-core-sources.zip': 'bin/vpn-core-sources.zip',
     'routing-core-sources.zip': 'bin/routing-core-sources.zip',
+    'go-dependency-sources.zip': 'release-evidence/go-dependency-sources.zip',
+    'third-party-sources.zip': 'release-evidence/third-party-sources.zip',
+    'component-evidence.json': 'release-evidence/component-evidence.json',
     'inventory.json': 'LICENSES/inventory.json',
     'THIRD_PARTY_NOTICES.md': 'THIRD_PARTY_NOTICES.md',
   };
@@ -59,6 +62,7 @@ async function createRelease({ api, find, repo, tag, sha, pending, assets, read 
     marker,
     pending.length ? '**待审核，请勿公开发布。**\n\n缺少材料\n\n' + pending.map(k => '- `' + k + '`').join('\n') : '',
     'Windows x64 · 下载以 `-Setup.exe` 结尾的安装包。文件校验值见 `SHA256SUMS.txt`。',
+    '离线重建请下载两份内核源码和 `go-dependency-sources.zip`。[第三方来源与复核方法](https://github.com/' + repo.owner + '/' + repo.repo + '/blob/' + sha + '/docs/review/component-sources.md)。',
     '该构建附带 GitHub 来源证明。可使用 `gh attestation verify <安装包路径> --repo ' + repo.owner + '/' + repo.repo + '` 核验。',
     `[对应提交](https://github.com/${repo.owner}/${repo.repo}/commit/${sha}) · [发行清单](https://github.com/${repo.owner}/${repo.repo}/blob/${sha}/PUBLIC_RELEASE_CHECKLIST.md)`,
   ].filter(Boolean).join('\n\n');

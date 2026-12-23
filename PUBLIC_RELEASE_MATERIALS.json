@@ -4,12 +4,12 @@
   "maintainerRightsConfirmed": true,
   "confirmationDate": "2026-11-03",
   "binaryRedistribution": {
-    "wintun": false,
+    "wintun": true,
     "openvpnAndLibraries": false,
     "openconnectAndLibraries": false,
     "cronetAndChromium": false,
     "ruleSnapshots": false,
-    "coreDependencyCorrespondingSource": false
+    "coreDependencyCorrespondingSource": true
   },
   "releaseOperations": {
     "traditionalVpnGatewayValidation": false,
@@ -18,6 +18,8 @@
     "artifactSigningOrProvenance": true
   },
   "evidence": {
+    "wintun": "docs/review/component-sources.md",
+    "coreDependencyCorrespondingSource": "docs/review/component-sources.md",
     "cleanWindowsValidation": "https://github.com/vtsoft-cn/BlueWing/actions/runs/51316147805",
     "artifactSigningOrProvenance": "docs/review/provenance-v1.0.1-rc.1.md"
   },

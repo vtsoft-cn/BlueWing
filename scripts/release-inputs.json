@@ -1,0 +1,203 @@
+{
+  "schemaVersion": 1,
+  "fedora": {
+    "gmp": "6.3.0-5.fc44",
+    "win-iconv": "0.0.10-4.fc44",
+    "gnutls": "3.8.13-1.fc44",
+    "nettle": "3.10.2-2.fc44",
+    "gettext": "0.26-2.fc44",
+    "libxml2": "2.12.10-3.fc44",
+    "libtasn1": "4.21.0-2.fc44",
+    "zlib": "1.3.2-1.fc44",
+    "winpthreads": "13.0.0-3.fc44",
+    "libgcc": "16.1.1-1.fc44",
+    "stoken": "0.92-3.fc41",
+    "lz4": "1.9.4-1.fc41"
+  },
+  "inputs": {
+    "wintun.zip": {
+      "group": "wintun",
+      "url": "https://www.wintun.net/builds/wintun-0.14.1.zip",
+      "sha256": "07c256185d6ee3652e09fa55c0b673e2624b565e02c4b9091c79ca7d2f24ef51"
+    },
+    "openvpn.msi": {
+      "group": "openvpnAndLibraries",
+      "url": "https://swupdate.openvpn.org/community/releases/OpenVPN-2.7.8-I002-amd64.msi",
+      "sha256": "33104dd02c48cba172612882b1af6276422b1b4340d4c9c84dd2afb4b356fe9f"
+    },
+    "ov-build.zip": {
+      "group": "openvpnAndLibraries",
+      "url": "https://codeload.github.com/OpenVPN/openvpn-build/zip/420fa8333400114efa2bb272cc81c4c5b09c156f",
+      "sha256": "194b4685983cb150a437b87ddad6ff7e19ab5ab807bfe70af672ed9b8da866b6"
+    },
+    "ov-source.zip": {
+      "group": "openvpnAndLibraries",
+      "url": "https://codeload.github.com/OpenVPN/openvpn/zip/dc1f569087135894ac2703aeabd7a960ee9452d4",
+      "sha256": "18912b4f94884ed9af4c9eccb926c3ae6933f6424d8fa6126586983053faf33c"
+    },
+    "ov-vcpkg.zip": {
+      "group": "openvpnAndLibraries",
+      "url": "https://codeload.github.com/microsoft/vcpkg/zip/4b308f5ccd45aed57f2977257bca304dfef43c99",
+      "sha256": "3408ffc6931f6a87ec1fbccaa6116905d1f878c5c873eaf612e7b4e296d09809"
+    },
+    "lz4.tar.gz": {
+      "group": "openvpnAndLibraries",
+      "url": "https://codeload.github.com/lz4/lz4/tar.gz/refs/tags/v1.10.0",
+      "sha256": "537512904744b35e232912055ccf8ec66d768639ff3abe5788d90d792ec5f48b"
+    },
+    "lzo.tar.gz": {
+      "group": "openvpnAndLibraries",
+      "url": "https://www.oberhumer.com/opensource/lzo/download/lzo-2.10.tar.gz",
+      "sha256": "c0f892943208266f9b6543b3ae308fab6284c5c90e627931446fb49b4221a072"
+    },
+    "pkcs11.tar.bz2": {
+      "group": "openvpnAndLibraries",
+      "url": "https://github.com/OpenSC/pkcs11-helper/releases/download/pkcs11-helper-1.31.0/pkcs11-helper-1.31.0.tar.bz2",
+      "sha256": "46f0067bccd7be2c28f88b8bca775172b9e52fb6fc1280b44ca8bb831433fef9"
+    },
+    "openssl-ref.tar.gz": {
+      "group": "openvpnAndLibraries",
+      "url": "https://codeload.github.com/openssl/openssl/tar.gz/refs/tags/openssl-3.6.5",
+      "sha256": "f3091b7ccb41a11d877b7406b7afc9dd9c5003d299c6bb33cff882127bc06c91"
+    },
+    "oc-44.rpm": {
+      "group": "openconnectAndLibraries",
+      "url": "https://download.copr.fedorainfracloud.org/results/dwmw2/openconnect/fedora-44-x86_64/10748288-mingw-openconnect/mingw64-openconnect-installer-9.21.git.25.70d1e79-0.fc44.x86_64.rpm",
+      "sha256": "d5f173ab39a1fda3d3ce3266ae043ed4f8906760d6021d3582bdab5f2991660e"
+    },
+    "oc-44-src.rpm": {
+      "group": "openconnectAndLibraries",
+      "url": "https://download.copr.fedorainfracloud.org/results/dwmw2/openconnect/fedora-44-x86_64/10748288-mingw-openconnect/mingw-openconnect-9.21.git.25.70d1e79-0.fc44.src.rpm",
+      "sha256": "19fd027b3a966d10fb76ba2b8f5fa6ada413e5bc94453c13c4cf645c71a6e690"
+    },
+    "oc-builder-live.log.gz": {
+      "group": "openconnectAndLibraries",
+      "url": "https://download.copr.fedorainfracloud.org/results/dwmw2/openconnect/fedora-44-x86_64/10748288-mingw-openconnect/builder-live.log.gz",
+      "sha256": "43c289d4231649af05d284943f6a9cd7662df48f94409daf84b30f58e0b4a691"
+    },
+    "copr-lz4.src.rpm": {
+      "group": "openconnectAndLibraries",
+      "url": "https://download.copr.fedorainfracloud.org/results/dwmw2/openconnect/fedora-44-x86_64/07129518-mingw-lz4/mingw-lz4-1.9.4-1.fc41.src.rpm",
+      "sha256": "f1d4f3eae831bca3e8381f2f39f7764cb8d381baf6fbab4828e94964e9e70e16"
+    },
+    "copr-stoken.src.rpm": {
+      "group": "openconnectAndLibraries",
+      "url": "https://download.copr.fedorainfracloud.org/results/dwmw2/openconnect/fedora-44-x86_64/07129517-mingw-stoken/mingw-stoken-0.92-3.fc41.src.rpm",
+      "sha256": "73447fffe58a1561a4bb58a9ea5185eac6bcb660927dd3e62ed550765ab17d56"
+    },
+    "mingw-gmp.src.rpm": {
+      "group": "openconnectAndLibraries",
+      "url": "https://mirrors.kernel.org/fedora/releases/44/Everything/source/tree/Packages/m/mingw-gmp-6.3.0-5.fc44.src.rpm",
+      "sha256": "394ad8c457e001e0b30b81fa19d150270c4678ed6c39534ed35afdfacf8de236"
+    },
+    "mingw-win-iconv.src.rpm": {
+      "group": "openconnectAndLibraries",
+      "url": "https://mirrors.kernel.org/fedora/releases/44/Everything/source/tree/Packages/m/mingw-win-iconv-0.0.10-4.fc44.src.rpm",
+      "sha256": "3bfc48c00c35c4184ce1951515dde261b6163e4499d54c45db5e74231fdd0170"
+    },
+    "mingw-nettle.src.rpm": {
+      "group": "openconnectAndLibraries",
+      "url": "https://mirrors.kernel.org/fedora/releases/44/Everything/source/tree/Packages/m/mingw-nettle-3.10.2-2.fc44.src.rpm",
+      "sha256": "9ebc9be6a61b0442737f00b303a653139f331f56244a78cc292d1d1b9b88db4c"
+    },
+    "mingw-gettext.src.rpm": {
+      "group": "openconnectAndLibraries",
+      "url": "https://mirrors.kernel.org/fedora/releases/44/Everything/source/tree/Packages/m/mingw-gettext-0.26-2.fc44.src.rpm",
+      "sha256": "03c23c4691b0852bef8086171db7a20ebb497bbd0123dc0b943341dc39badde3"
+    },
+    "mingw-libxml2.src.rpm": {
+      "group": "openconnectAndLibraries",
+      "url": "https://mirrors.kernel.org/fedora/releases/44/Everything/source/tree/Packages/m/mingw-libxml2-2.12.10-3.fc44.src.rpm",
+      "sha256": "1e2195c2cce4dd4a9a4d6b7dcdb5ad11b42619e0757663ba167664cc7831726e"
+    },
+    "mingw-libtasn1.src.rpm": {
+      "group": "openconnectAndLibraries",
+      "url": "https://mirrors.kernel.org/fedora/releases/44/Everything/source/tree/Packages/m/mingw-libtasn1-4.21.0-2.fc44.src.rpm",
+      "sha256": "b45496531c70c3b2b4adec49c814c6c7d2bfd5578d5d8dc26eb5c6d924c6bb69"
+    },
+    "mingw-zlib.src.rpm": {
+      "group": "openconnectAndLibraries",
+      "url": "https://mirrors.kernel.org/fedora/releases/44/Everything/source/tree/Packages/m/mingw-zlib-1.3.2-1.fc44.src.rpm",
+      "sha256": "de92102796e5e8c72c688ed24cdba3923eb2a22a1f8279f53ca76b23f0f91d33"
+    },
+    "mingw-winpthreads.src.rpm": {
+      "group": "openconnectAndLibraries",
+      "url": "https://mirrors.kernel.org/fedora/releases/44/Everything/source/tree/Packages/m/mingw-winpthreads-13.0.0-3.fc44.src.rpm",
+      "sha256": "3eafd5123217d319ea5883f4fabad7951e45f39c415a67605821f426030683d1"
+    },
+    "fed-gnutls-upstream.tar.xz": {
+      "group": "openconnectAndLibraries",
+      "url": "https://www.gnupg.org/ftp/gcrypt/gnutls/v3.8/gnutls-3.8.13.tar.xz",
+      "sha256": "ffed8ec1bf09c2426d4f14aae377de4753b53e537d685e604e99a8b16ca9c97e"
+    },
+    "cronet-patch.zip": {
+      "group": "cronetAndChromium",
+      "url": "https://codeload.github.com/SagerNet/cronet-go/zip/049f2909701ca088c9569f6b303bba5376a2b2ff",
+      "sha256": "4e397ca3f80613bf5f00f0b1908ccdf308e6c951814d9f6c6e5829d1863453fb"
+    },
+    "naive.zip": {
+      "group": "cronetAndChromium",
+      "url": "https://codeload.github.com/SagerNet/naiveproxy/zip/72a06c9fca0e2d228588c7f3074bf7efff3ff686",
+      "sha256": "b77c55b03918817cbd1142ab3849ee179d9a6ae53d46c49b74b5a84e85d146bc"
+    },
+    "metaLICENSE": {
+      "group": "ruleSnapshots",
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/4178770badecb1b349fbcd62c737e0d7a2079729/LICENSE",
+      "sha256": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986"
+    },
+    "metaHistorical.yml": {
+      "group": "ruleSnapshots",
+      "url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/4178770badecb1b349fbcd62c737e0d7a2079729/.github/workflows/run.yml",
+      "sha256": "37813dea8ae503e580582698fc3fe31ff40695882e9699b8b285b770c2a9dbe8"
+    }
+  },
+  "runtime": {
+    "bin/libcronet.dll": "3217c6260fbca5f16072e0b79735742f40109a63bb0ff88fd6b96dd6b54a2928",
+    "bin/rules/geoip-cn.srs": "29e1d721bfbe77cda8e8745afae9227575bee3aaff9180d5f3ae1eec1afa06c6",
+    "bin/rules/geoip-private.srs": "aa5331117805821ed6c4bcf30d4e844e73af4a1b3c8ad9bc8e67b1c26e3a75a7",
+    "bin/rules/geosite-category-ads-all.srs": "5d7e3f38ceb008c793f12c4b84108ed61c64ae11e16a920af961e0c33a7e9233",
+    "bin/rules/geosite-cn.srs": "aab1ee5e109403b890c30c0710b482f9a799fc02d0c98626c35690e5f7135c6c",
+    "bin/vpn/openconnect/iconv.dll": "74e23093e962adceccf77d2b05af4f4c7d6deee4a524140a296609f849700fc2",
+    "bin/vpn/openconnect/libgcc_s_seh-1.dll": "7d5458682d7dcc2838c38c4401bcf25a15af0e2b0bc95ad6f5d2eafc0eaccb4f",
+    "bin/vpn/openconnect/libgmp-10.dll": "f08b10f629adba4fb0dac80b5cef1e71ea409a7b0def52f65abd217ceac6669d",
+    "bin/vpn/openconnect/libgnutls-30.dll": "2688344f1848618e328814d196fdac14ac13869f58d8e82cd0ec12b45a2b5e68",
+    "bin/vpn/openconnect/libhogweed-6.dll": "0688d3d9880556c9f46d88681e5a307a13e141da9e48b6b02c58ff77ebb69582",
+    "bin/vpn/openconnect/libintl-8.dll": "837bf639dc29ea04360d1b2ad3369ed6323b57582bfe4ab013a34aed387991b6",
+    "bin/vpn/openconnect/liblz4.dll": "ebabc13985c97860fdc62844e1044e4f4ddc960b474903992c9c54332660b2b5",
+    "bin/vpn/openconnect/libnettle-8.dll": "a3ad6f97c218bdffaecbd0b03e6ee1aa7737011a8325050d37fb7adc71b7fb1b",
+    "bin/vpn/openconnect/libopenconnect-5.dll": "1f953921066267e669deb320020d894a2d830fdc58460f7c4fe657e6f99e8dcf",
+    "bin/vpn/openconnect/libstoken-1.dll": "5396e30a262eaa7cc069bcd5cfd36e36d918a2518c65c8a332a9ccb3ac6ad9a3",
+    "bin/vpn/openconnect/libtasn1-6.dll": "da49e0a85b1499525a338f2b83f21a101f7570e1a9e4dec1edfed6ae987e2d61",
+    "bin/vpn/openconnect/libwinpthread-1.dll": "80eb2559ea2a3e0c165ea8a4813cd9ba80937b4bbe13a2318a7b3cbaf2dfac43",
+    "bin/vpn/openconnect/libxml2-2.dll": "af9be1ec2b42cb64bcbfa91b8eae874a4490a2039898d0fb3c53ae1538b7a393",
+    "bin/vpn/openconnect/list-system-keys.exe": "200e1c9db75411c2dc758bfc7f7db141adc382603d28aec56a7115e511662755",
+    "bin/vpn/openconnect/openconnect.exe": "f6f1f2559f57c2035fef28f140e4ee6f90efd395d36d2ce98390eeeea242ed37",
+    "bin/vpn/openconnect/wintun.dll": "e5da8447dc2c320edc0fc52fa01885c103de8c118481f683643cacc3220dafce",
+    "bin/vpn/openconnect/zlib1.dll": "e5d64914a70e26e1731ed98628be370b855454ff70c9774aea4273dc25c9ce2b",
+    "bin/vpn/openvpn/libcrypto-3-x64.dll": "1bbececb5ccb120a2003d105ace388fec5ffa174dd8268ba51a6d4f29d41a94f",
+    "bin/vpn/openvpn/libpkcs11-helper-1.dll": "6636876cf2682a45b411d516bf592f40c3c811fe1f415fbe17ef363da6a63e35",
+    "bin/vpn/openvpn/libssl-3-x64.dll": "434801bbecc42f2b861c9da535baacb8d8720d3f463f92129a1667edda8aad9c",
+    "bin/vpn/openvpn/openssl.exe": "ff5d03987fd70966f069ea1a41645be35d9c4699df19fa4b69112faf8c4112c4",
+    "bin/vpn/openvpn/openvpn.exe": "02d1f147e58de4e12735d9d4614a40d69a87a4874928b962aa235264fa364ea1",
+    "bin/vpn/openvpn/vcruntime140.dll": "c51c64dfb7c445ecf0001f69c27e13299ddcfba0780efa72b866a7487b7491c7",
+    "bin/wintun.dll": "e5da8447dc2c320edc0fc52fa01885c103de8c118481f683643cacc3220dafce"
+  },
+  "rules": {
+    "bin/rules/geoip-cn.srs": {
+      "jsonSha256": "53172cb499bc2c1ffdfcfa3af8a76512cbc1be3e1614b0b7eac4f815bd87d673",
+      "matchingUpstreamBlob": "d0b0b7454c41db6a61123f980e5fde598e6c5150"
+    },
+    "bin/rules/geoip-private.srs": {
+      "jsonSha256": "7798db29fc6ef281d9fc192e7ad305845a7122ae46fb7db0f6b48d720f004ff5",
+      "matchingUpstreamBlob": "7fa17b9af9d0e69d8fa8bbf8474f1f9843a18ec3"
+    },
+    "bin/rules/geosite-category-ads-all.srs": {
+      "jsonSha256": "3b505bb6c5366fe3643591721ba50741cf94cca51e9e0d64026c7f182c8dcf40",
+      "matchingUpstreamBlob": "663a8feb835d5c2d918d06cbbb698f45498aec3f"
+    },
+    "bin/rules/geosite-cn.srs": {
+      "jsonSha256": "44c433b90502e6f38b680e34aa4ce5249a48e98019e4987fe41b69cded7aa298",
+      "matchingUpstreamBlob": "a1e0b2fde96cff1d14e679907b5714fb8d01b9f0"
+    }
+  }
+}

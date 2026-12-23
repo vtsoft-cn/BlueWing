@@ -24,14 +24,24 @@ for (const [core,binary] of [['vpn','bluewing-vpn-core.exe'],['routing','sing-bo
 }
 const inventory=JSON.parse(read('LICENSES/inventory.json'));
 for(const item of inventory.binaries)assert.equal(hash(read(item.file)),item.sha256,'Outdated inventory: '+item.file);
+require('./release-components.cjs').checkRuntime(inventory.binaries);
 const pending = require('./release-materials.cjs').pendingMaterials(materials);
 if (process.argv.includes('--github')) {
+  const proof=JSON.parse(read('release-evidence/component-evidence.json'));
+  assert.equal(proof.inputs,hash(read('scripts/release-inputs.json')),'Upstream inputs changed');
+  for(const file of ['go-dependency-sources.zip','third-party-sources.zip']){
+    assert.equal(proof.sha256[file],hash(read('release-evidence/'+file)),file);
+  }
+  for(const {core} of cores) {
+    assert.equal(proof.go.identicalRebuilds.find(c=>c.name===core)?.sha256,
+      JSON.parse(read('bin/'+core+'-core-manifest.json')).sha256,'Offline rebuild: '+core);
+  }
   // A missing rule bundle would have skipped the full runtime tests.
   assert.ok(read('bin/rules/geosite-cn.srs').length, 'Cannot release a source-only build');
   fs.appendFileSync(process.env.GITHUB_OUTPUT, `ready=${pending.length === 0}\n`);
   if (pending.length) {
     fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,
-      `## 仅上传 Release 草稿\n\n公开发行还缺 ${pending.length} 项材料。请参考 PUBLIC_RELEASE_CHECKLIST.md。\n\n`
+      `## 公开发行材料未齐\n\n公开发行还缺 ${pending.length} 项材料。请参考 PUBLIC_RELEASE_CHECKLIST.md。\n\n`
       + pending.map(key => `- \`${key}\`\n`).join(''));
   }
 }

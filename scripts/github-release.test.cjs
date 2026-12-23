@@ -3,9 +3,45 @@ const assert = require('node:assert/strict');
 const { createHash } = require('node:crypto');
 const { createRelease, filesFor, versionFromTag } = require('./github-release.cjs');
 const { pendingMaterials } = require('./release-materials.cjs');
+const { checkRuntime, verifyWintun } = require('./release-components.cjs');
+const { moduleKey } = require('./release-go-sources.cjs');
 
 const sha = 'f'.repeat(40);
 const digest = data => 'sha256:' + createHash('sha256').update(data).digest('hex');
+
+test('both source archives and their evidence are covered by the release file list', () => {
+  const files = filesFor('1.2.3',sha);
+  for (const file of ['component-evidence.json','third-party-sources.zip','go-dependency-sources.zip']) {
+    assert.equal(files[file], 'release-evidence/' + file);
+  }
+  assert.equal(new Set(Object.values(files)).size, Object.keys(files).length);
+});
+
+test('runtime lock catches replaced, removed and unexpected files while allowing core rebuilds', () => {
+  const pins = {'bin/lib.dll': 'x'};
+  const lib = {file:'bin/lib.dll',sha256:'x'};
+  checkRuntime([lib,{file:'bin/sing-box.exe',sha256:'new'}],pins);
+  for (const rows of [[],[{...lib,sha256:'y'}],[lib,{file:'bin/extra.dll',sha256:'x'}]]) {
+    assert.throws(() => checkRuntime(rows,pins), /Runtime changed/);
+  }
+});
+
+test('only named Wintun APIs from the vendor header pass verification', () => {
+  const header = 'WINTUN_GET_ADAPTER_LUID_FUNC';
+  const method = 'WintunGetAdapterLUID';
+  assert.deepEqual(verifyWintun(header,{go:[method,method]}), {go:[method]});
+  assert.throws(() => verifyWintun(header,{go:['WintunPrivateMethod']}),/Unknown Wintun API/);
+  assert.throws(() => verifyWintun(header,{go:[]}),/Missing Wintun bindings/);
+});
+
+test('module identity follows replacements and preserves different versions', () => {
+  const actual = {Path:'example.com/lib',Version:'v1.0.0',Sum:'h1:'+'a'.repeat(43)+'='};
+  assert.equal(moduleKey(actual),moduleKey({Path:'old.dev/lib',Replace:actual}));
+  assert.notEqual(moduleKey(actual),moduleKey({...actual,Version:'v1.0.1'}));
+  assert.equal(moduleKey({Replace:{Path:'./third_party/gvisor'}}),'./third_party/gvisor');
+  assert.throws(() => moduleKey({...actual,Path:'a/../../private'}));
+  assert.throws(() => moduleKey({...actual,Sum:''}));
+});
 
 test('release tags produce Windows versions and predictable installer names', () => {
   for (const version of ['1.0.1', '1.0.1-rc.1', '2.0.0-beta.2', '0.1.0-alpha.1']) {

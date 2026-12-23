@@ -36,6 +36,9 @@ function verifyLicenses(dir) {
   }
 }
 verifyLicenses(path.join(root, 'LICENSES'));
+for (const {file, sha256} of require('../LICENSES/inventory.json').binaries) {
+  assert.equal(hash(fs.readFileSync(path.join(resources, file))), sha256, file);
+}
 const packaged = JSON.parse(asar.extractFile(path.join(resources, 'app.asar'), 'package.json').toString());
 assert.equal(packaged.license, 'AGPL-3.0-only');
 assert.equal(packaged.version, require('../package.json').version, 'packaged application version');

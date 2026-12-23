@@ -19,11 +19,13 @@
 
 当前 Git 仓库跟踪了 `bin/` 中的运行文件。直接克隆或下载 GitHub 自动生成的源码归档时，请一并核对这些文件的分发条件。单独执行 `npm run public:source` 导出的桌面源码快照排除了整个 `bin/` 目录，包括上述清单和核心源码 ZIP。
 
-- **Wintun 预编译 DLL**：已比对[官方 0.14.1 压缩包](https://www.wintun.net/builds/wintun-0.14.1.zip)（SHA-256 `07c256185d6ee3652e09fa55c0b673e2624b565e02c4b9091c79ca7d2f24ef51`）。其中的 amd64 DLL 与 `bin/wintun.dll`、`bin/vpn/openconnect/wintun.dll` 相同，SHA-256 均为 `e5da8447dc2c320edc0fc52fa01885c103de8c118481f683643cacc3220dafce`，WireGuard LLC 签名有效。[随包声明](LICENSES/upstream/Wintun-prebuilt.txt)与官方压缩包中的许可文本一致。公开发行前还需核实每份 DLL 均与仅通过许可 API 使用它的软件一同提供，符合[预编译许可第 3 条](https://git.zx2c4.com/wintun/tree/prebuilt-binaries-license.txt)。
-- **OpenVPN 2.7.8**：现有记录称提取自 `OpenVPN-2.7.8-I002-amd64.msi`，安装包 SHA-256 为 `33104dd02c48cba172612882b1af6276422b1b4340d4c9c84dd2afb4b356fe9f`。OpenVPN 为 GPL-2.0，另有 OpenSSL、Apache2、LZO 链接例外，原文在 `bin/vpn/openvpn/license.txt` 及 `LICENSES/upstream/OpenVPN-COPYING.txt`。上游 [v2.7.8](https://github.com/OpenVPN/openvpn/tree/v2.7.8) 仅作为定位来源；仓库首页或标签链接不自动满足 GPL 的对应源码分发义务。公开发行前需补齐该 Windows 构建、补丁、脚本、链接库的精确版本、完整许可与对应源码材料。
-- **OpenConnect 与随包 DLL**：现有记录为 `v9.21.git.25.70d1e79`，来自维护者 COPR `dwmw2/openconnect` 的 mingw64 安装包。OpenConnect 为 LGPL-2.1，全文保存在 `bin/vpn/openconnect/LICENSE.openconnect.txt` 和 `LICENSES/upstream/`。GnuTLS、Nettle、GMP、libxml2、zlib 等 DLL 各有许可；不能凭名称猜定版本和完整许可，也不能使用 master 链接替代精确源包。当前缺少完整提取证据、版本和源码包，应按待核对处理。[OpenConnect 上游](https://gitlab.com/openconnect/openconnect)。
-- **libcronet.dll**：现有文件与固定 Go 模块 `github.com/sagernet/cronet-go/lib/windows_amd64@v0.0.0-20260912104006-c10c03c318db` 中的 DLL 哈希相同（`3217c6260fbca5f16072e0b79735742f40109a63bb0ff88fd6b96dd6b54a2928`），模块标记 Cronet `150.0.7871.63`。此事实缩小来源范围，不代表已补全 Chromium、NaiveProxy 及其依赖的版权、对应源码和构建材料。包装模块许可另保留在 `LICENSES/go/`。[构建仓库](https://github.com/SagerNet/cronet-go)。
-- **内置规则 `.srs`**：现有四个快照需要补齐精确源数据、上游提交及转换命令。MetaCubeX/meta-rules-dat 的 [上游许可](https://github.com/MetaCubeX/meta-rules-dat/blob/master/LICENSE) 为 GPL-3.0，但这不能证明当前每个文件都来自同一快照或授权覆盖所有源数据。现阶段保留哈希并标记待核对，不伪造来源。
+源码输入及 SHA-256 见 [release-inputs.json](scripts/release-inputs.json)，对应的构建配方、版本、复核及替换说明见[第三方材料记录](docs/review/component-sources.md)。Release 中的两份源码包与 `component-evidence.json` 可用同一版本的 `SHA256SUMS.txt` 和来源证明核对。
+
+- **Wintun 0.14.1** 的两份 amd64 DLL 字节一致，均匹配[官方压缩包](https://www.wintun.net/builds/wintun-0.14.1.zip)，签名为 WireGuard LLC。两处使用者均通过随包头文件中定义的接口调用，详见[预编译许可](LICENSES/upstream/Wintun-prebuilt.txt)。
+- **OpenVPN 2.7.8-I002** 与官方 MSI 中的 6 个运行文件一致。见 `bin/vpn/openvpn/license.txt` 和 [OpenVPN 许可](LICENSES/upstream/OpenVPN-COPYING.txt)。发行源码材料包括 OpenVPN、构建脚本、vcpkg、OpenSSL、LZO、LZ4 和 pkcs11-helper。微软运行库及完整构建覆盖范围仍需复核。
+- **OpenConnect 9.21.git.25.70d1e79** 与 [COPR 构建 10748288](https://copr.fedorainfracloud.org/coprs/dwmw2/openconnect/build/10748288/) 的 Fedora 44 版本一致。保留一份 [LGPL-2.1 原文](LICENSES/upstream/OpenConnect-LGPL-2.1.txt)。源 RPM、各 DLL 的版本与待补项目见材料记录。
+- **libcronet.dll** 来自 cronet-go/lib/windows_amd64 的 c10c03c318db，Chromium 150.0.7871.63。已定位对应构建脚本和 NaiveProxy 源码。额外下载依赖及第三方声明待核对。
+- **四份规则快照** 已与 MetaCubeX/meta-rules-dat 的 Git 对象逐一匹配，随发行材料提供可重建 JSON。[仓库许可](https://github.com/MetaCubeX/meta-rules-dat/blob/4178770badecb1b349fbcd62c737e0d7a2079729/LICENSE)和原始数据的授权范围仍需分别核对。
 
 ## 桌面与界面
 
