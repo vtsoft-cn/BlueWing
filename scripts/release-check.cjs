@@ -17,10 +17,9 @@ for (const [core,binary] of [['vpn','bluewing-vpn-core.exe'],['routing','sing-bo
   const manifest=JSON.parse(read(`bin/${core}-core-manifest.json`));
   assert.equal(hash(read('bin/'+binary)),manifest.sha256,`${core} binary mismatch`);
   assert.equal(hash(read(`bin/${core}-core-sources.zip`)),manifest.sourceArchiveSha256,`${core} source archive mismatch`);
-  assert.ok(manifest.toolchain.includes('go1.26.10 '),`${core} Go toolchain`);
-  const sourceFiles=[],base=path.join(root,'native',core);
-  function walk(dir){for(const name of fs.readdirSync(dir).sort()){if(name==='.cache'||name.endsWith('.exe'))continue;const file=path.join(dir,name);if(fs.statSync(file).isDirectory())walk(file);else sourceFiles.push([path.relative(base,file).replaceAll('\\','/'),hash(fs.readFileSync(file))]);}}
-  walk(base); assert.equal(hash(Buffer.from(JSON.stringify(sourceFiles))),manifest.sourceSha256,`${core} source drift; rebuild core`);
+  assert.ok(manifest.toolchain.includes('go1.26.12 '),`${core} Go toolchain`);
+  const source = require('./core-source-hash.cjs')(path.join(root, 'native', core));
+  assert.equal(source.hash, manifest.sourceSha256, core + ' source drift; rebuild core');
   cores.push({core,revision:manifest.revision});
 }
 const inventory=JSON.parse(read('LICENSES/inventory.json'));

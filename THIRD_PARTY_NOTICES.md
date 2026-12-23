@@ -13,7 +13,7 @@
 | gVisor 维护副本 | [本地源码](native/routing/third_party/gvisor/) | [Apache-2.0](native/routing/third_party/gvisor/LICENSE)。IPv4 分片相关修改见[路由核心维护说明](native/routing/BLUEWING-FORK.md)。 |
 | govpn SoftEther 报文实现 | [govpn v0.2.4](https://github.com/bclswl0827/govpn/tree/v0.2.4)，提交 `78c78a37330f361c8f4922b0e7e126a3fc495742` | MIT，Copyright (c) 2026 ttyAMA0。来源、修改和许可在 `native/vpn/client/softether/`。 |
 | wireguard-go 维护副本 | [上游仓库](https://git.zx2c4.com/wireguard-go/)，固定提交 `ecfc5a8d5446` | MIT，原许可及修改说明保留在 `native/vpn/third_party/wireguard/` 和 `native/routing/third_party/wireguard-go/`，随源码归档提供。 |
-| Go 运行库和其他 Go 模块 | `go.mod`、`go.sum`、`replace` 和构建 manifest | Go 工具链固定 1.26.10；许可采集见 `LICENSES/go/`、`LICENSES/runtime/`。清单未找到许可或缺少对应源码的模块须继续核对，不能推定同意重新许可。 |
+| Go 运行库和其他 Go 模块 | `go.mod`、`go.sum`、`replace` 和构建 manifest | Go 工具链固定 1.26.12；许可采集见 `LICENSES/go/`、`LICENSES/runtime/`。清单未找到许可或缺少对应源码的模块须继续核对，不能推定同意重新许可。 |
 
 ## 随包第三方二进制：公开发行仍需补齐材料
 

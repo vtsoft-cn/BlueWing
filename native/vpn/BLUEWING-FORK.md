@@ -4,7 +4,7 @@ This directory contains a maintained source fork of [zju-connect v1.3.1](https:/
 
 BlueWing adds `cmd/bluewing-vpn-core`, `internal/bluewing`, and `internal/winproxy`; patches the two authentication providers for cancellable structured challenges and explicit certificate trust; adds bounded stack lifecycle and contextual TCP dialing; and prevents upstream signal hooks from accumulating in the control host. The control host never installs a TUN, changes system DNS, or writes plaintext sessions. Only an explicitly invoked Windows system proxy helper mode changes WinINet options.
 
-Build with Go 1.26.10: from the BlueWing root run `npm run build:vpn-core` (`GO_BINARY` can name an absolute Go executable). Run `npm run test:vpn-core`. The source zip and manifest accompany the executable in `bin/` and are included by existing Electron packaging. Module versions/checksums are fixed in go.mod/go.sum. No EZ4Connect source code is included.
+Build with Go 1.26.12: from the BlueWing root run `npm run build:vpn-core` (`GO_BINARY` can name an absolute Go executable). Run `npm run test:vpn-core`. The source zip and manifest accompany the executable in `bin/` and are included by existing Electron packaging. Module versions/checksums are fixed in go.mod/go.sum. No EZ4Connect source code is included.
 
 Control transport: newline-delimited JSON v1 on inherited stdin/stdout; hello must precede commands. Supported commands: configure, discoverAuth, connect, respond, setProbe, disconnect, shutdown. Passwords/session data travel only in the inherited pipe, not argv. stdout contains machine events; raw upstream logs and stderr are never forwarded into application logs. stdin EOF closes owned resources.
 
@@ -89,10 +89,15 @@ real-gateway acceptance evidence and testing instructions.
 
 Company traffic is tunnel-only. Company DNS uses the provider DNS through the userspace stack; no public/system fallback. Local SOCKS requires per-launch random credentials. SoftEther IPv4 TCP/UDP/ICMP uses the existing TUN and authenticated packet link; external SOCKS UDP for the other providers and IPv6 provider tunnels remain unsupported. CAS/OAuth/certificate login are not enabled in the product UI. aTrust requires its own real gateway acceptance, independent of EasyConnect.
 
-The AGPL source/license materials do not resolve BlueWing's overall distribution licensing decision. The application's release process must resolve the design's pending license decision before publishing a combined installer.
+The VPN core retains its upstream license. The MIT option for independent desktop source in src/ does not cover this core. See COPYRIGHT.md and THIRD_PARTY_NOTICES.md in the BlueWing repository for redistribution requirements.
 
 2026-11-03 security update: Go 1.26.10 is pinned by the build scripts. Module
 locks include patched x/net and x/crypto versions; the routing core also updates
 gRPC, DHCP, Chi, go-jose and supporting modules. Exact versions are in go.mod/go.sum.
 Both produced binaries must pass govulncheck; no upstream identity or endorsement
 is implied. Runtime diagnostics no longer include submitted secrets or HTTP bodies.
+
+The Windows core now uses Go 1.26.12 and the updated dependencies in go.mod.
+The source ZIP includes the build script and its shared source hash helper.
+The source tree digest normalizes UTF-8 text to LF. The executable and ZIP
+digests cover the original bytes.

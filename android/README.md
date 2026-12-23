@@ -10,7 +10,7 @@
 
 ## 本地构建
 
-准备 PowerShell 7、JDK 21、Gradle 8.11.1、Android SDK Platform 35、Android NDK 27.2.12479018，以及 Go 1.26.10。设置 `JAVA_HOME`、`ANDROID_HOME` 和 `ANDROID_NDK_HOME`，并确保 Gradle 和 Go 工具可在 PATH 中找到。
+准备 PowerShell 7、JDK 21、Gradle 8.11.1、Android SDK Platform 35、Android NDK 27.2.12479018，以及 Go 1.26.12。设置 `JAVA_HOME`、`ANDROID_HOME` 和 `ANDROID_NDK_HOME`，并确保 Gradle 和 Go 工具可在 PATH 中找到。
 
 在 Windows PowerShell 从仓库根目录运行：
 

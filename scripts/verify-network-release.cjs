@@ -20,10 +20,9 @@ for (const [kind, binary, source] of [['vpn', 'bluewing-vpn-core.exe', 'vpn'], [
   const manifest = JSON.parse(fs.readFileSync(path.join(resources, 'bin', manifestFile)));
   assert.equal(hash(fs.readFileSync(path.join(resources, 'bin', binary))), manifest.sha256);
   assert.equal(hash(fs.readFileSync(path.join(resources, 'bin', archive))), manifest.sourceArchiveSha256);
-  const sources = [], base = path.join(root, 'native', source);
-  function walk(dir) { for (const name of fs.readdirSync(dir).sort()) { const file = path.join(dir, name); if (name === '.cache' || name.endsWith('.exe')) continue; if (fs.statSync(file).isDirectory()) walk(file); else sources.push([path.relative(base, file).replaceAll('\\', '/'), hash(fs.readFileSync(file))]); } }
-  walk(base); assert.equal(hash(JSON.stringify(sources)), manifest.sourceSha256, `${kind} source drift`);
-  verified.push({ kind, revision: manifest.revision, sourceFiles: sources.length, binarySHA256: manifest.sha256 });
+  const sources = require('./core-source-hash.cjs')(path.join(root, 'native', source));
+  assert.equal(sources.hash, manifest.sourceSha256, kind + ' source drift');
+  verified.push({ kind, revision: manifest.revision, sourceFiles: sources.count, binarySHA256: manifest.sha256 });
 }
 for (const file of ['LICENSE', 'COPYRIGHT.md', 'src/LICENSE-MIT', 'src/README.md', 'PRIVACY.md', 'THIRD_PARTY_NOTICES.md']) {
   assert.deepEqual(fs.readFileSync(path.join(resources, file)), fs.readFileSync(path.join(root, file)), file);

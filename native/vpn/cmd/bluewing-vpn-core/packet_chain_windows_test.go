@@ -247,6 +247,9 @@ func TestPacketChainIPv4RoundTrips(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatalf("routing core did not become ready: %s", logs.String())
 	}
+	// The first datagram on each path starts its WireGuard handshake. Allow
+	// one retry on a busy Windows runner, then enforce the normal deadline.
+	ready := make(map[byte]bool)
 	for _, tc := range []struct {
 		name  string
 		proto byte
@@ -254,7 +257,7 @@ func TestPacketChainIPv4RoundTrips(t *testing.T) {
 		ident uint16
 		whole bool
 	}{{"real-small-icmp", 1, 48, 0xc10, false}, {"small-udp", 17, 64, 0xc09, false}, {"whole-1500-udp", 17, 1500, 0xc07, true}, {"fragmented-1500-udp", 17, 1500, 0xc08, false}, {"large-udp-both-directions", 17, 3072, 0xc11, false}, {"large-icmp", 1, 2048, 0xc12, false}, {"8192-byte-icmp", 1, 8192, 0xc13, false}} {
-		t.Run(tc.name, func(t *testing.T) {
+		if !t.Run(tc.name, func(t *testing.T) {
 			before := forwarded.Load()
 			p := packetChainDatagram(tc.proto, tc.size, tc.ident)
 			parts := packetChainSplit(p)
@@ -265,7 +268,11 @@ func TestPacketChainIPv4RoundTrips(t *testing.T) {
 				adapter.queue <- part
 			}
 			var assembly packetFragments
-			deadline := time.After(3 * time.Second)
+			timeout := 3 * time.Second
+			if !ready[tc.proto] {
+				timeout += device.RekeyTimeout + device.RekeyTimeoutJitterMaxMs*time.Millisecond
+			}
+			deadline := time.After(timeout)
 			for {
 				select {
 				case raw := <-responses:
@@ -293,7 +300,11 @@ func TestPacketChainIPv4RoundTrips(t *testing.T) {
 					return
 				}
 			}
-		})
+		}) {
+			// A late reply would otherwise contaminate the next subtest.
+			return
+		}
+		ready[tc.proto] = true
 	}
 	t.Run("concurrent-large-udp", func(t *testing.T) {
 		expected := make(map[uint16][]byte)

@@ -9,7 +9,7 @@ const local = path.join(tools, 'toolchain', 'go', 'bin', 'go.exe');
 const go = process.env.GO_BINARY || (fs.existsSync(local) ? local : 'go');
 const env = {
   ...process.env,
-  GOTOOLCHAIN: 'go1.26.10',
+  GOTOOLCHAIN: 'go1.26.12',
   GOPATH: process.env.GOPATH || path.join(tools, 'gopath'),
   GOCACHE: process.env.GOCACHE || path.join(tools, 'gocache'),
 };
@@ -18,8 +18,8 @@ const version = execFileSync(go, ['version'], {
   windowsHide: true,
   env,
 }).trim();
-if (!/go1\.26\.10\b/.test(version))
-  throw new Error('Use the pinned Go 1.26.10 toolchain (GO_BINARY).');
+if (!/go1\.26\.12\b/.test(version))
+  throw new Error('Use the pinned Go 1.26.12 toolchain (GO_BINARY).');
 const bin = path.join(root, 'bin');
 fs.mkdirSync(bin, { recursive: true });
 execFileSync(
@@ -35,23 +35,7 @@ execFileSync(
   ],
   { cwd: source, env, stdio: 'inherit', windowsHide: true },
 );
-const sourceFiles = [];
-function walk(dir) {
-  for (const name of fs.readdirSync(dir).sort()) {
-    const file = path.join(dir, name);
-    if (name === '.cache' || name.endsWith('.exe')) continue;
-    if (fs.statSync(file).isDirectory()) walk(file);
-    else
-      sourceFiles.push([
-        path.relative(source, file).replace(/\\/g, '/'),
-        createHash('sha256').update(fs.readFileSync(file)).digest('hex'),
-      ]);
-  }
-}
-walk(source);
-const sourceSha256 = createHash('sha256')
-  .update(JSON.stringify(sourceFiles))
-  .digest('hex');
+const { hash: sourceSha256 } = require('./core-source-hash.cjs')(source);
 // Include the exact maintained fork, module locks and license beside the binary.
 const sourceArchive = path.join(bin, 'vpn-core-sources.zip');
 const archiveTemp = path.join(bin, `vpn-core-sources-${process.pid}.zip`);
@@ -65,8 +49,10 @@ execFileSync(
     '--exclude=*.exe',
     '--exclude=.cache',
     '-C',
-    path.join(root, 'native'),
-    'vpn',
+    root,
+    'native/vpn',
+    'scripts/build-vpn-core.cjs',
+    'scripts/core-source-hash.cjs',
   ],
   { windowsHide: true, stdio: 'inherit' },
 );
@@ -83,7 +69,7 @@ fs.copyFileSync(
 const manifest = {
   schemaVersion: 1,
   name: 'bluewing-vpn-core',
-  revision: '5d7f5b11fcf231f72a0ec0d888bf0f2eadcce1da+bluewing.18',
+  revision: '5d7f5b11fcf231f72a0ec0d888bf0f2eadcce1da+bluewing.19',
   controlProtocol: 1,
   upstream: {
     repository: 'https://github.com/Mythologyli/zju-connect',

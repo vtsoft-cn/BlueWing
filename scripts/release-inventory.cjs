@@ -31,7 +31,7 @@ for (const name of Object.keys(require('../package.json').dependencies)) npmPack
 const tool = path.join(root, 'work', 'corporate-vpn-tools');
 const localGo = path.join(tool, 'toolchain', 'go', 'bin', 'go.exe');
 const go = process.env.GO_BINARY || (fs.existsSync(localGo) ? localGo : 'go');
-const env = {...process.env,GOTOOLCHAIN:'go1.26.10',GOPATH:process.env.GOPATH || path.join(tool,'gopath'),GOCACHE:process.env.GOCACHE || path.join(tool,'gocache')};
+const env = {...process.env,GOTOOLCHAIN:'go1.26.12',GOPATH:process.env.GOPATH || path.join(tool,'gopath'),GOCACHE:process.env.GOCACHE || path.join(tool,'gocache')};
 const modules = new Map();
 for (const core of ['vpn','routing']) {
   const json = execFileSync(go,['list','-m','-json','all'],{cwd:path.join(root,'native',core),env,encoding:'utf8',windowsHide:true,maxBuffer:16*1024*1024});
@@ -40,14 +40,16 @@ for (const core of ['vpn','routing']) {
     const key = m.Path+'@'+(m.Version || 'local');
     let item = modules.get(key);
     if (!item) {
-      item = {name:m.Path,version:m.Version,replace:m.Replace ? {name:m.Replace.Path,version:m.Replace.Version} : undefined,cores:[],licenseFiles:licenses(m.Replace?.Dir || m.Dir,'go',key)};
+      item = {name:m.Path,version:m.Version,replace:m.Replace ? {name:m.Replace.Path,version:m.Replace.Version} : undefined,cores:[],licenseFiles:[]};
       modules.set(key,item);
     }
+    // A shared module may only have a source directory in the second build.
+    if (!item.licenseFiles.length) item.licenseFiles = licenses(m.Replace?.Dir || m.Dir,'go',key);
     item.cores.push(core);
   }
 }
 const goRoot = execFileSync(go,['env','GOROOT'],{env,encoding:'utf8',windowsHide:true}).trim();
-const runtimeLicenses = licenses(goRoot,'runtime','go1.26.10');
+const runtimeLicenses = licenses(goRoot,'runtime','go1.26.12');
 const binaries = [];
 function walk(dir) {
   for (const name of fs.readdirSync(dir).sort()) {

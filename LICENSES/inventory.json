@@ -214,22 +214,13 @@
     },
     {
       "name": "github.com/andybalholm/brotli",
-      "version": "v1.2.1",
+      "version": "v1.2.7",
       "cores": [
-        "vpn"
-      ],
-      "licenseFiles": [
-        "LICENSES/go/github.com_andybalholm_brotli_v1.2.1/LICENSE"
-      ]
-    },
-    {
-      "name": "github.com/andybalholm/brotli",
-      "version": "v1.1.0",
-      "cores": [
+        "vpn",
         "routing"
       ],
       "licenseFiles": [
-        "LICENSES/go/github.com_andybalholm_brotli_v1.1.0/LICENSE"
+        "LICENSES/go/github.com_andybalholm_brotli_v1.2.7/LICENSE"
       ]
     },
     {
@@ -450,12 +441,12 @@
     },
     {
       "name": "github.com/beevik/etree",
-      "version": "v1.6.0",
+      "version": "v1.7.1",
       "cores": [
         "vpn"
       ],
       "licenseFiles": [
-        "LICENSES/go/github.com_beevik_etree_v1.6.0/LICENSE"
+        "LICENSES/go/github.com_beevik_etree_v1.7.1/LICENSE"
       ]
     },
     {
@@ -715,7 +706,9 @@
       "cores": [
         "vpn"
       ],
-      "licenseFiles": []
+      "licenseFiles": [
+        "LICENSES/go/github.com_containers_winquit_v1.1.0/LICENSE"
+      ]
     },
     {
       "name": "github.com/coreos/go-iptables",
@@ -991,7 +984,9 @@
       "cores": [
         "vpn"
       ],
-      "licenseFiles": []
+      "licenseFiles": [
+        "LICENSES/go/github.com_fatih_structs_v1.1.0/LICENSE"
+      ]
     },
     {
       "name": "github.com/felixge/httpsnoop",
@@ -1023,7 +1018,9 @@
       "cores": [
         "vpn"
       ],
-      "licenseFiles": []
+      "licenseFiles": [
+        "LICENSES/go/github.com_fsnotify_fsnotify_v1.10.1/LICENSE"
+      ]
     },
     {
       "name": "github.com/fsnotify/fsnotify",
@@ -1073,12 +1070,12 @@
     },
     {
       "name": "github.com/go-chi/chi/v5",
-      "version": "v5.3.0",
+      "version": "v5.5.0",
       "cores": [
         "routing"
       ],
       "licenseFiles": [
-        "LICENSES/go/github.com_go-chi_chi_v5_v5.3.0/LICENSE"
+        "LICENSES/go/github.com_go-chi_chi_v5_v5.5.0/LICENSE"
       ]
     },
     {
@@ -1093,12 +1090,12 @@
     },
     {
       "name": "github.com/go-jose/go-jose/v4",
-      "version": "v4.1.4",
+      "version": "v4.1.6",
       "cores": [
         "routing"
       ],
       "licenseFiles": [
-        "LICENSES/go/github.com_go-jose_go-jose_v4_v4.1.4/LICENSE"
+        "LICENSES/go/github.com_go-jose_go-jose_v4_v4.1.6/LICENSE"
       ]
     },
     {
@@ -1151,7 +1148,9 @@
       "cores": [
         "vpn"
       ],
-      "licenseFiles": []
+      "licenseFiles": [
+        "LICENSES/go/github.com_go-viper_mapstructure_v2_v2.4.0/LICENSE"
+      ]
     },
     {
       "name": "github.com/go4org/hashtriemap",
@@ -1741,22 +1740,13 @@
     },
     {
       "name": "github.com/klauspost/compress",
-      "version": "v1.18.7",
+      "version": "v1.20.2",
       "cores": [
-        "vpn"
-      ],
-      "licenseFiles": [
-        "LICENSES/go/github.com_klauspost_compress_v1.18.7/LICENSE"
-      ]
-    },
-    {
-      "name": "github.com/klauspost/compress",
-      "version": "v1.19.1",
-      "cores": [
+        "vpn",
         "routing"
       ],
       "licenseFiles": [
-        "LICENSES/go/github.com_klauspost_compress_v1.19.1/LICENSE"
+        "LICENSES/go/github.com_klauspost_compress_v1.20.2/LICENSE"
       ]
     },
     {
@@ -1775,7 +1765,9 @@
       "cores": [
         "vpn"
       ],
-      "licenseFiles": []
+      "licenseFiles": [
+        "LICENSES/go/github.com_knadh_koanf_maps_v0.1.2/LICENSE"
+      ]
     },
     {
       "name": "github.com/knadh/koanf/parsers/toml/v2",
@@ -1783,7 +1775,9 @@
       "cores": [
         "vpn"
       ],
-      "licenseFiles": []
+      "licenseFiles": [
+        "LICENSES/go/github.com_knadh_koanf_parsers_toml_v2_v2.2.2/LICENSE"
+      ]
     },
     {
       "name": "github.com/knadh/koanf/providers/env/v2",
@@ -1791,7 +1785,9 @@
       "cores": [
         "vpn"
       ],
-      "licenseFiles": []
+      "licenseFiles": [
+        "LICENSES/go/github.com_knadh_koanf_providers_env_v2_v2.0.1/LICENSE"
+      ]
     },
     {
       "name": "github.com/knadh/koanf/providers/file",
@@ -1799,7 +1795,9 @@
       "cores": [
         "vpn"
       ],
-      "licenseFiles": []
+      "licenseFiles": [
+        "LICENSES/go/github.com_knadh_koanf_providers_file_v1.2.1/LICENSE"
+      ]
     },
     {
       "name": "github.com/knadh/koanf/providers/posflag",
@@ -1807,7 +1805,9 @@
       "cores": [
         "vpn"
       ],
-      "licenseFiles": []
+      "licenseFiles": [
+        "LICENSES/go/github.com_knadh_koanf_providers_posflag_v1.0.2/LICENSE"
+      ]
     },
     {
       "name": "github.com/knadh/koanf/providers/structs",
@@ -1815,7 +1815,9 @@
       "cores": [
         "vpn"
       ],
-      "licenseFiles": []
+      "licenseFiles": [
+        "LICENSES/go/github.com_knadh_koanf_providers_structs_v1.0.1/LICENSE"
+      ]
     },
     {
       "name": "github.com/knadh/koanf/v2",
@@ -1823,7 +1825,9 @@
       "cores": [
         "vpn"
       ],
-      "licenseFiles": []
+      "licenseFiles": [
+        "LICENSES/go/github.com_knadh_koanf_v2_v2.3.6/LICENSE"
+      ]
     },
     {
       "name": "github.com/Kodeworks/golang-image-ico",
@@ -2118,7 +2122,9 @@
       "cores": [
         "vpn"
       ],
-      "licenseFiles": []
+      "licenseFiles": [
+        "LICENSES/go/github.com_metacubex_gvisor_v0.0.0-20251227095601-261ec1326fe8/LICENSE"
+      ]
     },
     {
       "name": "github.com/metacubex/utls",
@@ -2372,7 +2378,9 @@
       "cores": [
         "vpn"
       ],
-      "licenseFiles": []
+      "licenseFiles": [
+        "LICENSES/go/github.com_pelletier_go-toml_v2_v2.4.3/LICENSE"
+      ]
     },
     {
       "name": "github.com/philhofer/fwd",
@@ -2394,12 +2402,12 @@
     },
     {
       "name": "github.com/pion/dtls/v3",
-      "version": "v3.1.5",
+      "version": "v3.1.14",
       "cores": [
         "routing"
       ],
       "licenseFiles": [
-        "LICENSES/go/github.com_pion_dtls_v3_v3.1.5/LICENSE"
+        "LICENSES/go/github.com_pion_dtls_v3_v3.1.14/LICENSE"
       ]
     },
     {
@@ -2420,6 +2428,16 @@
       ],
       "licenseFiles": [
         "LICENSES/go/github.com_pion_transport_v4_v4.0.2/LICENSE"
+      ]
+    },
+    {
+      "name": "github.com/pion/transport/v5",
+      "version": "v5.0.0",
+      "cores": [
+        "routing"
+      ],
+      "licenseFiles": [
+        "LICENSES/go/github.com_pion_transport_v5_v5.0.0/LICENSE"
       ]
     },
     {
@@ -2450,12 +2468,12 @@
     },
     {
       "name": "github.com/pkg/sftp",
-      "version": "v1.13.10",
+      "version": "v1.13.13",
       "cores": [
         "routing"
       ],
       "licenseFiles": [
-        "LICENSES/go/github.com_pkg_sftp_v1.13.10/LICENSE"
+        "LICENSES/go/github.com_pkg_sftp_v1.13.13/LICENSE"
       ]
     },
     {
@@ -2488,7 +2506,9 @@
       "cores": [
         "vpn"
       ],
-      "licenseFiles": []
+      "licenseFiles": [
+        "LICENSES/go/github.com_power-devops_perfstat_v0.0.0-20240221224432-82ca36839d55/LICENSE"
+      ]
     },
     {
       "name": "github.com/pquerna/otp",
@@ -2567,7 +2587,9 @@
       "cores": [
         "vpn"
       ],
-      "licenseFiles": []
+      "licenseFiles": [
+        "LICENSES/go/github.com_riobard_go-bloom_v0.0.0-20200614022211-cdc8013cb5b3/LICENSE"
+      ]
     },
     {
       "name": "github.com/rivo/uniseg",
@@ -2943,7 +2965,9 @@
       "cores": [
         "vpn"
       ],
-      "licenseFiles": []
+      "licenseFiles": [
+        "LICENSES/go/github.com_sagernet_go-tun2socks_v1.16.12-0.20220818015926-16cb67876a61/LICENSE"
+      ]
     },
     {
       "name": "github.com/sagernet/gomobile",
@@ -2972,7 +2996,9 @@
       "cores": [
         "vpn"
       ],
-      "licenseFiles": []
+      "licenseFiles": [
+        "LICENSES/go/github.com_sagernet_netlink_v0.0.0-20240916134442-83396419aa8b/LICENSE"
+      ]
     },
     {
       "name": "github.com/sagernet/netlink",
@@ -3209,7 +3235,9 @@
       "cores": [
         "vpn"
       ],
-      "licenseFiles": []
+      "licenseFiles": [
+        "LICENSES/go/github.com_shadowsocks_go-shadowsocks2_v0.1.5/LICENSE"
+      ]
     },
     {
       "name": "github.com/shirou/gopsutil/v4",
@@ -3227,7 +3255,9 @@
       "cores": [
         "vpn"
       ],
-      "licenseFiles": []
+      "licenseFiles": [
+        "LICENSES/go/github.com_sirupsen_logrus_v1.9.4/LICENSE"
+      ]
     },
     {
       "name": "github.com/sirupsen/logrus",
@@ -3326,11 +3356,13 @@
     },
     {
       "name": "github.com/stretchr/testify",
-      "version": "v1.12.0",
+      "version": "v1.12.1",
       "cores": [
         "routing"
       ],
-      "licenseFiles": []
+      "licenseFiles": [
+        "LICENSES/go/github.com_stretchr_testify_v1.12.1/LICENSE"
+      ]
     },
     {
       "name": "github.com/tailscale/certstore",
@@ -3410,7 +3442,9 @@
       "cores": [
         "vpn"
       ],
-      "licenseFiles": []
+      "licenseFiles": [
+        "LICENSES/go/github.com_things-go_go-socks5_v0.1.1/LICENSE"
+      ]
     },
     {
       "name": "github.com/tidwall/gjson",
@@ -3593,7 +3627,8 @@
       "name": "github.com/xyproto/randomstring",
       "version": "v1.0.5",
       "cores": [
-        "vpn"
+        "vpn",
+        "routing"
       ],
       "licenseFiles": []
     },
@@ -3909,11 +3944,14 @@
     },
     {
       "name": "go.yaml.in/yaml/v3",
-      "version": "v3.0.4",
+      "version": "v3.0.5",
       "cores": [
         "routing"
       ],
-      "licenseFiles": []
+      "licenseFiles": [
+        "LICENSES/go/go.yaml.in_yaml_v3_v3.0.5/LICENSE",
+        "LICENSES/go/go.yaml.in_yaml_v3_v3.0.5/NOTICE"
+      ]
     },
     {
       "name": "go4.org/intern",
@@ -3957,14 +3995,14 @@
     },
     {
       "name": "golang.org/x/crypto",
-      "version": "v0.58.1-0.20261009181718-2f1f834330b2",
+      "version": "v0.60.0",
       "cores": [
         "vpn",
         "routing"
       ],
       "licenseFiles": [
-        "LICENSES/go/golang.org_x_crypto_v0.58.1-0.20261009181718-2f1f834330b2/LICENSE",
-        "LICENSES/go/golang.org_x_crypto_v0.58.1-0.20261009181718-2f1f834330b2/PATENTS"
+        "LICENSES/go/golang.org_x_crypto_v0.60.0/LICENSE",
+        "LICENSES/go/golang.org_x_crypto_v0.60.0/PATENTS"
       ]
     },
     {
@@ -4019,29 +4057,32 @@
       "cores": [
         "vpn"
       ],
-      "licenseFiles": []
+      "licenseFiles": [
+        "LICENSES/go/golang.org_x_mod_v0.36.0/LICENSE",
+        "LICENSES/go/golang.org_x_mod_v0.36.0/PATENTS"
+      ]
     },
     {
       "name": "golang.org/x/mod",
-      "version": "v0.41.0",
+      "version": "v0.42.0",
       "cores": [
         "routing"
       ],
       "licenseFiles": [
-        "LICENSES/go/golang.org_x_mod_v0.41.0/LICENSE",
-        "LICENSES/go/golang.org_x_mod_v0.41.0/PATENTS"
+        "LICENSES/go/golang.org_x_mod_v0.42.0/LICENSE",
+        "LICENSES/go/golang.org_x_mod_v0.42.0/PATENTS"
       ]
     },
     {
       "name": "golang.org/x/net",
-      "version": "v0.62.0",
+      "version": "v0.64.0",
       "cores": [
         "vpn",
         "routing"
       ],
       "licenseFiles": [
-        "LICENSES/go/golang.org_x_net_v0.62.0/LICENSE",
-        "LICENSES/go/golang.org_x_net_v0.62.0/PATENTS"
+        "LICENSES/go/golang.org_x_net_v0.64.0/LICENSE",
+        "LICENSES/go/golang.org_x_net_v0.64.0/PATENTS"
       ]
     },
     {
@@ -4076,29 +4117,32 @@
       "cores": [
         "vpn"
       ],
-      "licenseFiles": []
+      "licenseFiles": [
+        "LICENSES/go/golang.org_x_sync_v0.20.0/LICENSE",
+        "LICENSES/go/golang.org_x_sync_v0.20.0/PATENTS"
+      ]
     },
     {
       "name": "golang.org/x/sync",
-      "version": "v0.24.0",
+      "version": "v0.25.0",
       "cores": [
         "routing"
       ],
       "licenseFiles": [
-        "LICENSES/go/golang.org_x_sync_v0.24.0/LICENSE",
-        "LICENSES/go/golang.org_x_sync_v0.24.0/PATENTS"
+        "LICENSES/go/golang.org_x_sync_v0.25.0/LICENSE",
+        "LICENSES/go/golang.org_x_sync_v0.25.0/PATENTS"
       ]
     },
     {
       "name": "golang.org/x/sys",
-      "version": "v0.49.0",
+      "version": "v0.50.0",
       "cores": [
         "vpn",
         "routing"
       ],
       "licenseFiles": [
-        "LICENSES/go/golang.org_x_sys_v0.49.0/LICENSE",
-        "LICENSES/go/golang.org_x_sys_v0.49.0/PATENTS"
+        "LICENSES/go/golang.org_x_sys_v0.50.0/LICENSE",
+        "LICENSES/go/golang.org_x_sys_v0.50.0/PATENTS"
       ]
     },
     {
@@ -4111,29 +4155,38 @@
     },
     {
       "name": "golang.org/x/telemetry",
-      "version": "v0.0.0-20260924152758-ed294f943157",
+      "version": "v0.0.0-20261009151841-97e8ea77aa2a",
       "cores": [
         "routing"
       ],
-      "licenseFiles": []
+      "licenseFiles": [
+        "LICENSES/go/golang.org_x_telemetry_v0.0.0-20261009151841-97e8ea77aa2a/LICENSE",
+        "LICENSES/go/golang.org_x_telemetry_v0.0.0-20261009151841-97e8ea77aa2a/PATENTS"
+      ]
     },
     {
       "name": "golang.org/x/term",
-      "version": "v0.47.0",
+      "version": "v0.48.0",
       "cores": [
         "vpn",
         "routing"
       ],
-      "licenseFiles": []
+      "licenseFiles": [
+        "LICENSES/go/golang.org_x_term_v0.48.0/LICENSE",
+        "LICENSES/go/golang.org_x_term_v0.48.0/PATENTS"
+      ]
     },
     {
       "name": "golang.org/x/text",
-      "version": "v0.43.0",
+      "version": "v0.44.0",
       "cores": [
         "vpn",
         "routing"
       ],
-      "licenseFiles": []
+      "licenseFiles": [
+        "LICENSES/go/golang.org_x_text_v0.44.0/LICENSE",
+        "LICENSES/go/golang.org_x_text_v0.44.0/PATENTS"
+      ]
     },
     {
       "name": "golang.org/x/time",
@@ -4153,15 +4206,21 @@
       "cores": [
         "vpn"
       ],
-      "licenseFiles": []
+      "licenseFiles": [
+        "LICENSES/go/golang.org_x_tools_v0.45.0/LICENSE",
+        "LICENSES/go/golang.org_x_tools_v0.45.0/PATENTS"
+      ]
     },
     {
       "name": "golang.org/x/tools",
-      "version": "v0.51.0",
+      "version": "v0.52.0",
       "cores": [
         "routing"
       ],
-      "licenseFiles": []
+      "licenseFiles": [
+        "LICENSES/go/golang.org_x_tools_v0.52.0/LICENSE",
+        "LICENSES/go/golang.org_x_tools_v0.52.0/PATENTS"
+      ]
     },
     {
       "name": "golang.org/x/tools/go/expect",
@@ -4245,7 +4304,9 @@
       "cores": [
         "vpn"
       ],
-      "licenseFiles": []
+      "licenseFiles": [
+        "LICENSES/go/golang.zx2c4.com_wireguard_windows_v1.0.1/COPYING"
+      ]
     },
     {
       "name": "golang.zx2c4.com/wireguard/windows",
@@ -4603,14 +4664,14 @@
     }
   ],
   "goRuntimeLicenses": [
-    "LICENSES/runtime/go1.26.10/LICENSE",
-    "LICENSES/runtime/go1.26.10/PATENTS"
+    "LICENSES/runtime/go1.26.12/LICENSE",
+    "LICENSES/runtime/go1.26.12/PATENTS"
   ],
   "binaries": [
     {
       "file": "bin/bluewing-vpn-core.exe",
-      "sha256": "75ce5f7d2f68e5bfb520aeccd9d44b2714cc977b23cefdd426a51cafd9506efe",
-      "bytes": 14168576
+      "sha256": "70c98179b19559f6a1c4ebab0259d26e465e137037467d895b80587faf6ad105",
+      "bytes": 14214656
     },
     {
       "file": "bin/libcronet.dll",
@@ -4639,8 +4700,8 @@
     },
     {
       "file": "bin/sing-box.exe",
-      "sha256": "7a288163fb84279ea0b3c340adc9ce374884e77fd0cad6ed85fc1be57fa4e9a0",
-      "bytes": 82155008
+      "sha256": "44c6807c406b75d4687adbacb9b58b82a9989a660a14cdc0f6e689edc92a0326",
+      "bytes": 82252288
     },
     {
       "file": "bin/vpn/openconnect/iconv.dll",
