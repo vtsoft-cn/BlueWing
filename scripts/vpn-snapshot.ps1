@@ -1,5 +1,5 @@
 # Read-only. No destinations, interface identifiers, DNS servers or proxy values leave this process.
-param([Parameter(Mandatory)][ValidateSet('ras','openvpn','openconnect')][string]$Protocol)
+param([Parameter(Mandatory)][ValidateSet('ras','openconnect')][string]$Protocol)
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 $WarningPreference = 'SilentlyContinue'

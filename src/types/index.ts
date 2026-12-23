@@ -308,11 +308,11 @@ export interface InstalledAppInfo {
 // VPN 接入(在应用内直接登录第三方 VPN 账号)
 // ---------------------------------------------------------------------------
 
-/** VPN 账号类型:ikev2/l2tp/sstp 走 Windows 原生 RAS(零依赖);openvpn 走打包的
- *  openvpn.exe;anyconnect/fortinet/globalprotect/pulse/nc/f5/array 走打包的
+/** VPN 账号类型:ikev2/l2tp/sstp 走 Windows 原生 RAS(零依赖);openvpn 只用于读取旧配置。
+ *  anyconnect/fortinet/globalprotect/pulse/nc/f5/array 走打包的
  *  openconnect.exe(Cisco AnyConnect / FortiClient SSL VPN / Palo Alto GlobalProtect /
  *  Pulse(Ivanti) / Juniper Network Connect / F5 BIG-IP / Array Networks 协议)。
- * softether 复用服务器自带的兼容端点(L2TP/SSTP/OpenVPN),由 softetherMode 决定实际引擎。
+ * softether 复用服务器自带的兼容端点(L2TP/SSTP),由 softetherMode 决定实际引擎。
  * WireGuard 不在此列——它原生作为 sing-box 节点出站,在"节点"页手动添加即可。
  * EasyConnect/aTrust/UniVPN 为厂商私有协议,无开源实现,不支持应用内登录(UI 提示)。 */
 export type VpnProfileType =
@@ -361,7 +361,7 @@ export interface VpnProfile {
   /** 登录需要第二因子(令牌/短信码);连接时在 UI 输入一次性验证码 */
   useMfa?: boolean;
 
-  // openvpn
+  // 历史 OpenVPN 配置，仅用于保留旧数据
   /** .ovpn 配置全文(内联证书;remote/auth 等连接级参数可留空由服务端配置覆盖) */
   configText?: string;
   /** .ovpn 使用 auth-user-pass 认证(用账号密码字段) */
@@ -378,7 +378,7 @@ export interface VpnProfile {
   /** 固定域名解析(域名→IP 列表;predefined DNS+路由到 VPN,与 corporate 同语义) */
   hosts?: Record<string, string[]>;
 
-  // softether:服务器兼容端点选择(l2tp/sstp/openvpn),默认 l2tp
+  // softether:服务器兼容端点选择(l2tp/sstp),默认 l2tp
   softetherMode?: SoftEtherMode;
 
   // wireguard(VPN 形态:内网分流,AllowedIPs 语义见 extraRoutes;

@@ -233,14 +233,10 @@ export const api = {
       ipcRenderer.invoke('evpn:connect', id, extra),
     disconnect: (): Promise<void> => ipcRenderer.invoke('evpn:disconnect'),
     getState: (): Promise<VpnRuntimeInfo | null> => ipcRenderer.invoke('evpn:getState'),
-    /** 引擎可用性(openvpn/openconnect 二进制是否存在)与放置目录 */
+    /** 引擎可用性(openconnect 二进制是否存在)与放置目录 */
     getEngines: (): Promise<{
-      openvpn: { available: boolean; dir: string };
       openconnect: { available: boolean; dir: string };
     }> => ipcRenderer.invoke('evpn:getEngines'),
-    /** 自动获取 VPN 网关的服务器证书 PEM(依次尝试 443/992/5555 的 TLS 端口) */
-    fetchServerCert: (host: string, ports?: number[]): Promise<{ pem?: string; port?: number; error?: string }> =>
-      ipcRenderer.invoke('evpn:fetchServerCert', host, ports),
     onStateChange: (callback: (info: VpnRuntimeInfo | null) => void): (() => void) => {
       const sub = (_e: unknown, info: VpnRuntimeInfo | null) => callback(info);
       ipcRenderer.on('evpn:state', sub);

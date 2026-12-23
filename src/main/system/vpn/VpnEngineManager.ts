@@ -4,22 +4,23 @@ import { LogManager } from '../../log/LogManager';
 import { VpnProfile, VpnRuntimeInfo, VpnSplitConfig } from '../../../types';
 import { VpnEngine, VpnEngineContext, EngineNetworkInfo } from './EngineContract';
 import { RasVpnEngine } from './RasVpnEngine';
-import { OpenVpnEngine } from './OpenVpnEngine';
+import { isRetiredVpnProfile } from '../../../utils/vpnProfiles';
 import { OpenConnectEngine, OPENCONNECT_PROTOCOL_MAP } from './OpenConnectEngine';
 import { WindowsNetQuery, classifyAdapterRoutes } from './WindowsNetQuery';
 
 /** 档案类型 → 引擎类别(纯函数,供单测):
- * - softether 解析为其兼容端点(l2tp/sstp/openvpn,默认 l2tp);
+ * - softether 解析为其兼容端点(l2tp/sstp,默认 l2tp);
  * - openconnect 家族按协议映射表判定;
  * - wireguard 为 sing-box 原生隧道,无引擎进程(配置级接入)。
- * 返回 'ikev2'|'l2tp'|'sstp'|'openvpn'|'openconnect'|'wireguard' 之一,未知返回 null。 */
+ * 返回 'ikev2'|'l2tp'|'sstp'|'openconnect'|'wireguard' 之一,未知返回 null。 */
 export function resolveVpnEngineType(profile: Pick<VpnProfile, 'type' | 'softetherMode'>): string | null {
+  if (isRetiredVpnProfile(profile)) return null;
   if (profile.type === 'wireguard') return 'wireguard';
   if (profile.type === 'softether') {
     const mode = profile.softetherMode || 'l2tp';
-    return mode === 'l2tp' || mode === 'sstp' || mode === 'openvpn' ? mode : null;
+    return mode === 'l2tp' || mode === 'sstp' ? mode : null;
   }
-  if (profile.type === 'ikev2' || profile.type === 'l2tp' || profile.type === 'sstp' || profile.type === 'openvpn') {
+  if (profile.type === 'ikev2' || profile.type === 'l2tp' || profile.type === 'sstp') {
     return profile.type;
   }
   return OPENCONNECT_PROTOCOL_MAP[profile.type] ? 'openconnect' : null;
@@ -35,7 +36,7 @@ export function effectiveEngineProfile(profile: VpnProfile): VpnProfile {
  * VPN 引擎编排(单连接模型:同一时刻只连一个档案)。
  *
  * 职责:
- * - 按档案类型分派到 RAS / OpenVPN / openconnect 引擎,驱动状态机
+ * - 按档案类型分派到 RAS / openconnect 引擎,驱动状态机
  *   connecting → connected/error → disconnected;
  * - 网络事实(网卡名/内网 CIDR/DNS/后缀)变化时发 'state' 事件,主进程据此
  *   重载核心配置注入 vpn-corp 数据面;
@@ -134,6 +135,10 @@ export class VpnEngineManager extends EventEmitter {
     const profile = db.getVpnProfiles().find((p) => p.id === profileId);
     if (!profile) {
       LogManager.getInstance().addLog('warn', 'VPN 连接失败:档案不存在', 'system');
+      return false;
+    }
+    if (isRetiredVpnProfile(profile)) {
+      LogManager.getInstance().addLog('warn', '此版本已移除 OpenVPN 接入，原配置仍保留。', 'system');
       return false;
     }
     if (profile.credentialsUnavailable) {
@@ -327,8 +332,6 @@ export class VpnEngineManager extends EventEmitter {
       case 'l2tp':
       case 'sstp':
         return new RasVpnEngine();
-      case 'openvpn':
-        return new OpenVpnEngine();
       case 'openconnect':
         // openconnect 家族:按协议映射表判定,新增协议类型自动覆盖
         return new OpenConnectEngine();
@@ -389,7 +392,7 @@ export class VpnEngineManager extends EventEmitter {
 
   private async runCustodyPass(assumeInstalledRoutes: boolean): Promise<void> {
     const generation = this.generation;
-    if (!assumeInstalledRoutes) return; // openvpn(--route-nopull)从未装过 OS 路由
+    if (!assumeInstalledRoutes) return;
     if (this.custodyDisabledReason) return;
     const rt = this.runtime;
     if (!rt || !rt.adapterName || rt.routes.length === 0) return;

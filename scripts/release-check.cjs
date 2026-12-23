@@ -24,6 +24,7 @@ for (const [core,binary] of [['vpn','bluewing-vpn-core.exe'],['routing','sing-bo
 }
 const inventory=JSON.parse(read('LICENSES/inventory.json'));
 for(const item of inventory.binaries)assert.equal(hash(read(item.file)),item.sha256,'Outdated inventory: '+item.file);
+require('./release-components.cjs').checkDistribution(path.join(root,'bin'));
 require('./release-components.cjs').checkRuntime(inventory.binaries);
 const online = ['--online','--github','--public'].some(x => process.argv.includes(x));
 const {pending,reporting,accepted} = require('./release-materials.cjs').review(materials,online);

@@ -222,7 +222,8 @@ app.whenReady().then(async()=>{
  await js('document.activeElement.dispatchEvent(new KeyboardEvent("keydown",{key:"Tab",bubbles:true,cancelable:true}))');
  assert.equal(await js('document.activeElement.getAttribute("aria-label")'),'关闭接入类型选择');
  await capture('vpn-type-picker-dark');await js('document.documentElement.classList.remove("dark")');await capture('vpn-type-picker-light');await js('document.documentElement.classList.add("dark")');
- await click('.vpn-type-disclosure');assert.equal(await js('document.querySelectorAll(".vpn-type-engine").length'),12);
+ await click('.vpn-type-disclosure');assert.equal(await js('document.querySelectorAll(".vpn-type-engine").length'),11);
+ assert.equal(await js('document.querySelector(".vpn-type-picker").textContent.includes("OpenVPN")'),false);
  assert.equal(await js('(()=>{const cards=[...document.querySelectorAll(".vpn-type-engine")];return Math.abs(cards[0].getBoundingClientRect().top-cards[1].getBoundingClientRect().top)<1 && !document.querySelector(".vpn-type-engine-grid .vpn-type-experimental-note");})()'),true);
  await capture('vpn-type-picker-expanded');
  for(const [width,height] of [[540,620],[360,600],[1200,500]]){

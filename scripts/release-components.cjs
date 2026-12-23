@@ -18,6 +18,14 @@ function compare(file, bytes, isText = false) {
   const current = fs.readFileSync(path.join(root,file));
   assert.ok(isText ? text(bytes) === text(current) : bytes.equals(current), 'Vendor file mismatch: ' + file);
 }
+// Reject stale copies from older checkouts, including files not tracked by Git.
+function checkDistribution(dir) {
+  for (const item of fs.readdirSync(dir,{withFileTypes:true})) {
+    assert.ok(!/^(?:openvpn(?:\.exe)?|vcruntime140\.dll)$/i.test(item.name),
+      'Unexpected legacy OpenVPN component: '+item.name);
+    if(item.isDirectory()) checkDistribution(path.join(dir,item.name));
+  }
+}
 function checkRuntime(binaries, pins = lock.runtime) {
   const rows = binaries.filter(b => !['bin/bluewing-vpn-core.exe','bin/sing-box.exe'].includes(b.file));
   assert.deepEqual(Object.fromEntries(rows.map(b => [b.file,b.sha256])), pins,
@@ -74,23 +82,6 @@ function verifyWintun(header, consumers) {
 function verifyWindows(scratch, getModule) {
   const sevenZip = path.join(process.env.ProgramFiles,'7-Zip','7z.exe');
   const extract = (file,dir,names) => run(sevenZip,['x','-y','-o'+dir,file,...names]);
-  const ov = path.join(scratch,'openvpn');
-  const files = {'bin.openvpn.exe':'openvpn.exe','libcrypto_3_x64.dll':'libcrypto-3-x64.dll',
-    'libssl_3_x64.dll':'libssl-3-x64.dll','libpkcs11_helper_1.dll':'libpkcs11-helper-1.dll',
-    'openssl.exe':'openssl.exe','vcruntime140.dll':'vcruntime140.dll','license.txt':'license.txt'};
-  const msiSigner = signature(input('openvpn.msi'),'CN=OpenVPN Inc.');
-  extract(input('openvpn.msi'),ov,Object.keys(files));
-  for (const [from,to] of Object.entries(files)) compare('bin/vpn/openvpn/'+to,fs.readFileSync(path.join(ov,from)),to.endsWith('.txt'));
-  const runtimeSigner=signature(path.join(ov,'vcruntime140.dll'),'CN=Microsoft Corporation');
-  // SHA-512 expectations come directly from the two pinned upstream build trees.
-  for (const [port,archive] of Object.entries({lz4:'lz4.tar.gz',lzo:'lzo.tar.gz',openssl:'openssl-ref.tar.gz','pkcs11-helper':'pkcs11.tar.bz2'})) {
-    const custom = port === 'pkcs11-helper';
-    const recipe = entry(input(custom?'ov-source.zip':'ov-vcpkg.zip'),
-      (custom?'*/contrib/vcpkg-ports/':'*/ports/')+port+'/portfile.cmake');
-    const expected = text(recipe).match(/\bSHA512\s+([a-f0-9]{128})/i)?.[1];
-    assert.equal(createHash('sha512').update(fs.readFileSync(input(archive))).digest('hex'), expected,port);
-  }
-
   const oc = path.join(scratch,'openconnect');
   const nsis = path.join(scratch,'openconnect-installer.exe');
   fs.writeFileSync(nsis,entry(input('oc-44.rpm'),'*/bin/openconnect-installer-*.exe'));
@@ -118,7 +109,7 @@ function verifyWindows(scratch, getModule) {
     openconnect: Array.from(c.matchAll(/Resolve\((Wintun\w+)\)/g),x=>x[1]),
     go: Array.from(bindings.matchAll(/(?:modwintun|dll)\.NewProc\("(\w+)"\)/g),x=>x[1]),
   });
-  return {wintun:{signer:wtSigner,calls},openvpn:{signer:msiSigner,runtimeSigner,files},openconnect:{files:ocFiles,versions:lock.fedora}};
+  return {wintun:{signer:wtSigner,calls},openconnect:{files:ocFiles,versions:lock.fedora}};
 }
 
 function rules(dir) {
@@ -169,7 +160,7 @@ function packComponents(out, goSources, offline = false) {
     const windows = verifyWindows(scratch,getModule);
     const cronet = verifyCronet(getModule);
     const ruleCounts=rules(path.join(stage,'rules'));
-    const excluded = new Set(['wintun.zip','openvpn.msi','oc-44.rpm','oc-builder-live.log.gz','protobuf-arena','geo-ChinaMax.txt']);
+    const excluded = new Set(['wintun.zip','oc-44.rpm','oc-builder-live.log.gz','protobuf-arena','geo-ChinaMax.txt']);
     const sources = new Map();
     for (const [name,{group,sha256}] of Object.entries(lock.inputs)) {
       // Installer downloads and raw build logs are verification inputs only.
@@ -220,4 +211,4 @@ if (require.main === module) prepare(process.argv.includes('--offline')).catch(e
   process.exitCode = 1;
 });
 
-module.exports = {checkRuntime,fetchInputs,verifyWintun,verifyWindows,verifyCronet,rules,packComponents};
+module.exports = {checkDistribution,checkRuntime,fetchInputs,verifyWintun,verifyWindows,verifyCronet,rules,packComponents};

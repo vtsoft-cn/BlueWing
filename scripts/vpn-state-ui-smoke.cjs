@@ -12,9 +12,10 @@ fs.writeFileSync(path.join(out, 'renderer.tsx'), `
 import React, {useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import {VpnAccess, VpnAccessStatus} from '../../../src/renderer/pages/VpnAccess';
+import {ConfirmDialogHost} from '../../../src/renderer/components/ConfirmDialog';
 function Fixture() {
   const [visible, setVisible] = useState(true);
-  return <><button id="fixture-page" onClick={() => setVisible(v => !v)}>切换页面</button>
+  return <><ConfirmDialogHost/><button id="fixture-page" onClick={() => setVisible(v => !v)}>切换页面</button>
     <VpnAccessStatus onOpen={() => setVisible(true)}/>
     {visible && <VpnAccess settings={{mixedPort:2080,inboundAuth:false,tunEnabled:false}} coreState="running"/>}
   </>;
@@ -48,7 +49,13 @@ ipcMain.handle('vpn:snapshot', () => {
   if (holdCount > 0) { holdCount--; return new Promise(resolve => held.push(() => resolve(result))); }
   return result;
 });
-ipcMain.handle('evpn:getProfiles', () => []);
+let savedEngines = [];
+ipcMain.handle('evpn:getProfiles', () => savedEngines);
+ipcMain.handle('evpn:deleteProfile', (_,id) => {
+  assert.equal(id, 'retired');
+  savedEngines = savedEngines.filter(p=>p.id!==id);
+  return true;
+});
 ipcMain.handle('evpn:getState', () => null);
 ipcMain.handle('vpn:savePassword', () => {});
 ipcMain.handle('vpn:connect', () => {
@@ -119,6 +126,23 @@ app.whenReady().then(async () => {
   change({state:'failed',error:'PUBLIC_CORE_CHANGED',trafficProtected:true});
   await wait('document.querySelector(".vpn-access")?.innerText.includes("已知公司资源仍保持保护")');
   assert.equal(await js(hasButton('连接 VPN')), true);
+  // Upgrades preserve retired profiles without allowing the executable to start.
+  for (const fields of [{type:'openvpn'}, {type:'softether',softetherMode:'openvpn'}]) {
+    savedEngines = [{...fields,id:'retired',name:'LegacyFixture',server:'vpn.example.com',createdAt:1}];
+    window.webContents.send('evpn:profiles',savedEngines);
+    const entry = 'document.querySelector("[aria-label=\\"删除VPN 接入 LegacyFixture\\"]")';
+    await wait('!!'+entry);
+    await js(entry+'.parentElement.click()');
+    await wait('document.body.innerText.includes("此版本已移除 OpenVPN 接入")');
+    assert.equal(await js(hasButton('连接 VPN')),false);
+    assert.equal(await js('document.querySelector("[aria-label=编辑接入配置]").disabled'),true);
+    await js(entry+'.click()');
+    await wait('!!document.querySelector("[role=alertdialog]")');
+    await js('Array.from(document.querySelectorAll("[role=alertdialog] button")).find(b=>b.textContent.trim()==="确定").click()');
+    await wait('!'+entry);
+    await wait('!document.querySelector("[role=alertdialog]")');
+    assert.equal(savedEngines.length,0);
+  }
   assert.deepEqual(errors, []);
   console.log('PASS: real preload + React: connection status, counts, disconnect, page switching, event isolation, stale snapshots, cache notices, interrupted core');
 }).then(() => app.quit()).catch(error => { console.error(error.stack); app.exit(1); });

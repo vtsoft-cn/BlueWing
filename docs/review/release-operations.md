@@ -10,11 +10,10 @@
 
 这是一套有人操作的验收流程。请在经授权的隔离 Windows x64 环境中，用当前代码生成并运行的 BlueWing、PowerShell 7 和测试账号执行。不要在 CI 或生产中的会话上操作。无参数执行 `npm run release:vpn` 只查看进度。
 
-每次先断开被测 VPN，保持其他网络条件不变，分别执行以下命令。所有密码和验证码只输入到客户端。
+每次先断开被测 VPN，保持其他网络条件不变，分别完成以下两个验收流程。RAS 请选择 Windows IKEv2、L2TP/IPsec 或 SSTP，OpenConnect 请选择使用随包 openconnect.exe 的授权网关。所有密码和验证码只输入到客户端。
 
 ```powershell
 npm run release:vpn -- ras
-npm run release:vpn -- openvpn
 npm run release:vpn -- openconnect
 ```
 
@@ -23,11 +22,12 @@ npm run release:vpn -- openconnect
 3. 在客户端断开并等待恢复，重新连接，核对保存的凭据可用。根据隔离环境的测试计划验证异常恢复，最后断开。
 4. 观察器只读取 RAS 条目状态或匹配随包二进制哈希的进程，以及路由、DNS 和系统代理。断开后它会对照基线。进程存在无法单独证明隧道和资源可用，凭据行为与异常场景也须由操作人核实。网络配置同时发生其他变化时请重新验收。
 
-通过后，程序按协议增量写入 `docs/review/vpn-acceptance.json`，内容限于日期、协议、检查布尔值和代码指纹。不会写入网络基线、主机地址、用户名或凭据。单项失败或取消不会写入该次通过记录。复核后将该文件随代码提交，三种协议全部通过且指纹匹配时，下个版本自动识别。VPN 实现或验收工具变动后旧记录失效。
+通过后，程序按协议增量写入 `docs/review/vpn-acceptance.json`，内容限于日期、协议、检查布尔值和代码指纹。不会写入网络基线、主机地址、用户名或凭据。单项失败或取消不会写入该次通过记录。复核后将该文件随代码提交，两类接入全部通过且指纹匹配时，下个版本自动识别。VPN 实现或验收工具变动后旧记录失效。
 
 ## 发布前还需确认的外部条件
 
-- OpenVPN 安装器中的 vcruntime140.dll 已与微软签名文件核对。参阅[微软分发说明](https://learn.microsoft.com/en-us/cpp/windows/redistributing-visual-cpp-files?view=msvc-170)及 [Visual Studio 2019 可分发文件清单](https://learn.microsoft.com/en-us/visualstudio/releases/2019/redistribution)。由发行主体核实其适用授权和分发方式。仅记录结论和适用版本，不能上传产品密钥、合同或个人信息。
 - ChinaMax 同一修订包含 [GPL 文件](https://github.com/blackmatrix7/ios_rule_script/blob/933875d42861a7fdfd9f945cd18605d74fa7e943/LICENSE)和[学习研究用途声明](https://github.com/blackmatrix7/ios_rule_script/blob/933875d42861a7fdfd9f945cd18605d74fa7e943/README.md)。当前不自动确认分发条件。可取得明确的分发依据，或改用经过审核的名单后比较域名增删和路由效果。不要直接勾选通过。
 
-这两项确认后，在 PUBLIC_RELEASE_MATERIALS.json 对应项记录审核结果和证据路径，重新执行 `npm run release:status`。请勿在公开仓库保存非公开授权资料。
+以当前锁定的 v2fly/domain-list-community 为候选，对比其 cn 分类与现有 geosite-cn 的后缀。按相同后缀或任一父级后缀判断，现有 110,534 条中有 104,740 条未被候选的后缀直接覆盖。此比较不包括完整域名、正则、IP 分流和其他规则，不能直接换算成访问失败率。
+
+规则分发条件确认后，在 PUBLIC_RELEASE_MATERIALS.json 对应项记录审核结果和证据路径，重新执行 `npm run release:status`。请勿在公开仓库保存非公开授权资料。

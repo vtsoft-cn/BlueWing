@@ -37,9 +37,8 @@ import { LogManager } from './log/LogManager';
 import { existingCorporateVpn, getCorporateVpn, setVpnRoutingInitializer } from './vpn/VpnService';
 import { applyCorporateConfig } from './vpn/CorporateConfig';
 import { VpnEngineManager } from './system/vpn/VpnEngineManager';
-import { OpenVpnEngine, derToPem } from './system/vpn/OpenVpnEngine';
+import { isRetiredVpnProfile } from '../utils/vpnProfiles';
 import { OpenConnectEngine } from './system/vpn/OpenConnectEngine';
-import tls from 'tls';
 
 const coreConnectionIntent = new ConnectionIntent();
 let mainWindow: BrowserWindow | null = null;
@@ -754,7 +753,7 @@ function broadcastVpnProfilesChanged(): void {
 ipcMain.handle('evpn:getProfiles', () => Database.getInstance().getVpnProfiles());
 ipcMain.handle('evpn:saveProfile', (_, profile: EngineVpnProfile) => {
   const db = Database.getInstance();
-  if (!profile || !profile.id || !profile.server || !profile.name) return false;
+  if (!profile || !profile.id || !profile.server || !profile.name || isRetiredVpnProfile(profile)) return false;
   db.upsertVpnProfile(profile);
   broadcastVpnProfilesChanged();
   return true;
@@ -777,10 +776,6 @@ ipcMain.handle('evpn:getState', () => VpnEngineManager.getInstance().getState())
 ipcMain.handle('evpn:getEngines', () => {
   const dataDir = Database.getInstance().getDataDir();
   return {
-    openvpn: {
-      available: OpenVpnEngine.locateBinary() !== null,
-      dir: path.join(dataDir, 'vpn-engines', 'openvpn'),
-    },
     openconnect: {
       available: OpenConnectEngine.locateBinary() !== null,
       dir: path.join(dataDir, 'vpn-engines', 'openconnect'),
@@ -795,49 +790,6 @@ ipcMain.handle('system:openPath', (_, p: string) => {
   shell.openPath(p);
   return true;
 });
-
-// 自动获取 VPN 网关证书:对 SoftEther 等自签名网关,OpenVPN 端点(UDP 1194)无法
-// 直接 TLS 探测,但原生/管理监听端口(443/992/5555)说的是 TLS——逐个尝试握手,
-// 拿到证书即返回 PEM(与 OpenVPN 端点使用同一服务器证书)
-function fetchServerCert(host: string, ports: number[]): Promise<{ pem?: string; port?: number; error?: string }> {
-  return new Promise((resolve) => {
-    if (!host || !ports.length) {
-      resolve({ error: '缺少主机地址' });
-      return;
-    }
-    const tryPort = (idx: number): void => {
-      if (idx >= ports.length) {
-        resolve({ error: '所有端口均未能完成 TLS 握手(443/992/5555)' });
-        return;
-      }
-      const port = ports[idx];
-      const socket = tls.connect(
-        { host, port, rejectUnauthorized: false, timeout: 5000 },
-        () => {
-          const cert = socket.getPeerCertificate();
-          socket.destroy();
-          if (cert && cert.raw && cert.raw.length > 0) {
-            resolve({ pem: derToPem(cert.raw), port });
-          } else {
-            tryPort(idx + 1);
-          }
-        }
-      );
-      socket.on('error', () => {
-        socket.destroy();
-        tryPort(idx + 1);
-      });
-      socket.on('timeout', () => {
-        socket.destroy();
-        tryPort(idx + 1);
-      });
-    };
-    tryPort(0);
-  });
-}
-ipcMain.handle('evpn:fetchServerCert', (_, host: string, ports?: number[]) =>
-  fetchServerCert(String(host || '').trim(), Array.isArray(ports) && ports.length ? ports : [443, 992, 5555])
-);
 
 // -------------------------------------------------------------
 // IPC Handlers

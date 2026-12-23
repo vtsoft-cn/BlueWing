@@ -16,7 +16,7 @@ function reportingStatus(request = () => execFileSync('curl.exe',[
 // Missing checklist entries must block publication just like unchecked ones.
 const required = {
   binaryRedistribution: [
-    'wintun', 'openvpnAndLibraries', 'openconnectAndLibraries',
+    'wintun', 'openconnectAndLibraries',
     'cronetAndChromium', 'ruleSnapshots', 'coreDependencyCorrespondingSource',
   ],
   releaseOperations: [

@@ -9,12 +9,10 @@ import {
   parseJsonList,
   classifyAdapterRoutes,
   maskToPrefixLength,
-  parseOpenVpnPushReply,
   toNetworkCidr,
   ipInCidr,
 } from '../main/system/vpn/WindowsNetQuery';
 import { rasEntryName, describeRasdialExitCode } from '../main/system/vpn/RasVpnEngine';
-import { parseOpenVpnLine, buildManualOvpnConfig, derToPem } from '../main/system/vpn/OpenVpnEngine';
 import { parseOpenConnectLine, OPENCONNECT_PROTOCOL_MAP } from '../main/system/vpn/OpenConnectEngine';
 import { resolveVpnEngineType, effectiveEngineProfile } from '../main/system/vpn/VpnEngineManager';
 import { ProxyNode, RouteRule, AppRule, DnsConfig, AppSettings, VpnProfile, VpnSplitConfig } from '../types';
@@ -304,16 +302,6 @@ describe('WindowsNetQuery 纯逻辑', () => {
     assert.equal(maskToPrefixLength('255.0.255.0'), -1);
     assert.equal(maskToPrefixLength('abc'), -1);
   });
-
-  test('parseOpenVpnPushReply 提取路由/DNS/域名并识别全隧道', () => {
-    const parsed = parseOpenVpnPushReply(
-      'route 10.1.2.0 255.255.255.0,route 172.16.0.0 255.240.0.0,redirect-gateway def1,dhcp-option DNS 10.1.2.53,dhcp-option DOMAIN corp.example.com,topology subnet,route-gateway 10.8.0.1'
-    );
-    assert.deepEqual(parsed.routes, ['10.1.2.0/24', '172.16.0.0/12']);
-    assert.deepEqual(parsed.dnsServers, ['10.1.2.53']);
-    assert.deepEqual(parsed.domainSuffixes, ['corp.example.com']);
-    assert.equal(parsed.fullTunnel, true);
-  });
 });
 
 describe('引擎纯逻辑', () => {
@@ -330,56 +318,6 @@ describe('引擎纯逻辑', () => {
     assert.ok(describeRasdialExitCode(789).includes('预共享密钥'));
     assert.ok(describeRasdialExitCode(800).includes('无法建立'));
     assert.ok(describeRasdialExitCode(2333).includes('2333'));
-  });
-
-  test('parseOpenVpnLine 识别推送/连接成功/错误', () => {
-    const push = parseOpenVpnLine("PUSH: Received control message: 'PUSH_REPLY,route 10.0.0.0 255.0.0.0'");
-    assert.ok(push && push.type === 'push');
-    assert.deepEqual(push?.push?.routes, ['10.0.0.0/8']);
-    assert.equal(parseOpenVpnLine('Initialization Sequence Completed')?.type, 'connected');
-    assert.equal(parseOpenVpnLine('AUTH_FAILED')?.type, 'auth-failed');
-    assert.equal(parseOpenVpnLine('Options error: blah')?.type, 'error');
-    assert.equal(parseOpenVpnLine('ordinary log line'), null);
-  });
-
-  test('推送选项的 Options error 携带 [PUSH-OPTIONS] 上下文(供引擎噪声分类)', () => {
-    const ev = parseOpenVpnLine(
-      "2026-10-23 12:36:29 us=62000 Options error: option 'route' cannot be used in this context ([PUSH-OPTIONS])"
-    );
-    assert.equal(ev?.type, 'error');
-    assert.ok(ev?.message?.includes('[PUSH-OPTIONS]'), 'message must retain PUSH-OPTIONS context for noise classification');
-  });
-
-  const PEM = '-----BEGIN CERTIFICATE-----\nAAAA\nBBBB\n-----END CERTIFICATE-----';
-
-  test('buildManualOvpnConfig:手动字段合成最小 .ovpn', () => {
-    const cfg = buildManualOvpnConfig({ server: '1.2.3.4', caText: PEM });
-    assert.ok(cfg!.includes('client'));
-    assert.ok(cfg!.includes('proto udp'));
-    assert.ok(cfg!.includes('remote 1.2.3.4 1194'));
-    // 证书必须 <ca> 内联包裹(OpenVPN 2.7 裸 PEM 会报 Unrecognized option ---BEGIN)
-    assert.ok(cfg!.includes('<ca>\n' + PEM + '\n</ca>'), 'PEM must be wrapped in <ca> tags');
-    // CBC 兼容:SoftEther/老网关默认 AES-*-CBC,2.7 默认 data-ciphers 协商即失败
-    assert.ok(cfg!.includes('data-ciphers DEFAULT:AES-128-CBC:AES-192-CBC:AES-256-CBC'));
-    assert.ok(cfg!.includes('data-ciphers-fallback AES-128-CBC'));
-    // 自定义端口/协议 + CRLF 归一;已带 <ca> 标记的输入不重复包裹
-    const tcp = buildManualOvpnConfig({ server: 'vpn.x.com', port: 443, proto: 'tcp', caText: PEM.replace(/\n/g, '\r\n') });
-    assert.ok(tcp!.includes('proto tcp'));
-    assert.ok(tcp!.includes('remote vpn.x.com 443'));
-    assert.ok(tcp!.includes('\nAAAA\n'), 'CRLF 证书归一为 \n');
-    const tagged = buildManualOvpnConfig({ server: 'a.b', caText: '<ca>\n' + PEM + '\n</ca>' });
-    assert.equal(tagged!.match(/<ca>/g)!.length, 1, '已带标记时不重复包裹');
-    // 必要项缺失
-    assert.equal(buildManualOvpnConfig({ server: '', caText: PEM }), null);
-    assert.equal(buildManualOvpnConfig({ server: 'a.b', caText: 'not-a-pem' }), null);
-  });
-
-  test('derToPem:DER 转 PEM(64 字符分行)', () => {
-    const pem = derToPem(Buffer.alloc(100, 0x41));
-    assert.ok(pem.startsWith('-----BEGIN CERTIFICATE-----\n'));
-    assert.ok(pem.endsWith('-----END CERTIFICATE-----'));
-    const body = pem.split('\n')[1];
-    assert.equal(body.length, 64);
   });
 
   test('parseOpenConnectLine 识别连接成功/证书钉扎/认证失败', () => {
@@ -449,10 +387,10 @@ describe('引擎纯逻辑', () => {
   test('resolveVpnEngineType:softether 按兼容端点解析,其余按类型/协议表', () => {
     assert.equal(resolveVpnEngineType({ type: 'softether', softetherMode: 'l2tp' }), 'l2tp');
     assert.equal(resolveVpnEngineType({ type: 'softether', softetherMode: 'sstp' }), 'sstp');
-    assert.equal(resolveVpnEngineType({ type: 'softether', softetherMode: 'openvpn' }), 'openvpn');
+    assert.equal(resolveVpnEngineType({ type: 'softether', softetherMode: 'openvpn' }), null);
     assert.equal(resolveVpnEngineType({ type: 'softether' }), 'l2tp', 'softether 默认 l2tp 端点');
     assert.equal(resolveVpnEngineType({ type: 'ikev2' }), 'ikev2');
-    assert.equal(resolveVpnEngineType({ type: 'openvpn' }), 'openvpn');
+    assert.equal(resolveVpnEngineType({ type: 'openvpn' }), null);
     assert.equal(resolveVpnEngineType({ type: 'fortinet' }), 'openconnect');
     assert.equal(resolveVpnEngineType({ type: 'array' }), 'openconnect');
     assert.equal(resolveVpnEngineType({ type: 'nonsense' as any }), null);

@@ -36,7 +36,8 @@ function verifyLicenses(dir) {
   }
 }
 verifyLicenses(path.join(root, 'LICENSES'));
-if (process.env.GITHUB_REF_TYPE === 'tag') {
+require('./release-components.cjs').checkDistribution(path.join(resources, 'bin'));
+if (process.env.GITHUB_REF_TYPE === 'tag' || process.argv.includes('--require-notices')) {
   const notices = fs.readFileSync(path.join(resources,'LICENSES/COMPONENT-NOTICES.txt'));
   assert.equal(hash(notices),require('../release-evidence/component-evidence.json').vendor.noticesSha256);
 }

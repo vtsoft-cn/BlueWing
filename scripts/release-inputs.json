@@ -20,46 +20,6 @@
       "url": "https://www.wintun.net/builds/wintun-0.14.1.zip",
       "sha256": "07c256185d6ee3652e09fa55c0b673e2624b565e02c4b9091c79ca7d2f24ef51"
     },
-    "openvpn.msi": {
-      "group": "openvpnAndLibraries",
-      "url": "https://swupdate.openvpn.org/community/releases/OpenVPN-2.7.8-I002-amd64.msi",
-      "sha256": "33104dd02c48cba172612882b1af6276422b1b4340d4c9c84dd2afb4b356fe9f"
-    },
-    "ov-build.zip": {
-      "group": "openvpnAndLibraries",
-      "url": "https://codeload.github.com/OpenVPN/openvpn-build/zip/420fa8333400114efa2bb272cc81c4c5b09c156f",
-      "sha256": "194b4685983cb150a437b87ddad6ff7e19ab5ab807bfe70af672ed9b8da866b6"
-    },
-    "ov-source.zip": {
-      "group": "openvpnAndLibraries",
-      "url": "https://codeload.github.com/OpenVPN/openvpn/zip/dc1f569087135894ac2703aeabd7a960ee9452d4",
-      "sha256": "18912b4f94884ed9af4c9eccb926c3ae6933f6424d8fa6126586983053faf33c"
-    },
-    "ov-vcpkg.zip": {
-      "group": "openvpnAndLibraries",
-      "url": "https://codeload.github.com/microsoft/vcpkg/zip/4b308f5ccd45aed57f2977257bca304dfef43c99",
-      "sha256": "3408ffc6931f6a87ec1fbccaa6116905d1f878c5c873eaf612e7b4e296d09809"
-    },
-    "lz4.tar.gz": {
-      "group": "openvpnAndLibraries",
-      "url": "https://codeload.github.com/lz4/lz4/tar.gz/refs/tags/v1.10.0",
-      "sha256": "537512904744b35e232912055ccf8ec66d768639ff3abe5788d90d792ec5f48b"
-    },
-    "lzo.tar.gz": {
-      "group": "openvpnAndLibraries",
-      "url": "https://www.oberhumer.com/opensource/lzo/download/lzo-2.10.tar.gz",
-      "sha256": "c0f892943208266f9b6543b3ae308fab6284c5c90e627931446fb49b4221a072"
-    },
-    "pkcs11.tar.bz2": {
-      "group": "openvpnAndLibraries",
-      "url": "https://github.com/OpenSC/pkcs11-helper/releases/download/pkcs11-helper-1.31.0/pkcs11-helper-1.31.0.tar.bz2",
-      "sha256": "46f0067bccd7be2c28f88b8bca775172b9e52fb6fc1280b44ca8bb831433fef9"
-    },
-    "openssl-ref.tar.gz": {
-      "group": "openvpnAndLibraries",
-      "url": "https://codeload.github.com/openssl/openssl/tar.gz/refs/tags/openssl-3.6.5",
-      "sha256": "f3091b7ccb41a11d877b7406b7afc9dd9c5003d299c6bb33cff882127bc06c91"
-    },
     "oc-44.rpm": {
       "group": "openconnectAndLibraries",
       "url": "https://download.copr.fedorainfracloud.org/results/dwmw2/openconnect/fedora-44-x86_64/10748288-mingw-openconnect/mingw64-openconnect-installer-9.21.git.25.70d1e79-0.fc44.x86_64.rpm",
@@ -249,12 +209,6 @@
     "bin/vpn/openconnect/openconnect.exe": "f6f1f2559f57c2035fef28f140e4ee6f90efd395d36d2ce98390eeeea242ed37",
     "bin/vpn/openconnect/wintun.dll": "e5da8447dc2c320edc0fc52fa01885c103de8c118481f683643cacc3220dafce",
     "bin/vpn/openconnect/zlib1.dll": "e5d64914a70e26e1731ed98628be370b855454ff70c9774aea4273dc25c9ce2b",
-    "bin/vpn/openvpn/libcrypto-3-x64.dll": "1bbececb5ccb120a2003d105ace388fec5ffa174dd8268ba51a6d4f29d41a94f",
-    "bin/vpn/openvpn/libpkcs11-helper-1.dll": "6636876cf2682a45b411d516bf592f40c3c811fe1f415fbe17ef363da6a63e35",
-    "bin/vpn/openvpn/libssl-3-x64.dll": "434801bbecc42f2b861c9da535baacb8d8720d3f463f92129a1667edda8aad9c",
-    "bin/vpn/openvpn/openssl.exe": "ff5d03987fd70966f069ea1a41645be35d9c4699df19fa4b69112faf8c4112c4",
-    "bin/vpn/openvpn/openvpn.exe": "02d1f147e58de4e12735d9d4614a40d69a87a4874928b962aa235264fa364ea1",
-    "bin/vpn/openvpn/vcruntime140.dll": "c51c64dfb7c445ecf0001f69c27e13299ddcfba0780efa72b866a7487b7491c7",
     "bin/wintun.dll": "e5da8447dc2c320edc0fc52fa01885c103de8c118481f683643cacc3220dafce"
   },
   "rules": {

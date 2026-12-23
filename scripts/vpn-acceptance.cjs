@@ -8,13 +8,13 @@ const {execFileSync} = require('node:child_process');
 const {createInterface} = require('node:readline/promises');
 const root = path.resolve(__dirname,'..');
 const output = path.join(root,'docs/review/vpn-acceptance.json');
-const protocols = ['ras','openvpn','openconnect'];
+const protocols = ['ras','openconnect'];
 const checks = ['connected','resource','disconnected','reconnected','savedCredential','recovered'];
 
 function fingerprint() {
   const digest = createHash('sha256');
   // Stable across Windows CRLF and Git's LF checkout. No user data or machine identifiers.
-  const files = execFileSync('git',['ls-files','-z','--','src/main/system/vpn','bin/vpn','scripts/vpn-acceptance.cjs','scripts/vpn-snapshot.ps1'],
+  const files = execFileSync('git',['ls-files','-z','--','src/main/system/vpn','src/utils/vpnProfiles.ts','bin/vpn','scripts/vpn-acceptance.cjs','scripts/vpn-snapshot.ps1'],
     {cwd:root,windowsHide:true,encoding:'utf8'}).split('\0').filter(Boolean).sort();
   assert.ok(files.length > 1);
   for (const file of files) {
@@ -55,11 +55,15 @@ function stateOK(baseline, now, connected) {
 }
 async function main(protocol) {
   if (!protocol) {
-    console.log('只读验收。手动连接前运行 npm run release:vpn -- ras、openvpn 或 openconnect。');
-    console.log('当前完整验收记录：'+(approved()?'有效':'未齐或代码已变更'));
+    console.log('只读验收。手动连接前运行 npm run release:vpn -- ras 或 openconnect。');
+    const prev = fs.existsSync(output) && JSON.parse(fs.readFileSync(output));
+    const tests = prev && valid(prev,fingerprint(),true) ? prev.tests : {};
+    for (const p of protocols) {
+      console.log(p+'  '+(tests[p]?'已通过 '+tests[p].date:'待验收  npm run release:vpn -- '+p));
+    }
     return;
   }
-  assert.ok(protocols.includes(protocol),'仅支持 ras、openvpn、openconnect');
+  assert.ok(protocols.includes(protocol),'仅支持 ras、openconnect');
   assert.ok(process.stdin.isTTY && !process.env.CI,'实机验收需要交互式终端，不能在 CI 执行。');
   const current = fingerprint();
   let data = {schema:1,fingerprint:current,tests:{}};

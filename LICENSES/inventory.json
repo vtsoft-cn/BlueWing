@@ -4789,36 +4789,6 @@
       "bytes": 136438
     },
     {
-      "file": "bin/vpn/openvpn/libcrypto-3-x64.dll",
-      "sha256": "1bbececb5ccb120a2003d105ace388fec5ffa174dd8268ba51a6d4f29d41a94f",
-      "bytes": 5290504
-    },
-    {
-      "file": "bin/vpn/openvpn/libpkcs11-helper-1.dll",
-      "sha256": "6636876cf2682a45b411d516bf592f40c3c811fe1f415fbe17ef363da6a63e35",
-      "bytes": 112048
-    },
-    {
-      "file": "bin/vpn/openvpn/libssl-3-x64.dll",
-      "sha256": "434801bbecc42f2b861c9da535baacb8d8720d3f463f92129a1667edda8aad9c",
-      "bytes": 923656
-    },
-    {
-      "file": "bin/vpn/openvpn/openssl.exe",
-      "sha256": "ff5d03987fd70966f069ea1a41645be35d9c4699df19fa4b69112faf8c4112c4",
-      "bytes": 878600
-    },
-    {
-      "file": "bin/vpn/openvpn/openvpn.exe",
-      "sha256": "02d1f147e58de4e12735d9d4614a40d69a87a4874928b962aa235264fa364ea1",
-      "bytes": 1077680
-    },
-    {
-      "file": "bin/vpn/openvpn/vcruntime140.dll",
-      "sha256": "c51c64dfb7c445ecf0001f69c27e13299ddcfba0780efa72b866a7487b7491c7",
-      "bytes": 97152
-    },
-    {
       "file": "bin/wintun.dll",
       "sha256": "e5da8447dc2c320edc0fc52fa01885c103de8c118481f683643cacc3220dafce",
       "bytes": 427552

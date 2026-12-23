@@ -4,7 +4,6 @@ import { useModalClose } from '../components/ModalShell';
 import { X, KeyRound, Settings2, Check } from 'lucide-react';
 import { VpnProfile, VpnProfileType } from '../../types';
 import { Portal } from '../components/Portal';
-import { Select } from '../components/Select';
 import { InfoTip } from '../components/InfoTip';
 import { Button, FieldLabel, inputCls, Input } from '../components/ui';
 import { VpnTargetsFields } from '../components/VpnTargetsFields';
@@ -14,7 +13,7 @@ interface VpnProfileEditorModalProps {
   /** 类型已在添加弹层选定:隐藏类型网格 */
   lockType?: boolean;
   /** 引擎运行时可用性(安装包已内置;仅用户手动删除/替换引擎时才可能缺失) */
-  engines?: { openvpn: boolean; openconnect: boolean } | null;
+  engines?: { openconnect: boolean } | null;
   onSave: (profile: VpnProfile) => void;
   onClose: () => void;
 }
@@ -24,14 +23,13 @@ export const TYPE_GROUPS: {
   label: string;
   hint: string;
   missing?: string;
-  engine?: 'openvpn' | 'openconnect';
+  engine?: 'openconnect';
   /** 悬停问号图标:该协议支持哪些 VPN 网关/产品 */
   products?: string;
 }[] = [
   { id: 'ikev2', label: 'IKEv2', hint: '', products: '标准 IKEv2/IPsec 网关:Cisco、Fortinet、MikroTik、pfSense/OPNsense、Windows Server 等' },
   { id: 'l2tp', label: 'L2TP/IPsec', hint: '', products: '标准 L2TP/IPsec 网关:路由器/防火墙、Windows Server;SoftEther 服务器(未设默认 Hub 时用户名用 Hub名\\用户名)' },
   { id: 'sstp', label: 'SSTP', hint: '', products: '标准 SSTP 网关:Microsoft RRAS/TMG;SoftEther 服务器(SSTP 端点)' },
-  { id: 'openvpn', label: 'OpenVPN', hint: '', missing: 'OpenVPN 引擎未检测到,见页面顶部安装指引', engine: 'openvpn', products: 'OpenVPN 服务器及兼容端点:OpenVPN、SoftEther(OpenVPN 兼容端点)、各类企业网关' },
   { id: 'anyconnect', label: 'AnyConnect', hint: '', missing: 'openconnect 引擎未检测到,见页面顶部安装指引', engine: 'openconnect', products: 'Cisco ASA / Firepower 等 AnyConnect 网关' },
   { id: 'fortinet', label: 'FortiClient', hint: '', missing: 'openconnect 引擎未检测到,见页面顶部安装指引', engine: 'openconnect', products: 'Fortinet FortiGate SSL VPN(FortiClient 协议)' },
   { id: 'globalprotect', label: 'GlobalProtect', hint: '', missing: 'openconnect 引擎未检测到,见页面顶部安装指引', engine: 'openconnect', products: 'Palo Alto GlobalProtect 网关' },
@@ -42,11 +40,10 @@ export const TYPE_GROUPS: {
   { id: 'wireguard', label: 'WireGuard', hint: '', products: 'WireGuard 网关(wg-easy、Firezone、FortiGate 等);内网网段(AllowedIPs)必填,其余流量仍走代理节点' },
 ];
 
-/** SoftEther 兼容端点模式说明(仅编辑历史 softether 档案时使用;新建请直接选 L2TP/SSTP/OpenVPN 类型) */
+/** SoftEther 兼容端点模式说明(仅编辑历史 softether 档案时使用;新建请直接选 L2TP/SSTP 类型) */
 const SOFTETHER_MODE_HINTS: Record<string, string> = {
   l2tp: 'L2TP/IPsec 兼容端点:Windows 内置直连,需服务器设置的 IPsec 预共享密钥',
   sstp: 'SSTP 兼容端点:Windows 内置直连,零额外依赖',
-  openvpn: 'OpenVPN 兼容端点:填写服务器/端口/证书(可自动获取)',
 };
 
 
@@ -75,8 +72,6 @@ const VpnProfileEditorPanel: React.FC<VpnProfileEditorModalProps & { lockType?: 
   const [extraRoutesText, setExtraRoutesText] = useState('');
   const [customDomainsText, setCustomDomainsText] = useState('');
   const [hostsText, setHostsText] = useState('');
-  const [certFetching, setCertFetching] = useState(false);
-  const [certMessage, setCertMessage] = useState<{ ok: boolean; text: string } | null>(null);
   const [tab, setTab] = useState<'connection' | 'advanced'>('connection');
 
   useEffect(() => {
@@ -92,32 +87,12 @@ const VpnProfileEditorPanel: React.FC<VpnProfileEditorModalProps & { lockType?: 
     }
   }, [profile]);
 
-  const handleFetchCert = async (): Promise<void> => {
-    if (!window.electronAPI?.vpn || !formData.server) return;
-    setCertFetching(true);
-    setCertMessage(null);
-    try {
-      const res = await window.electronAPI.vpn.fetchServerCert(formData.server.trim());
-      if (res.pem) {
-        setFormData((prev) => ({ ...prev, ovpnCaText: res.pem }));
-        setCertMessage({ ok: true, text: `已获取证书(经端口 ${res.port}),可直接保存连接` });
-      } else {
-        setCertMessage({ ok: false, text: res.error || '获取失败,请手动粘贴证书 PEM' });
-      }
-    } catch (e: any) {
-      setCertMessage({ ok: false, text: e?.message || '获取失败' });
-    } finally {
-      setCertFetching(false);
-    }
-  };
-
   // softether 按所选兼容端点复用对应类型的表单块与校验
   const softetherMode = formData.softetherMode || 'l2tp';
   const effType: VpnProfileType =
     formData.type === 'softether' ? (softetherMode as VpnProfileType) : formData.type || 'ikev2';
   const isRas = effType === 'ikev2' || effType === 'l2tp' || effType === 'sstp';
   const isWireGuard = formData.type === 'wireguard';
-  const isOpenVpn = effType === 'openvpn';
   const isOpenConnect =
     effType === 'anyconnect' ||
     effType === 'fortinet' ||
@@ -140,15 +115,7 @@ const VpnProfileEditorPanel: React.FC<VpnProfileEditorModalProps & { lockType?: 
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!formData.name) return;
-    // 服务器:手动模式由 OpenVPN 手动块/其他类型基础区提供;
-    // 历史 .ovpn 档案(configText 已有全文)内含 remote,server 可空
-    const hasOvpnConfig = !!(formData.configText || '').trim();
-    if (!formData.server && !isOpenVpn && !hasOvpnConfig) return;
-    if (isOpenVpn) {
-      // 手动模式:服务器在基础区已必填;证书必须有 PEM 块
-      if (!(formData.ovpnCaText || '').includes('-----BEGIN CERTIFICATE-----')) return;
-    }
+    if (!formData.name || !formData.server || effType === 'openvpn') return;
     if (isOpenConnect && !formData.username) return;
     // SoftEther 的 L2TP 端点必须走 IPsec PSK(服务器端由管理员设置,无证书模式)
     if (formData.type === 'softether' && softetherMode === 'l2tp' && !(formData.l2tpPsk || '').trim()) return;
@@ -182,8 +149,6 @@ const VpnProfileEditorPanel: React.FC<VpnProfileEditorModalProps & { lockType?: 
       extraRoutes,
       customDomains,
       hosts: Object.keys(hosts).length > 0 ? hosts : undefined,
-      // 历史 .ovpn 档案的 configText 原样保留(引擎优先读它);新配置走手动字段
-      configText: formData.configText,
     };
     onSave(final);
     onClose();
@@ -266,7 +231,7 @@ const VpnProfileEditorPanel: React.FC<VpnProfileEditorModalProps & { lockType?: 
               </p>
               {formData.type === 'softether' && (
                 <div className="mt-2 flex flex-wrap gap-2">
-                  {(['l2tp', 'sstp', 'openvpn'] as const).map((m) => (
+                  {(['l2tp', 'sstp'] as const).map((m) => (
                     <button
                       type="button"
                       key={m}
@@ -277,7 +242,7 @@ const VpnProfileEditorPanel: React.FC<VpnProfileEditorModalProps & { lockType?: 
                           : 'border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800'
                       }`}
                     >
-                      {m === 'l2tp' ? 'L2TP/IPsec' : m === 'sstp' ? 'SSTP' : 'OpenVPN'}
+                      {m === 'l2tp' ? 'L2TP/IPsec' : 'SSTP'}
                     </button>
                   ))}
                 </div>
@@ -286,7 +251,7 @@ const VpnProfileEditorPanel: React.FC<VpnProfileEditorModalProps & { lockType?: 
 
             {/* Basic fields */}
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <div className={isOpenVpn ? 'sm:col-span-3' : 'sm:col-span-2'}>
+              <div className="sm:col-span-2">
                 <FieldLabel>
                   名称 <span className="text-blue-500">*</span>
                 </FieldLabel>
@@ -298,7 +263,6 @@ const VpnProfileEditorPanel: React.FC<VpnProfileEditorModalProps & { lockType?: 
                   placeholder="例如: 公司内网 VPN"
                 />
               </div>
-              {!isOpenVpn && (
                 <div className={isOpenConnect ? '' : 'sm:col-span-1'}>
                   <FieldLabel>
                     服务器 <span className="text-blue-500">*</span>
@@ -311,11 +275,8 @@ const VpnProfileEditorPanel: React.FC<VpnProfileEditorModalProps & { lockType?: 
                     placeholder={isOpenConnect ? 'https://vpn.example.com' : 'vpn.example.com'}
                   />
                 </div>
-              )}
             </div>
 
-            {/* Credentials (all except cert-less openvpn) */}
-            {!isOpenVpn && (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <FieldLabel>
@@ -342,7 +303,6 @@ const VpnProfileEditorPanel: React.FC<VpnProfileEditorModalProps & { lockType?: 
                   />
                 </div>
               </div>
-            )}
 
             {/* RAS specific */}
             {isRas && (
@@ -384,112 +344,6 @@ const VpnProfileEditorPanel: React.FC<VpnProfileEditorModalProps & { lockType?: 
                   />
                   <span className="text-slate-600 dark:text-slate-400">分流模式(仅放行内网路由,不接管默认路由)</span>
                 </label>
-              </div>
-            )}
-
-            {/* OpenVPN specific */}
-            {isOpenVpn && (
-              <div className="space-y-3">
-                <div className="space-y-3">
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                      <div className="sm:col-span-2">
-                        <FieldLabel>
-                          服务器地址
-                        </FieldLabel>
-                        <Input
-                          type="text"
-                          value={formData.server || ''}
-                          onChange={(e) => setFormData({ ...formData, server: e.target.value })}
-                          placeholder="vpn.example.com 或 IP"
-                        />
-                      </div>
-                      <div>
-                        <FieldLabel>
-                          端口
-                        </FieldLabel>
-                        <Input
-                          type="number"
-                          value={formData.port || 1194}
-                          onChange={(e) => setFormData({ ...formData, port: Number(e.target.value) || 1194 })}
-                        />
-                      </div>
-                      <div>
-                        <FieldLabel>
-                          协议
-                        </FieldLabel>
-                        <Select
-                          value={formData.ovpnProto || 'udp'}
-                          onChange={(v) => setFormData({ ...formData, ovpnProto: v as 'udp' | 'tcp' })}
-                          className={inputCls}
-                          options={[
-                            { value: 'udp', label: 'UDP' },
-                            { value: 'tcp', label: 'TCP' },
-                          ]}
-                        />
-                      </div>
-                    </div>
-                    <div>
-                      <div className="flex items-center justify-between mb-1">
-                        <FieldLabel>
-                          服务器证书
-                        </FieldLabel>
-                        <button
-                          type="button"
-                          disabled={!formData.server || certFetching}
-                          onClick={() => void handleFetchCert()}
-                          className="px-2.5 py-1 rounded-lg text-xs font-medium border border-blue-300 dark:border-blue-800 text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-900/30 disabled:opacity-50 whitespace-nowrap"
-                        >
-                          {certFetching ? '获取中...' : '自动获取证书'}
-                        </button>
-                      </div>
-                      <textarea
-                        required
-                        rows={5}
-                        value={formData.ovpnCaText || ''}
-                        onChange={(e) => setFormData({ ...formData, ovpnCaText: e.target.value })}
-                        placeholder="点上方按钮自动获取,或粘贴服务器证书 PEM(-----BEGIN CERTIFICATE----- 开头)"
-                        className={`${inputCls} font-mono text-[11px]`}
-                      />
-                      {certMessage && (
-                        <p className={`mt-1 text-[11px] ${certMessage.ok ? 'text-emerald-600' : 'text-amber-600'}`}>
-                          {certMessage.text}
-                        </p>
-                      )}
-                    </div>
-                  </div>
-
-                <div className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/30">
-                  <label className="flex items-center gap-2.5 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={formData.authUserPass || false}
-                      onChange={(e) => setFormData({ ...formData, authUserPass: e.target.checked })}
-                      className="w-4 h-4 rounded text-blue-600 focus:ring"
-                    />
-                    <span className="text-slate-600 dark:text-slate-400">使用用户名密码认证</span>
-                  </label>
-                </div>
-                {formData.authUserPass && (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div>
-                      <FieldLabel>用户名</FieldLabel>
-                      <Input
-                        type="text"
-                        value={formData.username || ''}
-                        onChange={(e) => setFormData({ ...formData, username: e.target.value })}
-                      />
-                    </div>
-                    <div>
-                      <FieldLabel>密码</FieldLabel>
-                      <Input
-                        type="password"
-                        autoComplete="new-password"
-                        value={formData.password || ''}
-                        onChange={(e) => setFormData({ ...formData, password: e.target.value })}
-                      />
-                    </div>
-                  </div>
-                )}
               </div>
             )}
 

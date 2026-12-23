@@ -29,5 +29,12 @@ jobs:
       - name: Validate release evidence without publishing
         if: github.event_name == 'workflow_dispatch' && inputs.materials
         run: node scripts/release-check.cjs --github
-      # A local directory build, with no upload, signing credentials or publication.
-      - run: node scripts/dist-wrapper.js --dir --config.directories.output=release-ci --config.npmRebuild=false
+      # Inspect the same installer on the runner. No upload or publication.
+      - name: Build and inspect the Windows installer without publishing
+        if: github.event_name == 'workflow_dispatch' && inputs.materials
+        run: |
+          node scripts/dist-wrapper.js --win nsis --x64 --publish never --config.directories.output=release-ci --config.npmRebuild=false
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node scripts/verify-network-release.cjs release-ci BlueWingConnect-Setup.exe --require-notices
+      - if: github.event_name != 'workflow_dispatch' || !inputs.materials
+        run: node scripts/dist-wrapper.js --dir --config.directories.output=release-ci --config.npmRebuild=false

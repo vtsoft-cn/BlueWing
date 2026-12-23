@@ -22,7 +22,6 @@
 源码输入及 SHA-256 见 [release-inputs.json](scripts/release-inputs.json)，对应的构建配方、版本、复核及替换说明见[第三方材料记录](docs/review/component-sources.md)。Release 中的两份源码包与 `component-evidence.json` 可用同一版本的 `SHA256SUMS.txt` 和来源证明核对。
 
 - **Wintun 0.14.1** 的两份 amd64 DLL 字节一致，均匹配[官方压缩包](https://www.wintun.net/builds/wintun-0.14.1.zip)，签名为 WireGuard LLC。两处使用者均通过随包头文件中定义的接口调用，详见[预编译许可](LICENSES/upstream/Wintun-prebuilt.txt)。
-- **OpenVPN 2.7.8-I002** 与官方 MSI 中的 6 个运行文件一致。见 `bin/vpn/openvpn/license.txt` 和 [OpenVPN 许可](LICENSES/upstream/OpenVPN-COPYING.txt)。发行源码材料包括 OpenVPN、构建脚本、vcpkg、OpenSSL、LZO、LZ4 和 pkcs11-helper。微软运行库及完整构建覆盖范围仍需复核。
 - **OpenConnect 9.21.git.25.70d1e79** 与 [COPR 构建 10748288](https://copr.fedorainfracloud.org/coprs/dwmw2/openconnect/build/10748288/) 的 Fedora 44 版本一致。保留一份 [LGPL-2.1 原文](LICENSES/upstream/OpenConnect-LGPL-2.1.txt)。源 RPM、Fedora 的补丁、对应上游源码及 DLL 替换说明见材料记录。
 - **libcronet.dll** 来自 cronet-go/lib/windows_amd64 的 c10c03c318db，Chromium 150.0.7871.63。已定位对应构建脚本和 NaiveProxy 源码。Windows 工具版本见来源记录，自动收集的许可及声明见发行安装包 LICENSES/COMPONENT-NOTICES.txt。
 - **四份规则快照** 已与 MetaCubeX/meta-rules-dat 的 Git 对象逐一匹配，并已用固定源数据逐字节重建。国内域名对照名单的授权范围仍需核实。[仓库许可](https://github.com/MetaCubeX/meta-rules-dat/blob/4178770badecb1b349fbcd62c737e0d7a2079729/LICENSE)和原始数据的授权范围仍需分别核对。

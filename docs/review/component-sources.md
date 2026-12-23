@@ -16,17 +16,9 @@
 
 两个内核从 bin 加载运行库。OpenConnect 的 wintun.c 显式使用 LOAD_LIBRARY_SEARCH_APPLICATION_DIR，因此安装目录中须在 openconnect.exe 旁再放一份。两处共享同一来源、同一摘要。更换使用者或封装时需复核。
 
-## 2. OpenVPN 2.7.8-I002
+## 2. OpenVPN 桌面程序已移除
 
-使用 7-Zip 读取 [OpenVPN 官方 MSI](https://swupdate.openvpn.org/community/releases/OpenVPN-2.7.8-I002-amd64.msi)，检查签名、6 个运行文件和许可。固定 [openvpn-build](https://github.com/OpenVPN/openvpn-build/tree/420fa8333400114efa2bb272cc81c4c5b09c156f) 的 Windows 构建脚本、OpenVPN 子模块 dc1f569 和 vcpkg 子模块 4b308f5。归档包含各自补丁，依赖源码按配方内的 SHA-512 二次比对。
-
-| 文件或依赖 | 源码或复核依据 |
-| --- | --- |
-| openvpn.exe | ov-source.zip、ov-build.zip |
-| libcrypto、libssl、openssl.exe | OpenSSL 3.6.5，ov-vcpkg.zip 的 ports/openssl |
-| libpkcs11-helper | 1.31.0，ov-source.zip 的 contrib/vcpkg-ports/pkcs11-helper |
-| LZO、LZ4 | 2.10、1.10.0，ov-vcpkg.zip 的 ports/lzo 和 ports/lz4 |
-| vcruntime140.dll | 已核验原始 MSI 中的 14.29.30037.0 和微软签名。公开前需发行主体确认分发权。 |
+从本次修订起，发行文件不包含原有 OpenVPN 2.7.8-I002 目录、其 vcruntime140.dll 和配套工具，材料任务不再获取对应 MSI 或打包其源码。构建前和安装包检查都会拒绝这些遗留文件。旧版本及其分发条件不受此变更影响。sing-box 中独立的 Go 模块按内核依赖保留许可和源码。
 
 ## 3. OpenConnect 9.21.git.25.70d1e79
 

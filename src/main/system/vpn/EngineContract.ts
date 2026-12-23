@@ -7,7 +7,7 @@ export interface EngineNetworkInfo {
   dnsServers: string[];
   domainSuffixes: string[];
   ipv4?: string;
-  /** 引擎在 OS 路由表里装了内网路由(openvpn 因 --route-nopull 恒为 false) */
+  /** 引擎在 OS 路由表里装了内网路由 */
   installedOsRoutes: boolean;
 }
 

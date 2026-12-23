@@ -136,48 +136,6 @@ export function toNetworkCidr(ip: string, prefixLength: number): string | null {
   return `${octets.join('.')}/${prefixLength}`;
 }
 
-export interface ParsedPushReply {
-  routes: string[];
-  dnsServers: string[];
-  domainSuffixes: string[];
-  fullTunnel: boolean;
-}
-
-/**
- * 解析 OpenVPN 服务端 PUSH_REPLY(配合 --route-nopull 使用:引擎不落地任何路由,
- * 由本应用解析后经 sing-box 规则接管)。
- * 形如:PUSH: Received control message: 'PUSH_REPLY,route 10.1.2.0 255.255.255.0,dhcp-option DNS 10.1.2.53,...'
- */
-export function parseOpenVpnPushReply(pushBody: string): ParsedPushReply {
-  const result: ParsedPushReply = { routes: [], dnsServers: [], domainSuffixes: [], fullTunnel: false };
-  const tokens = pushBody.split(',');
-  for (const token of tokens) {
-    const t = token.trim();
-    if (t.startsWith('route ')) {
-      const segs = t.split(/\s+/);
-      const net = segs[1];
-      const mask = segs[2] || '255.255.255.255';
-      const prefix = maskToPrefixLength(mask);
-      if (!net || prefix < 0) continue;
-      const cidr = `${net}/${prefix}`;
-      if (['0.0.0.0/0', '0.0.0.0/1', '128.0.0.0/1'].includes(cidr)) {
-        result.fullTunnel = true;
-        continue;
-      }
-      if (!result.routes.includes(cidr)) result.routes.push(cidr);
-    } else if (t.startsWith('dhcp-option DNS ')) {
-      const ip = t.slice('dhcp-option DNS '.length).trim();
-      if (ip && !result.dnsServers.includes(ip)) result.dnsServers.push(ip);
-    } else if (t.startsWith('dhcp-option DOMAIN ')) {
-      const s = t.slice('dhcp-option DOMAIN '.length).trim().toLowerCase().replace(/^\.+/, '');
-      if (s && !result.domainSuffixes.includes(s)) result.domainSuffixes.push(s);
-    } else if (t.startsWith('redirect-gateway')) {
-      result.fullTunnel = true;
-    }
-  }
-  return result;
-}
-
 export class WindowsNetQuery {
   /** 执行 PS 脚本并收集原始输出;异常/超时以空串结算 */
   public static runPowerShell(script: string, timeoutMs: number): Promise<string> {

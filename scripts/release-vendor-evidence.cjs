@@ -164,8 +164,6 @@ function supplement(stage,scratch,offline) {
   const packages=rpmNotices(scratch,add);
   const chromiumBuild=chromium(add);
   for (const [archive,files] of Object.entries({
-    'openssl-ref.tar.gz':['LICENSE.txt'],'lz4.tar.gz':['lib/LICENSE'],'lzo.tar.gz':['COPYING'],
-    'pkcs11.tar.bz2':['COPYING','COPYING.BSD','COPYING.GPL'],
     'fed-gnutls-upstream.tar.xz':['COPYING.LESSERv2'],'leancrypto-upstream.tar.gz':['LICENSE','LICENSE.bsd','LICENSE.gplv2'],
     'gmp-src.xz':['COPYING.LESSERv3'],'cronet-patch.zip':['LICENSE'],
   })) for (const name of files) add(archive+' / '+name,member(input(archive),'*/'+name));

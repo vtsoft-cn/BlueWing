@@ -100,7 +100,10 @@
         "from": "bin",
         "to": "bin",
         "filter": [
-          "**/*"
+          "**/*",
+          "!vpn/openvpn/**/*",
+          "!**/openvpn.exe",
+          "!**/vcruntime140.dll"
         ]
       },
       {

@@ -9,6 +9,28 @@ const { reportingStatus } = require('./release-materials.cjs');
 const { credits, checkFedoraSources } = require('./release-vendor-evidence.cjs');
 const { valid, stateOK, protocols, checks } = require('./vpn-acceptance.cjs');
 
+test('OpenVPN is retired, including unpacked files left by a previous build', () => {
+  const fs = require('node:fs'), path = require('node:path');
+  const {checkDistribution} = require('./release-components.cjs');
+  assert.deepEqual(protocols,['ras','openconnect']);
+  assert.ok(!Object.values(require('./release-inputs.json').inputs).some(x=>x.group==='openvpnAndLibraries'));
+  const dir=fs.mkdtempSync(path.join(require('node:os').tmpdir(),'bw-bin-'));
+  try {
+    const sub=path.join(dir,'vpn');
+    fs.mkdirSync(sub);
+    fs.writeFileSync(path.join(sub,'openconnect.exe'),'fixture');
+    checkDistribution(dir);
+    for(const name of ['OpenVPN.exe','vcruntime140.DLL']) {
+      const file=path.join(sub,name);
+      fs.writeFileSync(file,'fixture');
+      assert.throws(()=>checkDistribution(dir),/legacy OpenVPN/);
+      fs.unlinkSync(file);
+    }
+    fs.mkdirSync(path.join(sub,'openvpn'));
+    assert.throws(()=>checkDistribution(dir),/legacy OpenVPN/);
+  } finally { fs.rmSync(dir,{recursive:true,force:true}); }
+});
+
 test('a public reporting endpoint can satisfy only the reporting requirement', () => {
   const materials = require('../PUBLIC_RELEASE_MATERIALS.json');
   const key = 'privateSecurityContactConfigured';

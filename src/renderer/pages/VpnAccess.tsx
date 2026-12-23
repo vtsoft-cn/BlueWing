@@ -1,3 +1,4 @@
+import { isRetiredVpnProfile } from '../../utils/vpnProfiles';
 import React, { useCallback, useEffect, useId, useRef, useState } from 'react';
 import {
   ArrowRight,
@@ -178,7 +179,7 @@ export const VpnAccess: React.FC<{
   const pendingAuthLookups = useRef(new Set<string>());
   const [detailTab, setDetailTab] = useState<'resources' | 'help'>('resources');
   const [addPickerOpen, setAddPickerOpen] = useState(false);
-  // ---- 协议引擎类档案(IKEv2/L2TP/SSTP/OpenVPN/WireGuard/…,与原生协议并列在同一列表) ----
+  // ---- 协议引擎类档案(IKEv2/L2TP/SSTP/WireGuard/…,与原生协议并列在同一列表) ----
   const [engineProfiles, setEngineProfiles] = useState<EngineVpnProfile[]>([]);
   const [engineRuntime, setEngineRuntime] = useState<VpnRuntimeInfo | null>(null);
   const [engineEditorFor, setEngineEditorFor] = useState<EngineVpnProfile | null | undefined>(undefined);
@@ -252,7 +253,7 @@ export const VpnAccess: React.FC<{
     label: ENGINE_LABELS[p.type] || p.type,
   }));
   const profiles = [
-    // 协议引擎类档案(IKEv2/L2TP/SSTP/OpenVPN/WireGuard/…)
+    // 协议引擎类档案(IKEv2/L2TP/SSTP/WireGuard/…)
     ...engineItems
       .filter((item) =>
         `${item.name} ${item.host} ${item.label}`.toLowerCase().includes(search.toLowerCase()))
@@ -279,6 +280,7 @@ export const VpnAccess: React.FC<{
       })),
   ];
   const selected = profiles.find((profile) => profile.id === selectedId);
+  const retired = selected?.engine && isRetiredVpnProfile(selected.engine);
   const selectedState =
     selected && !selected.engine && state.profileId === selected.id
       ? state.state
@@ -717,6 +719,7 @@ export const VpnAccess: React.FC<{
                       className="vpn-icon-button"
                       aria-label="编辑接入配置"
                       title="编辑接入配置"
+                      disabled={retired}
                       onClick={() => setEngineEditorFor(selected.engine)}
                     >
                       <Pencil size={17} />
@@ -724,6 +727,9 @@ export const VpnAccess: React.FC<{
                   </div>
                 </header>
                 <div className="vpn-connection-body">
+                  {retired && (
+                    <div className="vpn-notice" role="status">此版本已移除 OpenVPN 接入。原配置已保留，可在左侧列表中删除。</div>
+                  )}
                   {(engineStateFor(selected.engine.id)?.state === 'enabled') && (
                     <div className="vpn-notice" role="status">
                       {coreState === 'running' ? 'WireGuard 配置已启用，尚未验证对端握手。' : 'WireGuard 配置已启用，等待代理核心启动后生效。'}
@@ -736,6 +742,7 @@ export const VpnAccess: React.FC<{
                   )}
                   <div className="vpn-connect-actions">
                     {(() => {
+                      if (retired) return null;
                       const rt = engineStateFor(selected.engine.id);
                       const st = rt?.state || 'disconnected';
                       return ['connected', 'connecting', 'enabled'].includes(st) ? (
