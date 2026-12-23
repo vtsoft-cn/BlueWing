@@ -47,6 +47,35 @@ func TestDiagnosticModesNeverDiscloseBodiesHeadersOrURLCredentials(t *testing.T)
 type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestResourceHTTPTraceDoesNotBufferPayload(t *testing.T) {
+	Configure(context.Background(), Policy{}, func(string, string, []byte) (string, error) { return "", nil })
+	defer Configure(context.Background(), Policy{}, nil)
+	var events []map[string]any
+	SetDiagnostics(func(entry map[string]any) { events = append(events, entry) }, true)
+	defer SetDiagnostics(nil, false)
+	tr := Transport(roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader("private response"))}, nil
+	}))
+	req, _ := http.NewRequest("GET", "https://gateway.invalid/por/rclist.csp?sid=private", nil)
+	req.Header.Set("Cookie", "TWFID=private")
+	resp, err := tr.RoundTrip(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	saved, _ := resp.Body.(*capturedBody).snapshot()
+	if err != nil || string(data) != "private response" || saved != "" || len(events) != 1 {
+		t.Fatal("resource response was altered or retained")
+	}
+	entry := events[0]
+	if entry["stage"] != "/por/rclist.csp" || entry["status"] != 200 || entry["durationMs"] == nil ||
+		entry["responseBody"] != nil || entry["requestHeaders"] != nil || strings.Contains(entry["url"].(string), "private") {
+		t.Fatal("expected only safe HTTP metadata")
+	}
+}
+
 func TestTransportRetainsCallerDeadlineAndValues(t *testing.T) {
 	type key struct{}
 	ctx, cancel := context.WithTimeout(context.WithValue(context.Background(), key{}, "value"), 20*time.Millisecond)

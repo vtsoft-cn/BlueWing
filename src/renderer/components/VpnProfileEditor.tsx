@@ -897,7 +897,7 @@ export function VpnProfileEditor({
                       <option value="detail">连接诊断（请求路径、状态和耗时）</option>
                       <option value="full">扩展诊断（凭据和 HTTP 正文均脱敏）</option>
                     </select>
-                    <small>保存在本机独立文件，可在连接页面打开或清空。每个文件最多约 10 MB，保留一份轮换文件。</small>
+                    <small>{form.protocol === 'easyconnect' && '基础日志已包含资源请求状态、耗时、规则数和 DNS 统计。'}可在连接页面打开或清空本机日志。每个文件最多约 10 MB，保留一份轮换文件。</small>
                   </label>
                   {form.diagnosticMode === 'full' && <div className="vpn-notice danger" role="status"><p>
                     扩展诊断仅保留连接元数据，不记录密码、验证码、Cookie、令牌或 HTTP 正文。日志仍可能包含网关和网络信息，分享前请检查。

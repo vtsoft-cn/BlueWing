@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
-	"github.com/mythologyli/zju-connect/internal/bluewing"
 	"io"
 	"net"
 	"net/http"
@@ -12,6 +11,7 @@ import (
 	"time"
 
 	"github.com/mythologyli/zju-connect/client"
+	"github.com/mythologyli/zju-connect/internal/bluewing"
 	"github.com/mythologyli/zju-connect/internal/hook_func"
 	"github.com/mythologyli/zju-connect/log"
 	"inet.af/netaddr"
@@ -35,6 +35,7 @@ type AuthOptions struct {
 type ResourceOptions struct {
 	Fetch          bool
 	IncludeDomains bool
+	Report         func(ResourceReport)
 }
 
 type Options struct {
@@ -56,6 +57,7 @@ type Client struct {
 	testMultiLine     bool
 	parseResource     bool
 	useDomainResource bool
+	reportResources   func(ResourceReport)
 
 	httpClient        *http.Client
 	underlayDialer    client.UnderlayDialer
@@ -98,6 +100,7 @@ func NewClient(options Options) *Client {
 		testMultiLine:     options.TestMultiLine,
 		parseResource:     options.Resources.Fetch,
 		useDomainResource: options.Resources.IncludeDomains,
+		reportResources:   options.Resources.Report,
 		httpClient:        &http.Client{Timeout: easyConnectHTTPTimeout},
 		underlayDialer:    options.UnderlayDialer,
 		tlsKeyLogWriter:   options.TLSKeyLogWriter,
@@ -179,7 +182,8 @@ func (c *Client) DNSServer() (string, error) {
 }
 
 func (c *Client) DNSServers() ([]string, error) {
-	if len(c.dnsServers) == 0 {
+	// A successfully parsed IP-only policy has no DNS servers.
+	if c.dnsServers == nil {
 		return nil, errors.New("DNS servers not available")
 	}
 	return append([]string(nil), c.dnsServers...), nil
@@ -239,21 +243,8 @@ func (c *Client) Setup() error {
 
 	// Then we get the resources from server
 	if c.parseResource {
-		resources, err := c.requestResources()
-		if err != nil {
-			log.Printf("Error occurred while requesting resources: %v", err)
-			if bluewing.Enabled() {
-				return errors.New("RESOURCE_SCHEMA_UNSUPPORTED")
-			}
-		} else {
-			// Parse the resources
-			err = c.parseResources(resources)
-			if err != nil {
-				log.Printf("Error occurred while parsing resources: %v", err)
-				if bluewing.Enabled() {
-					return errors.New("RESOURCE_SCHEMA_UNSUPPORTED")
-				}
-			}
+		if err := c.loadResources(); err != nil {
+			return err
 		}
 	}
 
@@ -296,8 +287,8 @@ func (c *Client) setHTTPTransport(tlsConfig *tls.Config) {
 	if bluewing.Enabled() {
 		tlsConfig = bluewing.TLS(c.server)
 	}
-	if transport, ok := c.httpClient.Transport.(*http.Transport); ok {
-		transport.CloseIdleConnections()
+	if c.httpClient.Transport != nil {
+		c.httpClient.CloseIdleConnections()
 	}
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.DialContext = c.dialContext
@@ -306,7 +297,7 @@ func (c *Client) setHTTPTransport(tlsConfig *tls.Config) {
 		transport.TLSClientConfig.KeyLogWriter = c.tlsKeyLogWriter
 	}
 	transport.ResponseHeaderTimeout = easyConnectResponseHeaderTimeout
-	c.httpClient.Transport = transport
+	c.httpClient.Transport = bluewing.Transport(transport)
 }
 
 func (c *Client) dialContext(ctx context.Context, network, address string) (net.Conn, error) {

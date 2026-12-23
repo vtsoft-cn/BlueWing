@@ -11,6 +11,17 @@ import (
 
 var ErrResourceNotFound = errors.New("resource not found")
 
+const MaxResourceTargets = 4096
+
+// ResourceError crosses the desktop IPC boundary. Reasons must contain only
+// local descriptions, counters and field names, never raw gateway data.
+type ResourceError struct {
+	Code, Stage, Reason string
+	ServerCode          string
+}
+
+func (e *ResourceError) Error() string { return e.Reason }
+
 type DialContextFunc func(context.Context, string, string) (net.Conn, error)
 
 // UnderlayDialer provides network connections used to reach the VPN server.

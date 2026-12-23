@@ -37,7 +37,7 @@ import (
 const protocolVersion = 1
 const maxFrame = 4 * 1024 * 1024
 
-var buildRevision = "5d7f5b11fcf231f72a0ec0d888bf0f2eadcce1da+bluewing.17"
+var buildRevision = "5d7f5b11fcf231f72a0ec0d888bf0f2eadcce1da+bluewing.18"
 
 type target struct {
 	GuardOnly       bool     `json:"guardOnly,omitempty"`
@@ -221,6 +221,10 @@ func (c *controller) stop() {
 }
 func normalizeHost(h string) string { return strings.ToLower(strings.TrimSuffix(h, ".")) }
 func safeCode(err error) string {
+	var resource *client.ResourceError
+	if errors.As(err, &resource) {
+		return resource.Code
+	}
 	text := strings.ToLower(err.Error())
 	if strings.Contains(text, "75500503") {
 		return "ATRUST_TRUSTED_ENDPOINT_REQUIRED"
@@ -287,7 +291,17 @@ func (c *controller) setup(s *session, password, sessionData string) (res resour
 		s.lifeMu.Unlock()
 		err = sc.Setup(s.ctx)
 	case "easyconnect":
-		ec := easy.NewClient(easy.Options{Server: net.JoinHostPort(s.p.Gateway.Host, strconv.Itoa(s.p.Gateway.Port)), Auth: easy.AuthOptions{Username: s.p.Username, Password: password}, Resources: easy.ResourceOptions{Fetch: true, IncludeDomains: true}, UnderlayDialer: s.dialer})
+		ec := easy.NewClient(easy.Options{
+			Server:         net.JoinHostPort(s.p.Gateway.Host, strconv.Itoa(s.p.Gateway.Port)),
+			Auth:           easy.AuthOptions{Username: s.p.Username, Password: password},
+			UnderlayDialer: s.dialer,
+			Resources: easy.ResourceOptions{
+				Fetch: true, IncludeDomains: true,
+				Report: func(report easy.ResourceReport) {
+					c.emit(event{Type: "resourceReport", Generation: s.gen, ProfileID: s.p.ID, Data: report})
+				},
+			},
+		})
 		s.lifeMu.Lock()
 		s.c = ec
 		s.closeClient = ec.Close
@@ -459,6 +473,14 @@ func (c *controller) configureDiagnostics(s *session) {
 	bridge.SetDiagnostics(trace, s.p.DiagnosticMode == "full")
 }
 func failureDetail(err error) map[string]any {
+	var resource *client.ResourceError
+	if errors.As(err, &resource) {
+		detail := map[string]any{"stage": resource.Stage, "message": resource.Reason}
+		if resource.ServerCode != "" {
+			detail["serverCode"] = resource.ServerCode
+		}
+		return detail
+	}
 	message := err.Error()
 	stage := "connection-setup"
 	if i := strings.Index(message, " failed"); i > 0 {
@@ -516,18 +538,18 @@ func extractResources(v client.Client) (resources, error) {
 	if err != nil {
 		return res, err
 	}
-	for _, r := range ips {
+	for i, r := range ips {
 		first, ok := netip.AddrFromSlice(r.IPMin)
 		if !ok {
-			return res, errors.New("RESOURCE_SCHEMA_UNSUPPORTED")
+			return res, &client.ResourceError{Code: "RESOURCE_RULE_INVALID", Stage: "resource-convert", Reason: fmt.Sprintf("invalid IP range start at rule %d", i+1)}
 		}
 		last, ok := netip.AddrFromSlice(r.IPMax)
 		if !ok {
-			return res, errors.New("RESOURCE_SCHEMA_UNSUPPORTED")
+			return res, &client.ResourceError{Code: "RESOURCE_RULE_INVALID", Stage: "resource-convert", Reason: fmt.Sprintf("invalid IP range end at rule %d", i+1)}
 		}
 		cidrs, err := rangeCIDRs(first.Unmap(), last.Unmap())
 		if err != nil {
-			return res, err
+			return res, &client.ResourceError{Code: "RESOURCE_RULE_INVALID", Stage: "resource-convert", Reason: fmt.Sprintf("IP rule %d: %s", i+1, err)}
 		}
 		res.Targets = append(res.Targets, resourceTarget(nil, cidrs, r.PortMin, r.PortMax, r.Protocol)...)
 	}
@@ -563,8 +585,8 @@ func extractResources(v client.Client) (resources, error) {
 			res.DNSServers = append(res.DNSServers, ip)
 		}
 	}
-	if len(res.Targets) > 4096 {
-		return res, errors.New("RESOURCE_SCHEMA_UNSUPPORTED")
+	if len(res.Targets) > client.MaxResourceTargets {
+		return res, &client.ResourceError{Code: "RESOURCE_LIMIT_EXCEEDED", Stage: "resource-convert", Reason: fmt.Sprintf("%d rules exceed the %d target limit", len(res.Targets), client.MaxResourceTargets)}
 	}
 	return res, nil
 }

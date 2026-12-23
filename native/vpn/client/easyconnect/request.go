@@ -11,7 +11,6 @@ import (
 	"encoding/xml"
 	"errors"
 	"fmt"
-	"github.com/mythologyli/zju-connect/internal/bluewing"
 	"io"
 	"math/big"
 	"net"
@@ -25,6 +24,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mythologyli/zju-connect/internal/bluewing"
 	"github.com/mythologyli/zju-connect/log"
 	"github.com/pquerna/otp/totp"
 	utls "github.com/refraction-networking/utls"
@@ -34,6 +34,28 @@ var errSMSRequired = errors.New("SMS code required")
 var errTOTPRequired = errors.New("TOTP required")
 var errCertRequired = errors.New("cert required")
 var errNotFound = errors.New("not found")
+
+// Authentication XML can include a session identifier, challenge and phone
+// number even on failure. Only a numeric gateway code may reach diagnostics.
+func gatewayRejection(stage string, body []byte) error {
+	if code := gatewayErrorCode(body); code != "" {
+		return fmt.Errorf("%s failed with code %s", stage, code)
+	}
+	return fmt.Errorf("%s failed", stage)
+}
+
+func gatewayErrorCode(body []byte) string {
+	var reply struct {
+		Code string `xml:"ErrorCode"`
+	}
+	if xml.Unmarshal(body, &reply) == nil {
+		code := strings.TrimSpace(reply.Code)
+		if _, err := strconv.ParseUint(code, 10, 32); err == nil && len(code) <= 10 {
+			return code
+		}
+	}
+	return ""
+}
 
 func (c *Client) requestTwfID(graphCodeFile string) error {
 	err := c.loginAuthAndPsw(graphCodeFile)
@@ -86,15 +108,12 @@ func (c *Client) loginAuthAndPsw(graphCodeFile string) error {
 		return err
 	}
 
-	log.DebugPrintln("Response:", buf.String())
-
 	vpnMatch := regexp.MustCompile(`<VPNVERSION>(.*)</VPNVERSION>`).FindSubmatch(buf.Bytes())
 	if vpnMatch != nil {
 		log.Printf("VPN server version: %s", string(vpnMatch[1]))
 	}
 
 	c.twfID = string(regexp.MustCompile(`<TwfID>(.*)</TwfID>`).FindSubmatch(buf.Bytes())[1])
-	log.Printf("TWFID: %s", c.twfID)
 
 	rsaKey := string(regexp.MustCompile(`<RSA_ENCRYPT_KEY>(.*)</RSA_ENCRYPT_KEY>`).FindSubmatch(buf.Bytes())[1])
 	log.Printf("RSA key: %s", rsaKey)
@@ -114,7 +133,6 @@ func (c *Client) loginAuthAndPsw(graphCodeFile string) error {
 	password := c.password
 	if csrfMatch != nil {
 		csrfCode = string(csrfMatch[1])
-		log.Printf("CSRF Code: %s", csrfCode)
 		password += "_" + csrfCode
 	} else {
 		log.Printf("Warning: No CSRF rand code")
@@ -240,17 +258,16 @@ func (c *Client) loginAuthAndPsw(graphCodeFile string) error {
 	if strings.Contains(buf.String(), "<NextAuth>-1</NextAuth>") || !strings.Contains(buf.String(), "<NextAuth>") {
 		log.Print("No NextAuth found")
 	} else {
-		return errors.New("Not implemented auth: " + buf.String())
+		return gatewayRejection("AUTH_METHOD_UNSUPPORTED", buf.Bytes())
 	}
 
 	if !strings.Contains(buf.String(), "<Result>1</Result>") {
-		return errors.New("Login failed: " + buf.String())
+		return gatewayRejection("Login", buf.Bytes())
 	}
 
 	twfIDMatch := regexp.MustCompile(`<TwfID>(.*)</TwfID>`).FindSubmatch(buf.Bytes())
 	if twfIDMatch != nil {
 		c.twfID = string(twfIDMatch[1])
-		log.Printf("Update TWFID: %s", c.twfID)
 	}
 
 	log.Printf("TWFID has been authorized")
@@ -286,10 +303,8 @@ func (c *Client) loginSMS() error {
 		_ = Body.Close()
 	}(resp.Body)
 
-	log.DebugPrintf("SMS request response: %s", buf.String())
-
 	if !strings.Contains(buf.String(), "验证码已发送到您的手机") && !strings.Contains(buf.String(), "请输入验证码：") && !strings.Contains(buf.String(), "<USER_PHONE>") {
-		return errors.New("unexpected SMS response: " + buf.String())
+		return gatewayRejection("SMS request", buf.Bytes())
 	}
 
 	log.Printf("SMS code is sent or still valid")
@@ -327,17 +342,14 @@ func (c *Client) loginSMS() error {
 		_ = Body.Close()
 	}(resp.Body)
 
-	log.DebugPrintf("SMS verification response: %s", buf.String())
-
 	if !strings.Contains(buf.String(), "Auth sms suc") && !strings.Contains(buf.String(), "欢迎访问") {
 		debug.PrintStack()
-		return errors.New("SMS code verification failed: " + buf.String())
+		return gatewayRejection("SMS verification", buf.Bytes())
 	}
 
 	twfIDMatch := regexp.MustCompile(`<TwfID>(.*)</TwfID>`).FindSubmatch(buf.Bytes())
 	if twfIDMatch != nil {
 		c.twfID = string(twfIDMatch[1])
-		log.Printf("Update TWFID: %s", c.twfID)
 	}
 	log.Print("SMS code verification success")
 
@@ -387,7 +399,7 @@ func (c *Client) loginTOTP() error {
 
 	if !strings.Contains(buf.String(), "Totp auth succ") {
 		debug.PrintStack()
-		return errors.New("TOTP verification failed: " + buf.String())
+		return gatewayRejection("TOTP verification", buf.Bytes())
 	}
 
 	c.twfID = string(regexp.MustCompile(`<TwfID>(.*)</TwfID>`).FindSubmatch(buf.Bytes())[1])
@@ -463,13 +475,12 @@ func (c *Client) loginCert() error {
 		strings.Contains(response, "Auth cert suc")
 	if !certSuccess {
 		debug.PrintStack()
-		return errors.New("Cert verification failed: " + response)
+		return gatewayRejection("Cert verification", buf.Bytes())
 	}
 
 	twfIDMatch := regexp.MustCompile(`<TwfID>(.*)</TwfID>`).FindSubmatch(buf.Bytes())
 	if twfIDMatch != nil {
 		c.twfID = string(twfIDMatch[1])
-		log.Printf("Update TWFID: %s", c.twfID)
 	}
 
 	if strings.Contains(response, "<pwpErrorCode>16</pwpErrorCode>") {
@@ -566,33 +577,6 @@ func (c *Client) requestUpdateSession(ctx context.Context) error {
 	return nil
 }
 
-func (c *Client) requestResources() (string, error) {
-	addr := "https://" + c.server + "/por/rclist.csp"
-	log.Printf("Request: %s", addr)
-
-	req, err := http.NewRequestWithContext(c.lifecycleCtx, http.MethodGet, addr, nil)
-	if err != nil {
-		return "", err
-	}
-	req.Header.Set("Cookie", "TWFID="+c.twfID)
-
-	resp, err := c.httpClient.Do(req)
-	if err != nil {
-		return "", err
-	}
-
-	var buf bytes.Buffer
-	_, err = io.Copy(&buf, resp.Body)
-	if err != nil {
-		return "", err
-	}
-	defer func(Body io.ReadCloser) {
-		_ = Body.Close()
-	}(resp.Body)
-
-	return buf.String(), nil
-}
-
 func (c *Client) requestToken() error {
 	ctx, cancel := c.rawRequestContext()
 	defer cancel()
@@ -635,7 +619,6 @@ func (c *Client) requestToken() error {
 	}
 
 	sessionID := hex.EncodeToString(conn.HandshakeState.ServerHello.SessionId)
-	log.Printf("Server session ID: %s", sessionID)
 
 	buf := make([]byte, 8)
 	n, err := conn.Read(buf)
@@ -644,8 +627,6 @@ func (c *Client) requestToken() error {
 	}
 
 	c.token = (*[48]byte)([]byte(sessionID[:31] + "\x00" + c.twfID))
-
-	log.Printf("Token: %s", hex.EncodeToString(c.token[:]))
 
 	return nil
 }

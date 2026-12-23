@@ -30,8 +30,28 @@ export class VpnDiagnostics {
   input(id: string, kind: 'password' | 'verification-code', value: string) {
     if (this.modes.get(id) === 'full') this.write(id, { event: 'submitted-input', kind, redacted: true });
   }
-  trace(id: string, detail: unknown) {
-    if (['detail', 'full'].includes(this.modes.get(id) || '')) this.write(id, { event: 'native-trace', detail });
+  trace(id: string, detail: unknown, generation?: number) {
+    if (['detail', 'full'].includes(this.modes.get(id) || '')) this.write(id, { event: 'native-trace', generation, detail });
+  }
+  /** Resource counters are safe and useful even when HTTP tracing is off. */
+  resourceReport(id: string, generation: number, data: Record<string, unknown>) {
+    const summary: Record<string, unknown> = {};
+    for (const key of ['httpStatus', 'responseBytes', 'fetchMs', 'parseMs', 'records', 'skippedTypes',
+      'duplicates', 'ipRules', 'domainRules', 'dnsServers', 'hosts', 'invalidDns']) {
+      const value = data[key];
+      if (typeof value === 'number' && Number.isSafeInteger(value) && value >= 0) summary[key] = value;
+    }
+    for (const key of ['parsed', 'dnsPresent']) {
+      if (typeof data[key] === 'boolean') summary[key] = data[key];
+    }
+    if (typeof data.format === 'string' && ['resource', 'resources', 'rcs', 'response', 'html', 'auth'].includes(data.format)) {
+      summary.format = data.format;
+    }
+    if (typeof data.contentType === 'string' && ['application/xml', 'text/xml', 'text/html', 'text/plain',
+      'application/json', 'application/octet-stream', 'other'].includes(data.contentType)) {
+      summary.contentType = data.contentType;
+    }
+    this.write(id, { event: 'resource-report', generation, ...summary });
   }
   write(id: string, detail: Record<string, unknown>) {
     try {

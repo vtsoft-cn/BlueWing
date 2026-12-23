@@ -1495,6 +1495,37 @@ test('Every diagnostic mode redacts submitted input, and clear removes rotated l
   assert.throws(() => validateProfile({ ...sample(), diagnosticMode: 'unknown' }), /诊断/);
 });
 
+test('EasyConnect basic diagnostics record only resource counters for the current attempt', async t => {
+  const dir = temp(t), repo = new ProfileRepository(dir), core = new FakeCore();
+  const p = repo.save({ ...sample(), diagnosticMode: 'off' });
+  const manager = new CorporateVpnManager(repo, new CorporatePolicy(dir), new CredentialVault(dir, unavailable), core as unknown as VpnCoreProcess,
+    { running: () => true, pid: () => 1, settings: () => ({ mixedPort: 12345 }) });
+  t.after(() => manager.dispose());
+  manager.publicCoreStarted(await manager.prepareRuntime());
+  await manager.connect(p.id, 'fixture-password');
+  const generation = manager.snapshot().state.generation;
+  const emit = (gen: number, data: unknown) =>
+    core.emit('event', { v: 1, type: 'resourceReport', profileId: p.id, generation: gen, data });
+  emit(generation - 1, { httpStatus: 418 });
+  emit(generation, { httpStatus: 200, contentType: 'text/xml', fetchMs: 71, parseMs: 2, responseBytes: 211, parsed: false, format: 'resource',
+    dnsPresent: false, dnsServers: 0, ipRules: 1, records: 2, hosts: 'internal.invalid', extra: '<TwfID>hidden</TwfID>' });
+  const detail = { stage: 'resource-rules', message: 'Rc #2: missing port' };
+  core.emit('event', { v: 1, type: 'error', code: 'RESOURCE_RULE_INVALID', profileId: p.id, generation, data: detail });
+  const log = fs.readFileSync(manager.diagnosticFile(p.id), 'utf8');
+  const reports = log.trim().split('\n').map(line => JSON.parse(line)).filter(e => e.event === 'resource-report');
+  assert.equal(reports.length, 1);
+  assert.equal(reports[0].generation, generation);
+  assert.equal(reports[0].httpStatus, 200);
+  assert.equal(reports[0].contentType, 'text/xml');
+  assert.equal(reports[0].fetchMs, 71);
+  assert.equal(reports[0].dnsPresent, false);
+  assert.equal(reports[0].parsed, false);
+  assert.match(log, /RESOURCE_RULE_INVALID/);
+  assert.match(log, /Rc #2: missing port/);
+  assert.doesNotMatch(log, /fixture-password|internal\.invalid|TwfID|hidden/);
+  assert.equal(manager.snapshot().state.errorDetail?.stage, 'resource-rules');
+});
+
 test('VPN diagnostics correlate the active generation and preserve original trusted-endpoint failures', async t => {
   const dir = temp(t), repo = new ProfileRepository(dir), core = new FakeCore();
   const p = repo.save({ ...sample(), protocol: 'atrust', diagnosticMode: 'full', loginDomain: 'custom', authName: '示例认证' });

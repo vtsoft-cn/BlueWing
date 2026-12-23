@@ -77,6 +77,13 @@ const errorLabels: Record<string, string> = {
   TLS_UNTRUSTED:
     '网关证书不受信任或名称不匹配。请在高级选项中配置 CA，或核对服务器证书。',
   AUTH_OR_TUNNEL_FAILED: '认证或隧道建立失败，请核对账号、认证方式和网关要求。',
+  RESOURCE_FETCH_FAILED: '获取企业资源清单失败。请在错误详情中查看请求或读取失败的原因。',
+  RESOURCE_HTTP_ERROR: '网关未正常返回企业资源清单。请查看错误详情中的 HTTP 状态码。',
+  RESOURCE_RESPONSE_INVALID: '网关返回的内容不是完整的企业资源清单。请查看错误详情和资源日志。',
+  RESOURCE_SCHEMA_UNSUPPORTED: '暂时无法识别网关下发的资源格式。请查看错误详情中的字段说明。',
+  RESOURCE_RULE_INVALID: '网关下发的分流规则有误，已停止应用。请查看错误详情中的规则位置。',
+  RESOURCE_LIMIT_EXCEEDED: '网关下发的资源超出处理上限。请查看错误详情中的具体限制。',
+  RESOURCE_EMPTY: '网关没有下发可用的分流规则或静态域名映射，请确认账号的资源授权。',
   ATRUST_TRUSTED_ENDPOINT_REQUIRED: '网关要求可信终端，当前接入未通过终端识别（75500503）。这一步发生在密码认证之后；请使用官方 aTrust 客户端完成接入，当前协议暂不兼容此网关要求。',
   GATEWAY_UNREACHABLE: '无法连接网关，请检查服务器地址、端口和物理网络。',
   AUTH_TIMEOUT: '认证等待超时，请重新连接。',

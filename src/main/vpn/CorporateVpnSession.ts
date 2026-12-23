@@ -598,7 +598,9 @@ export class CorporateVpnSession extends EventEmitter {
       return;
     if (this.disposing || ['idle', 'failed', 'reconnect_wait', 'stopping'].includes(this.state.state)) return;
     if (e.type === 'diagnostic') {
-      if (e.data && typeof e.data === 'object') this.diagnostics.trace(e.profileId!, e.data);
+      if (e.data && typeof e.data === 'object') this.diagnostics.trace(e.profileId!, e.data, e.generation);
+    } else if (e.type === 'resourceReport') {
+      if (e.data && typeof e.data === 'object') this.diagnostics.resourceReport(e.profileId!, e.generation, e.data);
     } else if (e.type === 'privateRouteObserved') {
       if (!['connected', 'applying_policy'].includes(this.state.state)) return;
       try {

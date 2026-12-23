@@ -13,15 +13,22 @@ const diagnosticBodyLimit = 256 * 1024
 // Capture only bytes consumed by the real HTTP exchange; never eagerly read a streaming body.
 type capturedBody struct {
 	io.ReadCloser
-	mu        sync.Mutex
-	data      []byte
-	truncated bool
-	finish    func()
-	once      sync.Once
+	mu           sync.Mutex
+	data         []byte
+	truncated    bool
+	metadataOnly bool
+	finish       func()
+	once         sync.Once
 }
 
 func (b *capturedBody) Read(p []byte) (int, error) {
 	n, err := b.ReadCloser.Read(p)
+	if b.metadataOnly {
+		if err != nil && b.finish != nil {
+			b.once.Do(b.finish)
+		}
+		return n, err
+	}
 	b.mu.Lock()
 	remaining := diagnosticBodyLimit - len(b.data)
 	if n > remaining {
@@ -94,7 +101,7 @@ func (t contextTransport) roundTrip(r *http.Request) (*http.Response, error) {
 		emit()
 		return resp, nil
 	}
-	body := &capturedBody{ReadCloser: resp.Body}
+	body := &capturedBody{ReadCloser: resp.Body, metadataOnly: !t.full}
 	body.finish = func() {
 		cleanup()
 		if t.full {

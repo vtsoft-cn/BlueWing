@@ -17,6 +17,46 @@ import (
 	"github.com/mythologyli/zju-connect/resolve"
 )
 
+type staticResourceClient struct {
+	client.Client
+	ips []client.IPResource
+}
+
+func (f staticResourceClient) IPResources() ([]client.IPResource, error) { return f.ips, nil }
+func (staticResourceClient) DomainResources() (client.DomainResources, error) {
+	return client.DomainResources{}, nil
+}
+func (staticResourceClient) DNSResource() (map[string][]net.IP, error) {
+	return map[string][]net.IP{"app.example": {net.ParseIP("10.8.0.2")}}, nil
+}
+func (staticResourceClient) DNSServers() ([]string, error) { return nil, nil }
+
+func TestResourcePolicyWithoutDNSServer(t *testing.T) {
+	f := staticResourceClient{ips: []client.IPResource{{
+		IPMin: net.ParseIP("10.8.0.0"), IPMax: net.ParseIP("10.8.0.255"),
+		PortMin: 443, PortMax: 443, Protocol: "tcp",
+	}}}
+	res, err := extractResources(f)
+	if err != nil || res.DNSServers == nil || len(res.DNSServers) != 0 {
+		t.Fatalf("IP-only policy failed: %+v %v", res, err)
+	}
+	s := session{resources: res}
+	if !s.allowed("10.8.0.2", 443, "tcp") || s.allowed("10.8.0.2", 80, "tcp") || s.allowed("10.8.0.2", 443, "udp") {
+		t.Fatal("port/protocol scope changed")
+	}
+	if ip, err := s.lookup(t.Context(), "app.example"); err != nil || ip.String() != "10.8.0.2" {
+		t.Fatalf("static lookup failed: %v %v", ip, err)
+	}
+	if _, err := s.lookup(t.Context(), "missing.example"); err == nil || err.Error() != "CORPORATE_DNS_FAILED" {
+		t.Fatal("missing corporate DNS must not fall back to public DNS")
+	}
+	f.ips[0].IPMax = nil
+	_, err = extractResources(f)
+	if err == nil || safeCode(err) != "RESOURCE_RULE_INVALID" || failureDetail(err)["stage"] != "resource-convert" {
+		t.Fatalf("unexpected conversion error: %v", err)
+	}
+}
+
 func TestATrustGatewayResolvesOnlySupportedPublishedDomains(t *testing.T) {
 	s := session{
 		p: profile{Protocol: "atrust"},

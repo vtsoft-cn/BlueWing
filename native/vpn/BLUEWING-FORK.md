@@ -8,7 +8,17 @@ Build with Go 1.26.10: from the BlueWing root run `npm run build:vpn-core` (`GO_
 
 Control transport: newline-delimited JSON v1 on inherited stdin/stdout; hello must precede commands. Supported commands: configure, discoverAuth, connect, respond, setProbe, disconnect, shutdown. Passwords/session data travel only in the inherited pipe, not argv. stdout contains machine events; raw upstream logs and stderr are never forwarded into application logs. stdin EOF closes owned resources.
 
-Optional diagnostic events capture HTTP authentication metadata, or original headers/bodies in explicit full mode. The host's per-profile full diagnostics can intentionally record submitted plaintext passwords/verification codes and session cookies in separate local rotated files; it is disabled by default and reset on profile export/import. Raw upstream debug output remains disabled so application payload dumps cannot corrupt NDJSON. A trusted-endpoint rejection (75500503) retains its original server message and is not treated as a wrong password. This does not implement official aTrust endpoint attestation or solve gateways requiring the official client. See BlueWing's docs/design/atrust-diagnostics-and-upstream-review.md for gateway findings and upstream issue verification.
+Optional HTTP diagnostics record request paths, status and timing. Both detailed modes omit headers, bodies and submitted credentials. Raw upstream debug output remains disabled. A trusted-endpoint rejection (75500503) retains its original server message. See BlueWing's docs/design/atrust-diagnostics-and-upstream-review.md for gateway findings.
+
+### EasyConnect resource diagnostics
+
+For each resource request, the core emits a `resourceReport` event. In the per-profile log, match `resource-report` to `connection-error` or `connection-ready` by generation and timestamp. This summary is available even with optional HTTP diagnostics disabled. It contains counts and timings only, with no resource addresses or XML.
+
+- `resource-fetch` covers transport failures, redirects, HTTP errors and the 8 MiB response limit.
+- `resource-xml` distinguishes an empty, malformed or unexpected response from an unsupported XML layout. Resource and Rcs elements accept namespace prefixes, mixed case and attribute or child fields.
+- `resource-rules` checks port and host associations and deduplicates before enforcing the 4096-target limit. A malformed network rule aborts the new snapshot. Unsupported application types are counted separately.
+- `resource-dns` checks static mappings and server limits. Missing or unusable DNS servers leave IP rules and static mappings available. Unresolved corporate names still fail within the VPN.
+- `resource-convert` covers route conversion. A successful parse alone does not establish a tunnel.
 
 Optional smart private routing reuses the physical underlay first and attempts
 the active VPN only for an actual RFC1918 TCP target that was not reachable
