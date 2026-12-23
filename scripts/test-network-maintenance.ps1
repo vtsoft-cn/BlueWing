@@ -1,7 +1,10 @@
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\..\build\network-maintenance.ps1" -LibraryOnly
 function Assert($Condition, $Message) { if (-not $Condition) { throw $Message } }
-$dir = Join-Path $env:TEMP ('BlueWing-maintenance-test-' + [Guid]::NewGuid().ToString('N'))
+# Hosted Windows runners can supply an 8.3 TEMP path. Expand it before
+# constructing the mock executable paths, as the maintenance code does.
+$tempRoot = [IO.Path]::GetFullPath($env:TEMP).TrimEnd('\')
+$dir = Join-Path $tempRoot ('BlueWing-maintenance-test-' + [Guid]::NewGuid().ToString('N'))
 $null = New-Item -ItemType Directory -Path $dir
 try {
     $file = Join-Path $dir 'proxy_ownership.json'
@@ -33,6 +36,6 @@ try {
     Write-Output 'PASS: exact paths, unrelated processes, shutdown order, failure retention and retry'
 } finally {
     $absolute = [IO.Path]::GetFullPath($dir)
-    if (-not $absolute.StartsWith([IO.Path]::GetFullPath($env:TEMP) + '\', [StringComparison]::OrdinalIgnoreCase)) { throw 'Unsafe test cleanup' }
+    if ([IO.Path]::GetDirectoryName($absolute) -ne $tempRoot -or [IO.Path]::GetFileName($absolute) -notmatch '^BlueWing-maintenance-test-[a-fA-F0-9]{32}$') { throw 'Unsafe test cleanup' }
     Remove-Item -LiteralPath $absolute -Recurse -Force
 }
