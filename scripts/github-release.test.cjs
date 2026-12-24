@@ -132,6 +132,7 @@ function fixture() {
       getCommit: async () => ({data: {sha}}),
       createRelease: async params => {
         assert.equal(params.draft, true);
+        assert.equal(params.name, params.tag_name);
         calls.push('draft');
         return {data: {id: 1, ...params}};
       },
@@ -210,6 +211,7 @@ test('complete evidence allows publish only after upload, with RC marked as prer
   for (const tag of ['v1.2.3', 'v1.2.3-rc.1']) {
     const {options, calls} = fixture();
     const result = await createRelease({...options, tag});
+    assert.equal(result.name, tag);
     assert.equal(result.prerelease, tag.includes('-'));
     assert.doesNotMatch(result.body, /<!--|待审核|https?:/);
     assert.deepEqual(calls, ['draft', ...options.assets, 'publish']);

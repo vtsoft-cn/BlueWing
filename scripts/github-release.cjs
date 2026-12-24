@@ -117,7 +117,6 @@ async function createRelease({ api, find, repo, tag, sha, pending, assets, read,
   const version = versionFromTag(tag);
   const prerelease = version.includes('-');
   const marker = `<!-- bluewing-release:${sha} -->`;
-  const title = `BlueWing Connect ${tag}`;
   const checkTag = async () => {
     const { data } = await api.getCommit({ ...repo, ref: 'refs/tags/' + tag });
     assert.equal(data.sha, sha, 'Release tag no longer points at the tested commit');
@@ -135,7 +134,7 @@ async function createRelease({ api, find, repo, tag, sha, pending, assets, read,
     body,
   ].filter(Boolean).join('\n\n');
   const draft = existing || (await api.createRelease({
-    ...repo, tag_name: tag, target_commitish: sha, name: title, body: draftBody, draft: true, prerelease,
+    ...repo, tag_name: tag, target_commitish: sha, name: tag, body: draftBody, draft: true, prerelease,
   })).data;
   const ref = { ...repo, release_id: draft.id };
   const previous = draft.assets || [];
@@ -153,7 +152,7 @@ async function createRelease({ api, find, repo, tag, sha, pending, assets, read,
   }
   await checkTag();
   if (pending.length) return draft;
-  return (await api.updateRelease({ ...ref, draft: false, prerelease, body, name: title })).data;
+  return (await api.updateRelease({ ...ref, draft: false, prerelease, body, name: tag })).data;
 }
 
 async function upload({ github, context, core }) {
