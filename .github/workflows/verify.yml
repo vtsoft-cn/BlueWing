@@ -2,7 +2,20 @@ name: Verify Windows build
 on:
   push:
     branches: ['**']
+    # Keep packaged notices, src/README.md and release evidence under verification.
+    paths-ignore: &docs-only
+      - 'README.md'
+      - 'CHANGELOG.md'
+      - 'android/README.md'
+      - 'scripts/README.md'
+      - 'tests/manual/README.md'
+      - 'docs/*.md'
+      - 'docs/design/**/*.md'
+      - 'docs/development/**/*.md'
+      - 'docs/guide/**/*.md'
+      - 'docs/review/**/*.md'
   pull_request:
+    paths-ignore: *docs-only
   workflow_dispatch:
     inputs:
       materials:
