@@ -10,7 +10,7 @@ for (const file of ['LICENSE', 'COPYRIGHT.md', 'src/LICENSE-MIT', 'src/README.md
   assert.ok(pkg.build.extraResources.some(entry => entry.from === file && entry.to === file), `Missing packaged notice: ${file}`);
 }
 for (const file of ['SECURITY.md','LICENSES/AGPL-3.0.txt','LICENSES/GPL-3.0.txt','LICENSES/upstream/Wintun-prebuilt.txt']) assert.ok(read(file).length > 100,file);
-const materials = JSON.parse(read('PUBLIC_RELEASE_MATERIALS.json'));
+const materials = JSON.parse(read('docs/publishing/materials.json'));
 assert.equal(materials.maintainerRightsConfirmed,true);
 const cores=[];
 for (const [core,binary] of [['vpn','bluewing-vpn-core.exe'],['routing','sing-box.exe']]) {
@@ -49,7 +49,7 @@ if (process.argv.includes('--github')) {
     `GitHub 私密报告入口 ${reporting === null ? '查询失败' : reporting ? '已开启' : '未开启'}\n\n`);
   if (pending.length) {
     fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,
-      `## 公开发行材料未齐\n\n公开发行还缺 ${pending.length} 项材料。请参考 PUBLIC_RELEASE_CHECKLIST.md。\n\n`
+      `## 公开发行材料未齐\n\n公开发行还缺 ${pending.length} 项材料。请参考 docs/publishing/README.md。\n\n`
       + pending.map(key => `- \`${key}\`\n`).join(''));
   }
 }

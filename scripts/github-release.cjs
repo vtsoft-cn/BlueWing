@@ -159,7 +159,7 @@ async function upload({ github, context, core }) {
   const tag = process.env.GITHUB_REF_NAME;
   const sha = context.sha;
   versionFromTag(tag);
-  const materials = require('../PUBLIC_RELEASE_MATERIALS.json');
+  const materials = require('../docs/publishing/materials.json');
   const current = review(materials,true);
   const prior = JSON.parse(process.env.RELEASE_PENDING);
   assert.ok(Array.isArray(prior));

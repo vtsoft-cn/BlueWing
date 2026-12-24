@@ -163,7 +163,7 @@ function packComponents(out, goSources) {
     for (const name of ['rebuild-rules.py','rule-selection.json']) {
       fs.copyFileSync(path.join(__dirname,name),path.join(stage,name));
     }
-    fs.copyFileSync(path.join(root,'docs/review/component-sources.md'),path.join(stage,'README.md'));
+    fs.copyFileSync(path.join(root,'docs/publishing/component-sources.md'),path.join(stage,'README.md'));
     const vendor=require('./release-vendor-evidence.cjs').supplement(stage);
     const archive = path.join(out,'third-party-sources.zip');
     run('tar.exe',['-a','-cf',archive,'-C',stage,'.']);

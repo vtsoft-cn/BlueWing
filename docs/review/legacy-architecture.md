@@ -1,4 +1,6 @@
-# 青翼连接 BlueWing Connect 架构设计文档 (ARCHITECTURE)
+# 早期 Windows 架构记录
+
+> 本文反映早期设计。当前的进程关系、接入模块与代码入口见[架构导览](../development/architecture.md)。
 
 ## 一、系统整体分层架构
 

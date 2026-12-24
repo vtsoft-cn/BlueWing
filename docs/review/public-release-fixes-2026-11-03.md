@@ -39,7 +39,7 @@ CI 对纯源码快照执行安全、原生、界面及构建验证；依赖完�
 
 ## 仍需补齐的外部材料
 
-详细状态见根目录 `PUBLIC_RELEASE_CHECKLIST.md` 和 `PUBLIC_RELEASE_MATERIALS.json`。以下尚未被声明为完成：
+详细状态见[当前发布清单](../publishing/README.md)和[材料记录](../publishing/materials.json)。以下尚未被声明为完成：
 
 - OpenVPN/OpenConnect 及随包库的精确 Windows 源包、补丁、构建材料和完整许可；Wintun DLL 来源与预编译许可条件核验。
 - Cronet/Chromium/NaiveProxy 的完整版权与源码材料。当前 libcronet.dll 已与固定 Go 模块中的文件核对为同一 SHA-256，但不足以完成整组授权材料。

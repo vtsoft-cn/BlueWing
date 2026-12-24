@@ -1,9 +1,10 @@
-// 烟测:tab 结构+焦点样式验证(输出落盘 scripts/tmp-flash/tabs-run.log)
+// 烟测:tab 结构+焦点样式验证(输出落盘 temp/manual-ui/tabs-run.log)
 const { spawn } = require('child_process');
 const path = require('path');
 const fs = require('fs');
 const DATA_DIR = path.join(process.env.TEMP, 'bw-tabs2-' + Date.now());
-const LOGF = path.join(process.cwd(), 'scripts', 'tmp-flash', 'tabs-run.log');
+const LOGF = path.join(process.cwd(), 'temp', 'manual-ui', 'tabs-run.log');
+fs.mkdirSync(path.dirname(LOGF), {recursive:true});
 const _log = (m) => { try { fs.appendFileSync(LOGF, String(m) + '\n'); } catch {} console.log(m); };
 const proc = spawn(path.join(process.cwd(), 'node_modules', 'electron', 'dist', 'electron.exe'),
   ['.', '--remote-debugging-port=9242'],

@@ -3,7 +3,8 @@ const { spawn } = require('child_process');
 const path = require('path');
 const fs = require('fs');
 const DATA_DIR = path.join(process.env.TEMP, 'bw-hover-' + Date.now());
-const LOGF = path.join(process.cwd(), 'scripts', 'tmp-flash', 'hover.log');
+const LOGF = path.join(process.cwd(), 'temp', 'manual-ui', 'hover.log');
+fs.mkdirSync(path.dirname(LOGF), {recursive:true});
 const _log = (m) => { try { fs.appendFileSync(LOGF, String(m) + '\n'); } catch {} console.log(m); };
 const proc = spawn(path.join(process.cwd(), 'node_modules', 'electron', 'dist', 'electron.exe'),
   ['.', '--remote-debugging-port=9244'],

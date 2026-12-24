@@ -30,7 +30,7 @@ test('Legacy VPN engines are retired, including unpacked files left by a previou
 });
 
 test('a public reporting endpoint can satisfy only the reporting requirement', () => {
-  const materials = require('../PUBLIC_RELEASE_MATERIALS.json');
+  const materials = require('../docs/publishing/materials.json');
   const key = 'privateSecurityContactConfigured';
   const m = {...materials,releaseOperations:{...materials.releaseOperations,[key]:false}};
   const approved = reportingStatus(()=> '{"enabled":true}');
@@ -43,7 +43,7 @@ test('a public reporting endpoint can satisfy only the reporting requirement', (
 });
 
 test('retired clients cannot impose a gateway acceptance prerequisite on tag builds', () => {
-  const m=structuredClone(require('../PUBLIC_RELEASE_MATERIALS.json'));
+  const m=structuredClone(require('../docs/publishing/materials.json'));
   assert.ok(!Object.hasOwn(m.releaseOperations,'traditionalVpnGatewayValidation'));
   assert.ok(!Object.hasOwn(m.binaryRedistribution,'openconnectAndLibraries'));
   assert.deepEqual(pendingMaterials(m,undefined,{reporting:true}),[]);
@@ -108,11 +108,11 @@ test('release tags produce Windows versions and predictable installer names', ()
 });
 
 test('missing keys, empty evidence and nonexistent paths cannot authorize publication', () => {
-  const m = structuredClone(require('../PUBLIC_RELEASE_MATERIALS.json'));
+  const m = structuredClone(require('../docs/publishing/materials.json'));
   for (const group of [m.binaryRedistribution, m.releaseOperations]) {
     for (const key of Object.keys(group)) {
       group[key] = true;
-      m.evidence[key] = 'PUBLIC_RELEASE_CHECKLIST.md';
+      m.evidence[key] = 'docs/publishing/README.md';
     }
   }
   assert.deepEqual(pendingMaterials(m), []);

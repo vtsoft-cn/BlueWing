@@ -6,7 +6,7 @@
 
 发布标题直接使用标签名，如 `v1.0.1`。发布说明只显示有内容的分组，依次为 **✨ 新增**、**🚀 优化**、**🔧 修复**、**🗑️ 移除**。下载文件放在 Assets 中。
 
-默认从上一正式版到当前标签间的提交提取短标题，识别 `feat`、`perf`、`refactor`、`fix` 和 `remove`，每组最多四条。打标签前也可以参照 [v1.0.1](docs/versions/v1.0.1.json) 编写 `docs/versions/v1.2.3.json`，文件名与标签一致。该文件优先于自动提取，每项写一条简短的用户可见变化，省略空分组和链接。
+默认从上一正式版到当前标签间的提交提取短标题，识别 `feat`、`perf`、`refactor`、`fix` 和 `remove`，每组最多四条。打标签前也可以参照 [v1.0.1](../versions/v1.0.1.json) 编写 `docs/versions/v1.2.3.json`，文件名与标签一致。该文件优先于自动提取，每项写一条简短的用户可见变化，省略空分组和链接。
 
 ```powershell
 git tag v1.2.3
@@ -21,11 +21,11 @@ git push origin refs/tags/v1.2.3
 
 ## 生成第三方材料
 
-标签任务在构建后自动运行 `npm run release:materials`。该步骤核验上游原件、重编规则，使用归档内的依赖离线重建两个内核。工作流先为安装包和各项材料生成来源证明，再将源码、第三方声明、清单与证明合并到 `Sources.zip`。可在 [Verify Windows build](https://github.com/vtsoft-cn/BlueWing/actions/workflows/verify.yml) 手动勾选材料检查，验证时不上传也不发布。详见[来源与复核方法](docs/review/component-sources.md)。
+标签任务在构建后自动运行 `npm run release:materials`。该步骤核验上游原件、重编规则，使用归档内的依赖离线重建两个内核。工作流先为安装包和各项材料生成来源证明，再将源码、第三方声明、清单与证明合并到 `Sources.zip`。可在 [Verify Windows build](https://github.com/vtsoft-cn/BlueWing/actions/workflows/verify.yml) 手动勾选材料检查，验证时不上传也不发布。详见[来源与复核方法](component-sources.md)。
 
 ## 公开发行材料（7 项适用，保留原编号）
 
-静态记录见 [PUBLIC_RELEASE_MATERIALS.json](PUBLIC_RELEASE_MATERIALS.json)。运行 `npm run release:status` 还会自动核对第 8 项，操作方法见[验收指南](docs/review/release-operations.md)。自动核验通过的项目无需手工改值。手工审核完成后，将对应布尔值设为 `true`，在 `evidence` 里以相同键名填写仓库文件路径或 HTTPS 证据链接。审核记录应写明版本、实际文件摘要和复核依据。更换组件时重新核对相关记录。不要提交账号、工单原文或真实网关信息。
+静态记录见 [materials.json](materials.json)。运行 `npm run release:status` 还会自动核对第 8 项，操作方法见[验收指南](release-operations.md)。自动核验通过的项目无需手工改值。手工审核完成后，将对应布尔值设为 `true`，在 `evidence` 里以相同键名填写相对仓库根目录的文件路径或 HTTPS 证据链接。审核记录应写明版本、实际文件摘要和复核依据。更换组件时重新核对相关记录。不要提交账号、工单原文或真实网关信息。
 
 | 项目 | 需要核对并留存的证据 |
 | --- | --- |
@@ -36,15 +36,15 @@ git push origin refs/tags/v1.2.3
 | 5 · 规则快照 · `ruleSnapshots` | 四个规则集均从固定原始数据重建并匹配。国内域名已切换到 v2fly 的 cn 分类，三份数据来源许可均随包提供。 |
 | 6 · 内核依赖 · `coreDependencyCorrespondingSource` | 已归档实际依赖和许可，两份内核均从归档离线重建并比对哈希。每个标签重新核验。 |
 | 7 · 传统 VPN 网关验收 | 已移除 RAS、OpenVPN 和 OpenConnect 桌面接入，本项不再适用。保留企业 VPN 回归、分流和打包检查。 |
-| 8 · 私密报告 · `privateSecurityContactConfigured` | 由管理员启用 [私密报告](SECURITY.md)，流水线自动查询公开接口。另有已验收私密渠道时可留存独立证据。 |
+| 8 · 私密报告 · `privateSecurityContactConfigured` | 由管理员启用 [私密报告](../../SECURITY.md)，流水线自动查询公开接口。另有已验收私密渠道时可留存独立证据。 |
 | 9 · 干净 Windows CI · `cleanWindowsValidation` | [托管 Windows 检查记录](https://github.com/vtsoft-cn/BlueWing/actions/runs/51316147805)覆盖内核、集成、安装维护、界面和打包检查，每个标签重新跑。 |
-| 10 · 签名或来源证明 · `artifactSigningOrProvenance` | 已验证 [v1.0.1-rc.1 的六份文件及构建来源](docs/review/provenance-v1.0.1-rc.1.md)。每次发版均重新生成证明。下载后可执行 `gh attestation verify 安装包路径 --repo vtsoft-cn/BlueWing`。Windows Authenticode 代码签名需要另配证书。 |
+| 10 · 签名或来源证明 · `artifactSigningOrProvenance` | 已验证 [v1.0.1-rc.1 的六份文件及构建来源](provenance-v1.0.1-rc.1.md)。每次发版均重新生成证明。下载后可执行 `gh attestation verify 安装包路径 --repo vtsoft-cn/BlueWing`。Windows Authenticode 代码签名需要另配证书。 |
 
 ## 其他发布检查
 
 本清单区分代码中已修复的事项与维护者必须提供的外部事实。未完成项目不能被声明为已经合规或经过认证。
 
-- [x] 项目默认采用 AGPL-3.0-only，[桌面端独立原创代码](src/README.md)另可选择 MIT。第三方组件保留各自许可。
+- [x] 项目默认采用 AGPL-3.0-only，[桌面端独立原创代码](../../src/README.md)另可选择 MIT。第三方组件保留各自许可。
 - [x] 维护者于 2026-11-03 确认有权公开并授权项目原创代码、历史贡献和图标；第三方组件仍按各自许可核对。
 - [x] 关闭凭据明文降级；加密完整备份，分享默认移除凭据；WebDAV 要求 HTTPS。
 - [x] 诊断脱敏、核心控制 API 随机认证、Electron 沙箱/CSP 与全局 IPC 来源检查。

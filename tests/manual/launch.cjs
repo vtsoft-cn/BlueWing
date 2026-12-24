@@ -2,13 +2,13 @@
 // 直接 spawn electron,传 isolated userData 的等价环境变量
 const { spawn } = require('child_process');
 const proc = spawn(
-  require('path').join(process.cwd(), 'node_modules', '.bin', 'electron.cmd'),
+  require('electron'),
   ['.'],
   {
     env: {
       ...process.env,
-      BLUEWING_DATA_DIR: process.env.TEMP + '\bw-smoke-' + Date.now(),
-      VITE_DEV_SERVER_URL: 'http://localhost:5227/',
+      BLUEWING_DATA_DIR: require('path').join(require('os').tmpdir(), 'bw-smoke-' + Date.now()),
+      VITE_DEV_SERVER_URL: 'http://localhost:5173/',
     },
     stdio: 'ignore',
     detached: false,
