@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { createHash } = require('node:crypto');
-const { createRelease, filesFor, versionFromTag } = require('./github-release.cjs');
+const { createRelease, filesFor, versionFromTag, releaseBody, compactAssets, versionNotes, notesFromCommits } = require('./github-release.cjs');
 const { pendingMaterials } = require('./release-materials.cjs');
 const { checkRuntime, verifyWintun } = require('./release-components.cjs');
 const { moduleKey } = require('./release-go-sources.cjs');
@@ -64,7 +64,7 @@ const sha = 'f'.repeat(40);
 const digest = data => 'sha256:' + createHash('sha256').update(data).digest('hex');
 
 test('both source archives and their evidence are covered by the release file list', () => {
-  const files = filesFor('1.2.3',sha);
+  const files = filesFor('1.2.3');
   for (const file of ['component-evidence.json','third-party-sources.zip','go-dependency-sources.zip']) {
     assert.equal(files[file], 'release-evidence/' + file);
   }
@@ -100,7 +100,7 @@ test('module identity follows replacements and preserves different versions', ()
 test('release tags produce Windows versions and predictable installer names', () => {
   for (const version of ['1.0.1', '1.0.1-rc.1', '2.0.0-beta.2', '0.1.0-alpha.1']) {
     assert.equal(versionFromTag('v' + version), version);
-    assert.ok(filesFor(version, sha)[`BlueWingConnect-${version}-win-x64-fffffff-Setup.exe`]);
+    assert.ok(filesFor(version)[`BlueWing-${version}-Setup.exe`]);
   }
   for (const tag of ['1.2.3', 'v1', 'v01.0.0', 'v1.0.0-rc.0', 'v2.3.65536', 'v1.2.3/a', 'v1.2.3;dir']) {
     assert.throws(() => versionFromTag(tag));
@@ -149,11 +149,59 @@ function fixture() {
   return { options, calls };
 }
 
+test('release notes hide empty categories and omit all technical links', () => {
+  const current = releaseBody(versionNotes('v1.0.1'));
+  assert.deepEqual(current.match(/^\*\*.+?\*\*$/gm), ['**✨ 新增**', '**🚀 优化**', '**🔧 修复**', '**🗑️ 移除**']);
+  assert.doesNotMatch(current, /https?:|SHA256|attestation|待审核|离线重建/);
+  assert.doesNotMatch(releaseBody(versionNotes('v1.0.0')), /优化|修复|移除/);
+  assert.throws(() => versionNotes('../v1.0.1'), /Expected/);
+  assert.throws(() => releaseBody({新增: ['[link](https://example.org)']}), /link-free/);
+});
+
+test('conventional changes provide a concise fallback without commit links or build noise', async () => {
+  const {options} = fixture();
+  const commits = ['feat(ui): 流量排行 (#32)', 'feat: 流量排行', 'chore: build',
+    'refactor(vpn)!: 移除旧客户端', 'fix: 连接异常', 'perf: 加快启动\n\nLinks',
+    'feat: https://example.org', 'fix: @reviewer'].map(message => ({commit: {message}}));
+  const notes = notesFromCommits(commits);
+  assert.deepEqual(notes, {新增:['流量排行'], 移除:['移除旧客户端'], 修复:['连接异常'], 优化:['加快启动']});
+  const release = await createRelease({...options, notes});
+  assert.equal(release.body, releaseBody(notes));
+  assert.doesNotMatch(release.body, /<!--|待审核|https?:/);
+});
+
+test('compact downloads preserve every attested file and reject changed inputs', {skip: process.platform !== 'win32'}, () => {
+  const fs = require('node:fs'), path = require('node:path'), {execFileSync} = require('node:child_process');
+  const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'bluewing-compact-'));
+  try {
+    const inputs = Object.keys(filesFor('1.2.3'));
+    const sums = names => names.map(name => digest(name).slice(7) + '  ' + name + '\n').join('');
+    for (const name of [...inputs, 'provenance.jsonl', 'unrelated.log']) fs.writeFileSync(path.join(dir,name),name);
+    fs.writeFileSync(path.join(dir,'SHA256SUMS.txt'), sums(inputs));
+    const out = path.join(dir, 'public');
+    const files = compactAssets('v1.2.3',dir,out);
+    assert.deepEqual(files, ['BlueWing-1.2.3-Setup.exe','BlueWing-1.2.3-Sources.zip','SHA256SUMS.txt']);
+    const [installer, archive, manifest] = files;
+    const zip = path.join(out, archive);
+    assert.equal(fs.readFileSync(path.join(out,manifest), 'utf8'),
+      sums([installer]) + digest(fs.readFileSync(zip)).slice(7) + '  ' + archive + '\n');
+    const unpacked = path.join(dir, 'unpacked');
+    fs.mkdirSync(unpacked);
+    execFileSync('tar.exe', ['-xf',zip,'-C',unpacked]);
+    const expected = [...inputs.slice(1), 'SHA256SUMS.txt', 'provenance.jsonl'];
+    assert.deepEqual(fs.readdirSync(unpacked).sort(), expected.sort());
+    for (const name of expected) assert.deepEqual(fs.readFileSync(path.join(unpacked,name)), fs.readFileSync(path.join(dir,name)));
+    fs.writeFileSync(path.join(dir,inputs[1]),'changed');
+    assert.throws(() => compactAssets('v1.2.3',dir,out), /files changed/);
+  } finally { fs.rmSync(dir, {recursive:true, force:true}); }
+});
+
 test('missing evidence leaves an uploaded draft even for a stable tag', async () => {
   const {options, calls} = fixture();
   options.pending = ['ruleSnapshots'];
   const release = await createRelease(options);
   assert.equal(release.draft, true);
+  assert.ok(release.body.includes(`<!-- bluewing-release:${sha} -->`));
   assert.match(release.body, /ruleSnapshots/);
   assert.deepEqual(calls, ['draft', ...options.assets]);
 });
@@ -163,6 +211,7 @@ test('complete evidence allows publish only after upload, with RC marked as prer
     const {options, calls} = fixture();
     const result = await createRelease({...options, tag});
     assert.equal(result.prerelease, tag.includes('-'));
+    assert.doesNotMatch(result.body, /<!--|待审核|https?:/);
     assert.deepEqual(calls, ['draft', ...options.assets, 'publish']);
   }
 });

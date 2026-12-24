@@ -2,6 +2,8 @@
 
 ## 生成和复核
 
+从发版页下载以 `-Sources.zip` 结尾的合并包。外部 `SHA256SUMS.txt` 列出安装包和合并包的摘要。将合并包解压到单独的目录，其中的同名清单记录原始安装包和各项材料的摘要，`provenance.jsonl` 保存这些原始文件的构建来源证明。可在解压目录执行 `gh attestation verify 安装包路径 --bundle provenance.jsonl --repo vtsoft-cn/BlueWing`。下文提到的各个源码包都在该目录内。
+
 在 Windows x64 上安装 Node 24、Go 1.26.12、PowerShell 7、Python 3、Git，使用系统的 tar.exe 和 curl.exe。先按项目脚本构建两个内核并运行 `npm run licenses:inventory`，再运行 `npm run release:materials`。上游输入默认缓存在 `temp/oss-sources/`。使用 `npm run release:materials -- --offline` 需要所有依赖、工具链、固定输入和规则数据已在本机就绪。
 
 标签构建会自动执行相同校验。仅验证不发版时，在 Actions → Verify Windows build → Run workflow 勾选来源检查。修改第三方文件后，先核对上游原件与版本，再更新 `scripts/release-inputs.json` 中的 URL 和摘要。遇到上游变更时不要直接接受新摘要。

@@ -4,6 +4,10 @@
 
 从已审核的提交推送一个未使用过的标签。以下版本号仅作示例。标签本身会公开，GitHub 对该提交生成的默认源码压缩包也会包含已跟踪的 `bin/` 文件。
 
+发布说明只显示有内容的分组，依次为 **✨ 新增**、**🚀 优化**、**🔧 修复**、**🗑️ 移除**。下载文件放在 Assets 中。
+
+默认从上一正式版到当前标签间的提交提取短标题，识别 `feat`、`perf`、`refactor`、`fix` 和 `remove`，每组最多四条。打标签前也可以参照 [v1.0.1](docs/versions/v1.0.1.json) 编写 `docs/versions/v1.2.3.json`，文件名与标签一致。该文件优先于自动提取，每项写一条简短的用户可见变化，省略空分组和链接。
+
 ```powershell
 git tag v1.2.3
 git push origin refs/tags/v1.2.3
@@ -11,13 +15,13 @@ git push origin refs/tags/v1.2.3
 
 - 正式版使用 `v主.次.补丁`，测试版支持 `-alpha.1`、`-beta.1`、`-rc.1` 等后缀。版本来自标签，流水线只在构建目录中更新包版本。无需手改仓库版本或上传本机安装包。
 - [发版工作流](https://github.com/vtsoft-cn/BlueWing/actions/workflows/release.yml)重新编译两个内核，执行与分支相同的安全检查和回归，构建并验证 Windows x64 安装包。技术检查失败会停止发版。分支推送和 PR 不上传发行文件。
-- [Releases](https://github.com/vtsoft-cn/BlueWing/releases) 中的草稿仅对有写权限的人员可见。草稿包含安装包、桌面源码、两份内核源码、依赖清单、第三方声明、SHA-256 校验值及 GitHub 来源证明。工作流不将安装包上传到公共 Actions 构建产物。来源证明会公开文件名和摘要。
+- [Releases](https://github.com/vtsoft-cn/BlueWing/releases) 中的草稿仅对有写权限的人员可见。工作流上传三个附件，分别为 `BlueWing-版本-Setup.exe`、`BlueWing-版本-Sources.zip` 和 `SHA256SUMS.txt`。工作流不将安装包上传到公共 Actions 构建产物。来源证明会公开文件名和摘要。
 - 有缺项时，工作流在摘要和草稿中列出缺项并停在草稿。材料通过且来源证明生成成功时，自动公开正式版或标为 Pre-release 的测试版。绿色检查本身不代表已公开。
 - 上传中断可在 Actions 对同一次运行点 **Re-run failed jobs**。只允许续传同一提交生成的草稿。已发布版本和手工草稿不会被覆盖。修改代码或补齐材料后请提交并使用新标签，旧标签不会自动读取新提交。
 
 ## 生成第三方材料
 
-标签任务在构建后自动运行 `npm run release:materials`。该步骤核验上游原件、重编规则，使用归档内的依赖离线重建两个内核。新增的两份源码压缩包和 `component-evidence.json` 随版本上传并生成来源证明。可在 [Verify Windows build](https://github.com/vtsoft-cn/BlueWing/actions/workflows/verify.yml) 手动勾选材料检查，验证时不上传也不发布。详见[来源、去重方式和剩余事项](docs/review/component-sources.md)。
+标签任务在构建后自动运行 `npm run release:materials`。该步骤核验上游原件、重编规则，使用归档内的依赖离线重建两个内核。工作流先为安装包和各项材料生成来源证明，再将源码、第三方声明、清单与证明合并到 `Sources.zip`。可在 [Verify Windows build](https://github.com/vtsoft-cn/BlueWing/actions/workflows/verify.yml) 手动勾选材料检查，验证时不上传也不发布。详见[来源与复核方法](docs/review/component-sources.md)。
 
 ## 公开发行材料（7 项适用，保留原编号）
 

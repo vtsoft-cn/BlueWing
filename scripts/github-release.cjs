@@ -1,4 +1,5 @@
 const assert = require('node:assert/strict');
+const { execFileSync } = require('node:child_process');
 const { createHash } = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -13,10 +14,8 @@ function versionFromTag(tag) {
   return tag.slice(1);
 }
 
-function filesFor(version, sha) {
-  assert.match(sha, /^[a-f0-9]{40}$/);
+function sourceFiles(version) {
   return {
-    [`BlueWingConnect-${version}-win-x64-${sha.slice(0,7)}-Setup.exe`]: 'release-ci/BlueWingConnect-Setup.exe',
     [`BlueWing-${version}-source.zip`]: 'release-public-source/BlueWing-source.zip',
     'vpn-core-sources.zip': 'bin/vpn-core-sources.zip',
     'routing-core-sources.zip': 'bin/routing-core-sources.zip',
@@ -28,22 +27,93 @@ function filesFor(version, sha) {
   };
 }
 
+function filesFor(version) {
+  return {
+    [`BlueWing-${version}-Setup.exe`]: 'release-ci/BlueWingConnect-Setup.exe',
+    ...sourceFiles(version),
+  };
+}
+
+function checksums(dir, names) {
+  return names.map(name => sha256(fs.readFileSync(path.join(dir, name))) + '  ' + name + '\n').join('');
+}
+
 function prepare(tag, sha) {
   const version = versionFromTag(tag);
+  assert.match(sha, /^[a-f0-9]{40}$/);
   assert.equal(require('../package.json').version, version);
   fs.mkdirSync('release-assets');
-  const lines = [];
-  for (const [name, from] of Object.entries(filesFor(version, sha))) {
+  const files = filesFor(version);
+  for (const [name, from] of Object.entries(files)) {
     const file = path.join('release-assets', name);
     assert.ok(fs.statSync(from).size > 0, from);
     fs.copyFileSync(from, file);
-    lines.push(`${sha256(fs.readFileSync(file))}  ${name}\n`);
   }
-  fs.writeFileSync('release-assets/SHA256SUMS.txt', lines.join(''));
+  fs.writeFileSync('release-assets/SHA256SUMS.txt', checksums('release-assets', Object.keys(files)));
+}
+
+// Keep the exact subjects covered by the attestation, including their original names.
+// Only the installer, combined sources and an outer checksum list appear on Releases.
+function compactAssets(tag, dir, out, installer) {
+  const version = versionFromTag(tag);
+  installer ??= `BlueWing-${version}-Setup.exe`;
+  assert.match(installer, /^[A-Za-z0-9][A-Za-z0-9_.-]*-Setup\.exe$/);
+  const sources = Object.keys(sourceFiles(version));
+  const manifest = 'SHA256SUMS.txt';
+  const proof = 'provenance.jsonl';
+  assert.equal(fs.readFileSync(path.join(dir, manifest), 'utf8'), checksums(dir, [installer, ...sources]),
+    'Attested release files changed');
+  assert.ok(fs.statSync(path.join(dir, proof)).size > 0, 'Missing GitHub build provenance');
+  fs.mkdirSync(out);
+  const archive = `BlueWing-${version}-Sources.zip`;
+  const zip = path.resolve(out, archive);
+  const members = [...sources, manifest, proof];
+  execFileSync('tar.exe', ['-a', '-cf', zip, '-C', dir, ...members], {windowsHide: true});
+  const entries = execFileSync('tar.exe', ['-tf', zip], {windowsHide: true, encoding: 'utf8'});
+  assert.deepEqual(entries.trim().split(/\r?\n/).sort(), members.sort(), 'Incomplete source archive');
+  fs.copyFileSync(path.join(dir, installer), path.join(out, installer));
+  const downloads = [installer, archive];
+  fs.writeFileSync(path.join(out, manifest), checksums(out, downloads));
+  return [...downloads, manifest];
+}
+
+const categories = { 新增: '✨', 优化: '🚀', 修复: '🔧', 移除: '🗑️' };
+
+function versionNotes(tag) {
+  versionFromTag(tag);
+  const file = path.join(__dirname, '..', 'docs', 'versions', tag + '.json');
+  return fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : null;
+}
+
+function notesFromCommits(commits) {
+  const groups = {};
+  const types = {feat: '新增', perf: '优化', refactor: '优化', fix: '修复', remove: '移除'};
+  for (const {commit} of commits) {
+    const title = commit.message.split(/\r?\n/, 1)[0].trim();
+    const match = /^(feat|perf|refactor|fix|remove)(?:\([^)]+\))?!?:\s*(.+)$/i.exec(title);
+    if (!match) continue;
+    const text = match[2].trim().replace(/\s+\(#\d+\)$/, '');
+    if (!text || text.length > 80 || /https?:|www\.|[@#<>`\[\]]/i.test(text)) continue;
+    const key = /^(?:移除|删除|remove\b|retire\b)/i.test(text) ? '移除' : types[match[1].toLowerCase()];
+    const items = groups[key] ??= [];
+    if (items.length < 4 && !items.includes(text)) items.push(text);
+  }
+  return groups;
+}
+
+function releaseBody(notes = {}) {
+  const sections = [];
+  for (const [name, emoji] of Object.entries(categories)) {
+    const items = notes[name] ?? [];
+    assert.ok(Array.isArray(items) && items.every(item => typeof item === 'string' && item.trim() &&
+      !/[\r\n]|https?:|www\.|\]\(/i.test(item)), 'Expected short, link-free notes for ' + name);
+    if (items.length) sections.push(`**${emoji} ${name}**\n\n` + items.map(item => '- ' + item.trim()).join('\n'));
+  }
+  return sections.join('\n\n');
 }
 
 // Publishing is a separate last operation. Failed uploads leave only a draft.
-async function createRelease({ api, find, repo, tag, sha, pending, assets, read }) {
+async function createRelease({ api, find, repo, tag, sha, pending, assets, read, notes }) {
   const version = versionFromTag(tag);
   const prerelease = version.includes('-');
   const marker = `<!-- bluewing-release:${sha} -->`;
@@ -58,16 +128,14 @@ async function createRelease({ api, find, repo, tag, sha, pending, assets, read 
     assert.ok(existing.draft && existing.body?.includes(marker),
       'Refusing to overwrite an existing publication or unrelated draft');
   }
-  const body = [
+  const body = releaseBody(notes ?? versionNotes(tag) ?? {});
+  const draftBody = [
     marker,
     pending.length ? '**待审核，请勿公开发布。**\n\n缺少材料\n\n' + pending.map(k => '- `' + k + '`').join('\n') : '',
-    'Windows x64 · 下载以 `-Setup.exe` 结尾的安装包。文件校验值见 `SHA256SUMS.txt`。',
-    '离线重建请下载两份内核源码和 `go-dependency-sources.zip`。[第三方来源与复核方法](https://github.com/' + repo.owner + '/' + repo.repo + '/blob/' + sha + '/docs/review/component-sources.md)。',
-    '该构建附带 GitHub 来源证明。可使用 `gh attestation verify <安装包路径> --repo ' + repo.owner + '/' + repo.repo + '` 核验。',
-    `[对应提交](https://github.com/${repo.owner}/${repo.repo}/commit/${sha}) · [发行清单](https://github.com/${repo.owner}/${repo.repo}/blob/${sha}/PUBLIC_RELEASE_CHECKLIST.md)`,
+    body,
   ].filter(Boolean).join('\n\n');
   const draft = existing || (await api.createRelease({
-    ...repo, tag_name: tag, target_commitish: sha, name: title, body, draft: true, prerelease,
+    ...repo, tag_name: tag, target_commitish: sha, name: title, body: draftBody, draft: true, prerelease,
   })).data;
   const ref = { ...repo, release_id: draft.id };
   const previous = draft.assets || [];
@@ -91,26 +159,38 @@ async function createRelease({ api, find, repo, tag, sha, pending, assets, read 
 async function upload({ github, context, core }) {
   const tag = process.env.GITHUB_REF_NAME;
   const sha = context.sha;
-  const version = versionFromTag(tag);
+  versionFromTag(tag);
   const materials = require('../PUBLIC_RELEASE_MATERIALS.json');
   const current = review(materials,true);
   const prior = JSON.parse(process.env.RELEASE_PENDING);
   assert.ok(Array.isArray(prior));
   assert.equal(process.env.RELEASE_READY,String(prior.length === 0));
   const pending = [...new Set([...prior,...current.pending])];
-  const files = Object.keys(filesFor(version, sha));
-  const checksums = files.map(name => sha256(fs.readFileSync(path.join('release-assets', name))) + '  ' + name + '\n');
-  assert.equal(fs.readFileSync('release-assets/SHA256SUMS.txt', 'utf8'), checksums.join(''));
   const proof = process.env.ATTESTATION_BUNDLE;
   assert.ok(proof && fs.statSync(proof).size > 0, 'Missing GitHub build provenance');
+  fs.copyFileSync(proof, 'release-assets/provenance.jsonl');
+  const assets = compactAssets(tag, 'release-assets', 'release-downloads');
   const api = github.rest.repos;
   const repo = context.repo;
+  const releases = await github.paginate(api.listReleases, { ...repo, per_page: 100 });
+  let notes = versionNotes(tag);
+  if (!notes) {
+    const previous = releases.filter(r => !r.draft && !r.prerelease && r.tag_name !== tag)
+      .sort((a, b) => Date.parse(b.published_at) - Date.parse(a.published_at))[0];
+    if (previous) {
+      try {
+        const {data} = await api.compareCommitsWithBasehead({...repo, basehead: previous.tag_name + '...' + sha});
+        if (data.status === 'ahead') notes = notesFromCommits(data.commits);
+      } catch {
+        core.warning('Could not load changes for release notes');
+      }
+    }
+  }
   const release = await createRelease({
-    api, repo, tag, sha, pending,
-    find: async tag => (await github.paginate(api.listReleases, { ...repo, per_page: 100 }))
-      .find(r => r.tag_name === tag),
-    assets: [...files, 'SHA256SUMS.txt', 'provenance.jsonl'],
-    read: name => fs.readFileSync(name === 'provenance.jsonl' ? proof : path.join('release-assets', name)),
+    api, repo, tag, sha, pending, notes,
+    find: async tag => releases.find(r => r.tag_name === tag),
+    assets,
+    read: name => fs.readFileSync(path.join('release-downloads', name)),
   });
   const status = release.draft ? 'Release 草稿' : release.prerelease ? '预发布' : '正式发布';
   core.notice(`${status} · ${release.html_url}`);
@@ -124,4 +204,4 @@ if (require.main === module) {
   else throw new Error('Use version or prepare');
 }
 
-module.exports = { versionFromTag, filesFor, createRelease, upload };
+module.exports = { versionFromTag, filesFor, compactAssets, releaseBody, versionNotes, notesFromCommits, createRelease, upload };
