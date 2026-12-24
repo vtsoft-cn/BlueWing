@@ -1,4 +1,4 @@
-import { test } from 'node:test';
+import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import net from 'net';
 import http from 'http';
@@ -22,6 +22,35 @@ import { AppSettings, DnsConfig, ProxyNode } from '../types';
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+// The core closes idle connections abruptly when a mock route is replaced.
+// Real client errors still reject request(), and unexpected server errors fail the test.
+function trackPeer(peers: Set<net.Socket>, peer: net.Socket) {
+  peers.add(peer);
+  peer.once('close', () => peers.delete(peer));
+  peer.on('error', (error: NodeJS.ErrnoException) => {
+    if (error.code !== 'ECONNRESET') throw error;
+  });
+}
+
+async function closeFixtures(servers: net.Server[], peers: Set<net.Socket>) {
+  const closed = servers.map(server => new Promise<void>((resolve, reject) => {
+    if (!server.listening) return resolve();
+    server.close(err => err ? reject(err) : resolve());
+  }));
+  for (const peer of peers) peer.destroy();
+  await Promise.all(closed);
+}
+
+// Keep assertion diagnostics without a process-wide logger holding an old test directory.
+function useFixtureLog(t: TestContext) {
+  const logs: {message: string}[] = [];
+  const logger = {
+    addLog(_level: string, message: string) { logs.push({message}); },
+    getLogs() { return logs; },
+  };
+  t.mock.method(LogManager, 'getInstance', () => logger as unknown as LogManager);
+}
+
 test('A company VPN that rejects public traffic leaves CN local and foreign traffic on the proxy', { timeout: 120000 }, async (t) => {
   const cases = [
     { name: 'smart / public VPN denied', mode: 'split', proxy: true, domestic: 'DIRECT', foreign: 'PUBLIC', lan: 'DIRECT', denyPublic: true },
@@ -37,14 +66,14 @@ test('A company VPN that rejects public traffic leaves CN local and foreign traf
   let sb: ReturnType<typeof spawn> | undefined; const servers: net.Server[] = [], sockets = new Set<net.Socket>();
   t.after(async () => {
     if (sb) { const closed = new Promise(r => sb!.exitCode !== null ? r(null) : sb!.once('exit', r)); sb.kill(); await closed; }
-    for (const s of sockets) s.destroy(); for (const s of servers) s.close();
+    await closeFixtures(servers, sockets);
     if (prior === undefined) delete process.env.BLUEWING_DATA_DIR; else process.env.BLUEWING_DATA_DIR = prior;
     fs.rmSync(dir, { recursive: true, force: true });
   });
   const companyAttempts: string[] = [];
   const serve = async (body: string, companyOnly = false) => {
     const server = net.createServer(socket => {
-      sockets.add(socket); socket.on('close', () => sockets.delete(socket)); let stage = 0, data = Buffer.alloc(0);
+      trackPeer(sockets, socket); let stage = 0, data = Buffer.alloc(0);
       socket.on('data', chunk => {
         data = Buffer.concat([data, chunk]);
         if (stage === 0 && data.length >= 2 + data[1]) { data = data.subarray(2 + data[1]); socket.write(Buffer.from([5, 2])); stage = 1; }
@@ -109,13 +138,13 @@ test('Automatic private dispatch protects a learned TCP port after a failure and
   let child: ReturnType<typeof spawn> | undefined;
   t.after(async () => {
     if (child) { const closed = new Promise(r => child!.exitCode !== null ? r(null) : child!.once('exit', r)); child.kill(); await closed; }
-    for (const socket of sockets) socket.destroy(); for (const server of servers) server.close();
+    await closeFixtures(servers, sockets);
     fs.rmSync(dir, { recursive: true, force: true });
   });
   const attempted: string[] = [];
   const serve = async (body: string, automatic = false) => {
     const server = net.createServer(socket => {
-      sockets.add(socket); socket.once('close', () => sockets.delete(socket));
+      trackPeer(sockets, socket);
       let stage = 0, data = Buffer.alloc(0);
       socket.on('data', chunk => {
         data = Buffer.concat([data, chunk]);
@@ -294,6 +323,7 @@ test('Standalone VPN: no node and explicit direct mode resolve and reach ordinar
   });
 });
 test('Running core switches node-free → proxy → direct → deleted/re-added proxy with company policy intact', { timeout: 45000 }, async (t) => {
+  useFixtureLog(t);
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bluewing-switch-'));
   const prior = process.env.BLUEWING_DATA_DIR;
   process.env.BLUEWING_DATA_DIR = dir;
@@ -324,15 +354,13 @@ test('Running core switches node-free → proxy → direct → deleted/re-added 
     });
   });
   for (const server of [local, proxy]) server.on('connection', socket => {
-    sockets.add(socket); socket.on('close', () => sockets.delete(socket));
+    trackPeer(sockets, socket);
   });
   let native: VpnCoreProcess | undefined;
   t.after(async () => {
     await manager.stop(); await native?.stop();
-    for (const socket of sockets) socket.destroy();
-    local.close(); proxy.close();
+    await closeFixtures([local, proxy], sockets);
     resolver.close();
-    LogManager.getInstance().destroy();
     Database.resetInstance();
     if (prior === undefined) delete process.env.BLUEWING_DATA_DIR; else process.env.BLUEWING_DATA_DIR = prior;
     fs.rmSync(dir, { recursive: true, force: true });
@@ -417,8 +445,7 @@ test(
     let core: VpnCoreProcess | undefined;
     let sb: ReturnType<typeof spawn> | undefined;
     t.after(async () => {
-      for (const s of sockets) s.destroy();
-      for (const server of servers) server.close();
+      await closeFixtures(servers, sockets);
       await core?.stop();
       if (sb) {
         const wait = new Promise((r) =>
@@ -433,8 +460,7 @@ test(
     });
     let publicConnections = 0;
     const publicProxy = net.createServer((s) => {
-      sockets.add(s);
-      s.on('close', () => sockets.delete(s));
+      trackPeer(sockets, s);
       let stage = 0,
         pending = Buffer.alloc(0),
         targetPort = 0;
@@ -681,12 +707,13 @@ test(
   },
 );
 test('A running public proxy installs a newly saved VPN on connect and skips the next routing reload', { timeout: 30000 }, async t => {
+  useFixtureLog(t);
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bluewing-auto-routing-'));
   const prior = process.env.BLUEWING_DATA_DIR; process.env.BLUEWING_DATA_DIR = dir;
   Database.resetInstance();
   const db = Database.getInstance(), sb = SingBoxManager.getInstance();
   const proxy = http.createServer((_, res) => res.end('PUBLIC-PROXY')), sockets = new Set<net.Socket>();
-  proxy.on('connection', socket => { sockets.add(socket); socket.on('close', () => sockets.delete(socket)); });
+  proxy.on('connection', socket => { trackPeer(sockets, socket); });
   proxy.on('connect', (_, socket) => {
     socket.write('HTTP/1.1 200 Connection Established\r\n\r\n');
     let pending = '';
@@ -721,8 +748,8 @@ test('A running public proxy installs a newly saved VPN on connect and skips the
   t.after(async () => {
     sb.off('configured', configured); sb.off('stateChange', stopped);
     await vpn.dispose(); await sb.stop(); sb.setConfigEnricher(async () => {});
-    for (const socket of sockets) socket.destroy(); proxy.close();
-    LogManager.getInstance().destroy(); Database.resetInstance();
+    await closeFixtures([proxy], sockets);
+    Database.resetInstance();
     if (prior === undefined) delete process.env.BLUEWING_DATA_DIR; else process.env.BLUEWING_DATA_DIR = prior;
     fs.rmSync(dir, { recursive: true, force: true });
   });
@@ -748,12 +775,12 @@ test('Runtime TUN permission fallback releases default-NIC binding without creat
   Database.resetInstance();
   const db = Database.getInstance(dir), manager: SingBoxManager = new (SingBoxManager as any)();
   t.mock.method(manager, 'isAdmin', () => false);
-  t.mock.method(LogManager, 'getInstance', () => ({ addLog() {} }) as any);
+  useFixtureLog(t);
   const sockets = new Set<net.Socket>(), server = http.createServer((_, response) => response.end('OS-ROUTE'));
-  server.on('connection', socket => { sockets.add(socket); socket.on('close', () => sockets.delete(socket)); });
+  server.on('connection', socket => { trackPeer(sockets, socket); });
   const localPort = await listen(server), mixedPort = await freePort();
   t.after(async () => {
-    await manager.stop(); for (const socket of sockets) socket.destroy(); server.close(); Database.resetInstance();
+    await manager.stop(); await closeFixtures([server], sockets); Database.resetInstance();
     if (prior === undefined) delete process.env.BLUEWING_DATA_DIR; else process.env.BLUEWING_DATA_DIR = prior;
     fs.rmSync(dir, { recursive: true, force: true });
   });

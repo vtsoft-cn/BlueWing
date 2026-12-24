@@ -5,12 +5,29 @@ import os from 'node:os';
 import path from 'node:path';
 import net from 'node:net';
 import dgram from 'node:dgram';
+import { once } from 'node:events';
 import { spawn } from 'node:child_process';
 import { CorporatePolicy } from '../main/vpn/CorporatePolicy';
 import { ProfileRepository } from '../main/vpn/ProfileRepository';
 import { applyCorporateConfig } from '../main/vpn/CorporateConfig';
 
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
+
+// Windows reserves different port ranges for TCP and UDP. Ask the OS for
+// an available port using the same protocol as the loopback test inbound.
+async function freePort(transport: 'udp' | 'tcp') {
+  const listener = transport === 'udp' ? dgram.createSocket('udp4') : net.createServer();
+  const ready = once(listener, 'listening');
+  if (listener instanceof net.Server) listener.listen(0, '127.0.0.1');
+  else listener.bind(0, '127.0.0.1');
+  await ready;
+  const port = (listener.address() as net.AddressInfo).port;
+  const closed = once(listener, 'close');
+  listener.close();
+  await closed;
+  return port;
+}
+
 const query = Buffer.from([0xb1, 0x01, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 9, 108, 111, 99, 97, 108, 104, 111, 115, 116, 0, 0, 1, 0, 1]);
 
 test('TUN passes the original aTrust hostname to SOCKS without querying a DNS server', { timeout: 12000 }, async t => {
@@ -55,15 +72,8 @@ test('TUN passes the original aTrust hostname to SOCKS without querying a DNS se
     await new Promise<void>(resolve => backend.close(() => resolve()));
     fs.rmSync(dir, { recursive: true, force: true });
   });
-  const freePort = async () => {
-    const listener = net.createServer();
-    await new Promise<void>(resolve => listener.listen(0, '127.0.0.1', resolve));
-    const port = (listener.address() as net.AddressInfo).port;
-    await new Promise<void>(resolve => listener.close(() => resolve()));
-    return port;
-  };
   await new Promise<void>(resolve => backend.listen(0, '127.0.0.1', resolve));
-  const dnsInbound = await freePort(), mixedPort = await freePort();
+  const dnsInbound = await freePort('udp'), mixedPort = await freePort('tcp');
   const repo = new ProfileRepository(dir);
   const profile = { ...repo.save({ id: 'office', name: 'office', protocol: 'atrust',
     gateway: { host: 'gateway.example', port: 443 }, username: 'fixture' }),
@@ -116,7 +126,7 @@ test('Company DNS uses the same priority, authorization and disconnect rules on 
     { name: 'TCP port restriction', transport: 'tcp', allow: false, state: 'active', expected: '' },
     { name: 'TCP allowed owner', transport: 'tcp', allow: true, state: 'active', expected: 'alpha' },
     { name: 'TCP explicit disconnect releases owner', transport: 'tcp', allow: false, state: 'stopped', expected: 'beta' },
-  ]) await t.test(scenario.name, async sub => {
+  ] as const) await t.test(scenario.name, async sub => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bluewing-dns-priority-'));
     const udp = { alpha: dgram.createSocket('udp4'), beta: dgram.createSocket('udp4') }, client = dgram.createSocket('udp4');
     const sockets = new Set<net.Socket>(), servers: net.Server[] = [];
@@ -167,14 +177,13 @@ test('Company DNS uses the same priority, authorization and disconnect rules on 
       policy.begin(id, repo.list()); policy.setProbe(id, 'fixture-probe', repo.list());
     }
     if (scenario.state !== 'active') policy.deactivate(repo.list(), scenario.state === 'failed', 'alpha');
-    const portServer = net.createServer(); await new Promise<void>(r => portServer.listen(0, '127.0.0.1', r));
-    const port = (portServer.address() as net.AddressInfo).port; await new Promise<void>(r => portServer.close(() => r()));
+    const port = await freePort(scenario.transport);
     const empty = path.join(dir, 'empty.json'); fs.writeFileSync(empty, JSON.stringify({ version: 3, rules: [] }));
     const config: any = {
       log: { level: 'info' },
       inbounds: [{ type: 'direct', tag: 'audit-in', listen: '127.0.0.1', listen_port: port, network: scenario.transport, override_address: '10.99.0.53', override_port: 53 }],
       outbounds: [{ type: 'direct', tag: 'direct' }],
-      route: { final: 'direct', default_domain_resolver: 'direct-dns', rules: [{ network: ['tcp', 'udp'], port: [53], action: 'hijack-dns' }, ...(scenario.blocked ? [{ ip_cidr: ['10.99.0.53/32'], action: 'reject' }] : [])], rule_set: ['geosite-cn', 'geoip-cn'].map(tag => ({ type: 'local', tag, format: 'source', path: empty.replace(/\\/g, '/') })) },
+      route: { final: 'direct', default_domain_resolver: 'direct-dns', rules: [{ network: ['tcp', 'udp'], port: [53], action: 'hijack-dns' }, ...('blocked' in scenario && scenario.blocked ? [{ ip_cidr: ['10.99.0.53/32'], action: 'reject' }] : [])], rule_set: ['geosite-cn', 'geoip-cn'].map(tag => ({ type: 'local', tag, format: 'source', path: empty.replace(/\\/g, '/') })) },
       dns: { servers: [{ type: 'udp', tag: 'direct-dns', server: '127.0.0.1', server_port: 9 }], rules: [] },
     };
     applyCorporateConfig(config, policy.runtime());
