@@ -222,13 +222,13 @@ app.whenReady().then(async()=>{
  await js('document.activeElement.dispatchEvent(new KeyboardEvent("keydown",{key:"Tab",bubbles:true,cancelable:true}))');
  assert.equal(await js('document.activeElement.getAttribute("aria-label")'),'关闭接入类型选择');
  await capture('vpn-type-picker-dark');await js('document.documentElement.classList.remove("dark")');await capture('vpn-type-picker-light');await js('document.documentElement.classList.add("dark")');
- await click('.vpn-type-disclosure');assert.equal(await js('document.querySelectorAll(".vpn-type-engine").length'),11);
+ await click('.vpn-type-disclosure');assert.equal(await js('document.querySelectorAll(".vpn-type-engine").length'),1);
  assert.equal(await js('document.querySelector(".vpn-type-picker").textContent.includes("OpenVPN")'),false);
- assert.equal(await js('(()=>{const cards=[...document.querySelectorAll(".vpn-type-engine")];return Math.abs(cards[0].getBoundingClientRect().top-cards[1].getBoundingClientRect().top)<1 && !document.querySelector(".vpn-type-engine-grid .vpn-type-experimental-note");})()'),true);
+ assert.equal(await js('document.querySelector(".vpn-type-engine strong").textContent'), 'WireGuard');
  await capture('vpn-type-picker-expanded');
  for(const [width,height] of [[540,620],[360,600],[1200,500]]){
    w.setSize(width,height);await sleep(120);
-   assert.equal(await js('(()=>{const panel=document.querySelector(".vpn-type-picker"),body=document.querySelector(".vpn-type-picker-body"),box=panel.getBoundingClientRect();return box.top>=0 && box.bottom<=innerHeight+1 && box.left>=0 && box.right<=innerWidth+1 && panel.scrollWidth<=panel.clientWidth && body.scrollHeight>body.clientHeight;})()'),true);
+   assert.equal(await js('(()=>{const panel=document.querySelector(".vpn-type-picker"),body=document.querySelector(".vpn-type-picker-body"),box=panel.getBoundingClientRect();return box.top>=0 && box.bottom<=innerHeight+1 && box.left>=0 && box.right<=innerWidth+1 && panel.scrollWidth<=panel.clientWidth && body.scrollHeight>=body.clientHeight;})()'),true);
    await js('(()=>{const body=document.querySelector(".vpn-type-picker-body");body.scrollTop=body.scrollHeight;})()');
    assert.equal(await js('(()=>{const last=[...document.querySelectorAll(".vpn-type-engine")].at(-1).getBoundingClientRect(),body=document.querySelector(".vpn-type-picker-body").getBoundingClientRect(),close=document.querySelector("[aria-label=关闭接入类型选择]").getBoundingClientRect();return last.top>=body.top && last.bottom<=body.bottom+1 && close.top>=0 && close.bottom<=innerHeight;})()'),true);
    await capture('vpn-type-picker-'+width+'x'+height);

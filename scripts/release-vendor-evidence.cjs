@@ -21,81 +21,6 @@ const digest = (file,algorithm = 'sha256') => {
   return h.digest('hex');
 };
 
-function gitSource(name,offline) {
-  const {commit,tree,url} = lock.git[name];
-  const dir = input(name === 'gcc' ? 'gcc-src.git' : 'dist-'+name);
-  const git = (...args) => execFileSync('git',['-C',dir,'-c','core.autocrlf=false',...args],
-    {windowsHide:true,env:{...process.env,GIT_TERMINAL_PROMPT:'0',GIT_NO_REPLACE_OBJECTS:'1'}});
-  if (!fs.existsSync(dir)) {
-    assert.ok(!offline,'Missing Git source: '+name);
-    fs.mkdirSync(dir);
-    git('init','--bare','--quiet');
-  }
-  const hasRevision = () => {
-    try { return git('rev-parse','--verify','--quiet',commit+'^{tree}').toString().trim() === tree; }
-    catch { return false; }
-  };
-  if (!hasRevision()) {
-    assert.ok(!offline,'Missing pinned tree: '+name);
-    // Fedora exposes the release branch, but may reject a fetch by unadvertised object.
-    git('fetch','--quiet','--no-tags',name==='gcc'?'--depth=1':'--depth=100',url,
-      name==='gcc'?commit:'refs/heads/f44');
-  }
-  assert.ok(hasRevision(),'Unexpected Git tree: '+name);
-  return (...args)=>git(...args,commit);
-}
-
-function checkFedoraSources(sources,pairs) {
-  const files = Array.from(sources.matchAll(/^SHA512 \(([^)]+)\) = ([a-f0-9]{128})\r?$/gm));
-  assert.deepEqual(files.map(x=>x[1]).sort(),Object.keys(pairs).sort(),'Unexpected Fedora source list');
-  for (const [,name,expected] of files) assert.equal(digest(pairs[name],'sha512'),expected,name);
-}
-
-function fedora(stage,offline,add) {
-  const dest = path.join(stage,'openconnectAndLibraries');
-  const recipes = {};
-  for (const name of ['gnutls','mingw-gcc']) {
-    const git = gitSource(name,offline);
-    const archive = path.join(dest,name+'-fedora.tar');
-    git('archive','--format=tar','--output='+archive);
-    recipes[name] = {sources:member(archive,'sources').toString(),spec:member(archive,name+'.spec').toString()};
-    const spec = recipes[name].spec;
-    for (const [,patch] of spec.matchAll(/^Patch\d*:\s+(\S+\.patch)\s*$/gm)) {
-      assert.ok(member(archive,patch).length>0,patch);
-    }
-  }
-  const gnu = recipes.gnutls;
-  assert.match(gnu.spec,/^Version:\s+3\.8\.13\s*$/m);
-  checkFedoraSources(gnu.sources,{
-    'gnutls-3.8.13.tar.xz':input('fed-gnutls-upstream.tar.xz'),
-    'gnutls-3.8.13.tar.xz.sig':input('gnutls-src.sig'),
-    'gnutls-release-keyring.gpg':input('gnutls-upstream.gpg'),
-    'gmp-6.2.1.tar.xz':input('gmp-src.xz'),
-    'leancrypto-1.6.0.tar.gz':input('leancrypto-upstream.tar.gz'),
-  });
-  const spec = recipes['mingw-gcc'].spec;
-  const revision = spec.match(/^%global gitrev (\w+)$/m)?.[1];
-  assert.equal(revision,lock.git.gcc.commit);
-  assert.match(spec,/^%global DATE 20260501$/m);
-  assert.match(spec,/^%global gcc_version 16\.1\.1$/m);
-  assert.match(spec,/^Release:\s+1%/m);
-  const name='gcc-16.1.1-20260501';
-  const tar=input(name+'.tar');
-  if (!fs.existsSync(tar)) {
-    const git = gitSource('gcc',offline);
-    const tmp = tar+'.'+process.pid+'.tmp';
-    try {
-      git('archive','--format=tar','--prefix='+name+'/','--output='+tmp);
-      assert.equal(digest(tmp),lock.git.gcc.tarSha256,'Unexpected GCC source archive');
-      fs.renameSync(tmp,tar);
-    } finally { if (fs.existsSync(tmp)) fs.unlinkSync(tmp); }
-  }
-  assert.equal(digest(tar),lock.git.gcc.tarSha256,'GCC archive was modified');
-  fs.copyFileSync(tar,path.join(dest,name+'.tar'));
-  for (const file of ['COPYING3','COPYING.RUNTIME','COPYING3.LIB']) add('libgcc / '+file,member(tar,name+'/'+file));
-  return {gcc:{commit:revision,tarSha256:lock.git.gcc.tarSha256},gnutls:{verifiedInputs:5}};
-}
-
 function credits() {
   const notices=new Map();
   function add(label,bytes) {
@@ -108,28 +33,6 @@ function credits() {
     return [...notices].map(([body,ids])=>ids.join('\n')+'\n\n'+body+'\n').join('\n------------------------------------------------------------\n\n');
   }
   return {add,render};
-}
-
-function rpmNotices(scratch,add) {
-  const map = {
-    'mingw-gettext':'gettext-runtime/intl/COPYING.LIB','mingw-gmp':'COPYING.LESSERv3',
-    'mingw-libtasn1':'COPYING.LESSERv2','mingw-libxml2':'Copyright','mingw-nettle':'COPYING.LESSERv3',
-    'mingw-win-iconv':'readme.txt','mingw-winpthreads':'mingw-w64-libraries/winpthreads/COPYING',
-    'mingw-zlib':'LICENSE','copr-lz4':'lib/LICENSE','copr-stoken':'COPYING.LIB',
-  };
-  const spdx = {};
-  for (const [name,file] of Object.entries(map)) {
-    const rpm = input(name+'.src.rpm');
-    const source = list(rpm).find(f=>/^[\w.-]+\.tar\.(gz|xz|bz2)$/.test(f));
-    assert.ok(source,name);
-    const archive=path.join(scratch,source);
-    fs.writeFileSync(archive,member(rpm,source));
-    const license = member(rpm,'*.spec').toString().match(/^License:\s*(.+)$/mi)?.[1].trim();
-    assert.ok(license,name);
-    spdx[name]=license;
-    add(name+' / '+file,member(archive,'*/'+file));
-  }
-  return spdx;
 }
 
 function chromium(add) {
@@ -158,18 +61,13 @@ function chromium(add) {
     build:'go run ./cmd/build-naive --target=windows/amd64 build'};
 }
 
-function supplement(stage,scratch,offline) {
+function supplement(stage) {
   const {add,render}=credits();
-  const sources=fedora(stage,offline,add);
-  const packages=rpmNotices(scratch,add);
   const chromiumBuild=chromium(add);
-  for (const [archive,files] of Object.entries({
-    'fed-gnutls-upstream.tar.xz':['COPYING.LESSERv2'],'leancrypto-upstream.tar.gz':['LICENSE','LICENSE.bsd','LICENSE.gplv2'],
-    'gmp-src.xz':['COPYING.LESSERv3'],'cronet-patch.zip':['LICENSE'],
-  })) for (const name of files) add(archive+' / '+name,member(input(archive),'*/'+name));
+  add('cronet-patch.zip / LICENSE',member(input('cronet-patch.zip'),'*/LICENSE'));
   const body=render();
   fs.writeFileSync(path.join(stage,'COMPONENT-NOTICES.txt'),body);
   fs.writeFileSync(path.join(root,'LICENSES','COMPONENT-NOTICES.txt'),body);
-  return {sources,packages,chromiumBuild,noticesSha256:digest(path.join(stage,'COMPONENT-NOTICES.txt'))};
+  return {chromiumBuild,noticesSha256:digest(path.join(stage,'COMPONENT-NOTICES.txt'))};
 }
-module.exports={supplement,checkFedoraSources,credits,digest};
+module.exports={supplement,credits,digest};

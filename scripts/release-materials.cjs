@@ -16,11 +16,11 @@ function reportingStatus(request = () => execFileSync('curl.exe',[
 // Missing checklist entries must block publication just like unchecked ones.
 const required = {
   binaryRedistribution: [
-    'wintun', 'openconnectAndLibraries',
+    'wintun',
     'cronetAndChromium', 'ruleSnapshots', 'coreDependencyCorrespondingSource',
   ],
   releaseOperations: [
-    'traditionalVpnGatewayValidation', 'privateSecurityContactConfigured',
+    'privateSecurityContactConfigured',
     'cleanWindowsValidation', 'artifactSigningOrProvenance',
   ],
 };
@@ -39,7 +39,6 @@ function pendingMaterials(materials, root = path.resolve(__dirname, '..'), live 
     const items = materials[group] ?? {};
     for (const key of new Set([...keys, ...Object.keys(items)])) {
       if (key === 'privateSecurityContactConfigured' && live.reporting === true) continue;
-      if (key === 'traditionalVpnGatewayValidation' && live.accepted === true) continue;
       if (items[key] !== true || !hasEvidence(root, materials.evidence?.[key])) pending.push(key);
     }
   }
@@ -47,8 +46,7 @@ function pendingMaterials(materials, root = path.resolve(__dirname, '..'), live 
 }
 
 function review(materials, online = false) {
-  const live = { reporting:online ? reportingStatus() : undefined,
-    accepted:require('./vpn-acceptance.cjs').approved() };
+  const live = { reporting:online ? reportingStatus() : undefined };
   return {pending:pendingMaterials(materials,undefined,live),...live};
 }
 

@@ -12,9 +12,7 @@ import {
   toNetworkCidr,
   ipInCidr,
 } from '../main/system/vpn/WindowsNetQuery';
-import { rasEntryName, describeRasdialExitCode } from '../main/system/vpn/RasVpnEngine';
-import { parseOpenConnectLine, OPENCONNECT_PROTOCOL_MAP } from '../main/system/vpn/OpenConnectEngine';
-import { resolveVpnEngineType, effectiveEngineProfile } from '../main/system/vpn/VpnEngineManager';
+import { isRetiredVpnProfile } from '../utils/vpnProfiles';
 import { ProxyNode, RouteRule, AppRule, DnsConfig, AppSettings, VpnProfile, VpnSplitConfig } from '../types';
 
 const TEST_DB_DIR = path.resolve(__dirname, 'temp_db_vpn_test');
@@ -305,47 +303,12 @@ describe('WindowsNetQuery 纯逻辑', () => {
 });
 
 describe('引擎纯逻辑', () => {
-  test('rasEntryName 生成 ASCII 稳定条目名', () => {
-    const profile = { id: 'vpn-ab12cd34ef', name: 'x', type: 'ikev2' as const, server: 's', createdAt: 0 };
-    assert.equal(rasEntryName(profile as VpnProfile), 'BlueWing VPN vpnab12cd34e');
-    assert.equal(rasEntryName({ ...profile, id: '!!' } as VpnProfile), 'BlueWing VPN x');
+  test('only WireGuard remains active in the legacy profile store', () => {
+    assert.equal(isRetiredVpnProfile({type:'wireguard'}),false);
+    for (const type of ['ikev2','l2tp','sstp','openvpn','softether','anyconnect','fortinet','globalprotect','pulse','nc','f5','array'] as const) {
+      assert.equal(isRetiredVpnProfile({type}),true, type);
+    }
   });
-
-  test('describeRasdialExitCode 常见错误码可读化', () => {
-    assert.equal(describeRasdialExitCode(0), '连接成功');
-    assert.ok(describeRasdialExitCode(691).includes('认证失败'));
-    assert.ok(describeRasdialExitCode(809).includes('网络连接'));
-    assert.ok(describeRasdialExitCode(789).includes('预共享密钥'));
-    assert.ok(describeRasdialExitCode(800).includes('无法建立'));
-    assert.ok(describeRasdialExitCode(2333).includes('2333'));
-  });
-
-  test('parseOpenConnectLine 识别连接成功/证书钉扎/认证失败', () => {
-    assert.deepEqual(parseOpenConnectLine('Connected as 10.8.0.6, using SSL+DTLS'), {
-      type: 'connected',
-      ipv4: '10.8.0.6',
-    });
-    const cert = parseOpenConnectLine('To trust this server, add --servercert pin-sha256:AbCd1234=');
-    assert.equal(cert?.type, 'cert-failed');
-    assert.equal(cert?.certPin, 'pin-sha256:AbCd1234=');
-    assert.equal(parseOpenConnectLine('Failed to obtain WebVPN cookie in relogin')?.type, 'auth-failed');
-  });
-
-  test('openconnect 协议映射覆盖全部 openconnect 家族档案类型', () => {
-    // 与随包引擎 --version 声明的协议集一致:anyconnect, nc, gp, pulse, f5, fortinet, array
-    assert.deepEqual(Object.keys(OPENCONNECT_PROTOCOL_MAP).sort(), [
-      'anyconnect',
-      'array',
-      'f5',
-      'fortinet',
-      'globalprotect',
-      'nc',
-      'pulse',
-    ]);
-    assert.equal(OPENCONNECT_PROTOCOL_MAP.globalprotect, 'gp');
-    assert.equal(OPENCONNECT_PROTOCOL_MAP.nc, 'nc');
-  });
-
   test('WireGuard 型 VPN:注入 vpn-wg endpoint,内网 CIDR 路由到隧道且先于私网直连', () => {
     const wgVpn: VpnSplitConfig = {
       adapterName: '',
@@ -378,44 +341,6 @@ describe('引擎纯逻辑', () => {
     assert.equal(vpnDns.detour, 'vpn-wg');
     // 解析器省略(vpn-dns 规则需对出站解析生效)
     assert.equal(config.route.default_domain_resolver, undefined);
-  });
-
-  test('resolveVpnEngineType:wireguard 归为原生隧道', () => {
-    assert.equal(resolveVpnEngineType({ type: 'wireguard' }), 'wireguard');
-  });
-
-  test('resolveVpnEngineType:softether 按兼容端点解析,其余按类型/协议表', () => {
-    assert.equal(resolveVpnEngineType({ type: 'softether', softetherMode: 'l2tp' }), 'l2tp');
-    assert.equal(resolveVpnEngineType({ type: 'softether', softetherMode: 'sstp' }), 'sstp');
-    assert.equal(resolveVpnEngineType({ type: 'softether', softetherMode: 'openvpn' }), null);
-    assert.equal(resolveVpnEngineType({ type: 'softether' }), 'l2tp', 'softether 默认 l2tp 端点');
-    assert.equal(resolveVpnEngineType({ type: 'ikev2' }), 'ikev2');
-    assert.equal(resolveVpnEngineType({ type: 'openvpn' }), null);
-    assert.equal(resolveVpnEngineType({ type: 'fortinet' }), 'openconnect');
-    assert.equal(resolveVpnEngineType({ type: 'array' }), 'openconnect');
-    assert.equal(resolveVpnEngineType({ type: 'nonsense' as any }), null);
-  });
-
-  test('effectiveEngineProfile:softether 改写为端点类型且凭据/网段继承', () => {
-    const base: VpnProfile = {
-      id: 'se-1',
-      name: '公司 SoftEther',
-      type: 'softether',
-      server: 'vpn.example.com',
-      username: 'hub01\\alice',
-      password: 'pw',
-      l2tpPsk: 'psk',
-      extraRoutes: ['10.7.0.0/16'],
-      createdAt: 1,
-    };
-    const l2tp = effectiveEngineProfile(base);
-    assert.equal(l2tp.type, 'l2tp');
-    assert.equal(l2tp.l2tpPsk, 'psk');
-    assert.deepEqual(l2tp.extraRoutes, ['10.7.0.0/16']);
-    const ovpn = effectiveEngineProfile({ ...base, softetherMode: 'openvpn' });
-    assert.equal(ovpn.type, 'openvpn');
-    // 非 softether 原样返回
-    assert.equal(effectiveEngineProfile({ ...base, type: 'ikev2' }).type, 'ikev2');
   });
 });
 

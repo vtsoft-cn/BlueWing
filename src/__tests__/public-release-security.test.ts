@@ -5,10 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import net from 'node:net';
 import { spawn, execFileSync } from 'node:child_process';
-import childProcess from 'node:child_process';
 import { privateDirectory } from '../main/security/PrivateFiles';
-import { RasCredentials, RAS_NATIVE_SOURCE, RAS_SETUP_SCRIPT, RAS_CLEAR_SCRIPT } from '../main/system/vpn/RasCredentials';
-import { RasVpnEngine, rasEntryName } from '../main/system/vpn/RasVpnEngine';
 import { testEncryption } from './helpers/encryption';
 import { CredentialSecurity } from '../main/security/CredentialSecurity';
 import { Database } from '../main/db/Database';
@@ -30,35 +27,6 @@ function temp(t: any): string {
 }
 const node: any = { id:'fixture',name:'fixture',type:'trojan',server:'192.0.2.1',port:443,groupId:'default',password:'fixture-node-password',privateKey:'fixture-private-key',rawOutbound:{custom_header:'fixture-custom-token'} };
 const settings: any = { theme:'dark',mixedPort:2080,allowLan:false,tunEnabled:false,routingMode:'direct',webdav:{serverUrl:'https://backup.example',username:'fixture',password:'fixture-webdav-secret',backupPassphrase:'fixture-backup-passphrase',remotePath:'backup',autoSync:false} };
-
-test('RAS Unicode credential pipe and native structure compile without putting secrets in argv', {skip:process.platform !== 'win32'}, async t => {
-  const secret="fixture-秘密'$(not-executed)\ncredential";
-  let command='';const original=childProcess.spawn.bind(childProcess);
-  t.mock.method(childProcess,'spawn',((exe:any,args:any,options:any)=>{command=[exe,...args].join(' ');return original(exe,args,options);}) as any);
-  // Compile P/Invoke metadata, but never call RAS or change any connection/credential.
-  const probe=`$ErrorActionPreference='Stop';[Console]::InputEncoding=[Text.Encoding]::UTF8;$data=[Console]::In.ReadToEnd()|ConvertFrom-Json;Add-Type -TypeDefinition @'\n${RAS_NATIVE_SOURCE}\n'@\n@{ok=($data.password -ceq $data.psk);code=[Runtime.InteropServices.Marshal]::SizeOf([type][BlueWingRasCredentials+Credentials])}|ConvertTo-Json -Compress`;
-  assert.deepEqual(await RasCredentials.run(probe,{user:'示例用户',password:secret,psk:secret}),{ok:true,code:1068});
-  assert.ok(!command.includes(secret));
-  await assert.rejects(()=>RasCredentials.run(RAS_SETUP_SCRIPT,{password:'x'.repeat(257)}),/格式|长度/);
-});
-
-test('RAS setup errors fail closed without dialing and clear the owned credentials', async t => {
-  const calls:any[]=[];let dialed=false;
-  t.mock.method(RasCredentials,'run',async(script:string,data:any)=>{calls.push({script,data});return {ok:script===RAS_CLEAR_SCRIPT,code:5};});
-  const engine:any=new RasVpnEngine();engine.rasdial=async()=>{dialed=true;return 0;};
-  const errors:string[]=[];
-  await engine.start({profile:{id:'fixture',type:'l2tp',server:'vpn.example',username:'fixture-user',password:'fixture-password',l2tpPsk:'fixture-psk'},onError:(e:string)=>errors.push(e)} as any);
-  assert.equal(dialed,false);assert.equal(calls[0].script,RAS_SETUP_SCRIPT);assert.equal(calls[1].script,RAS_CLEAR_SCRIPT);
-  assert.ok(errors[0].includes('5'));assert.ok(!errors[0].includes('fixture-password'));
-});
-
-test('RAS dialing uses only the owned entry name and cleans credentials on failure', async t => {
-  const calls:string[]=[];t.mock.method(RasCredentials,'run',async(script:string)=>{calls.push(script);return {ok:true};});
-  const profile:any={id:'fixture',type:'l2tp',server:'vpn.example',username:'fixture-user',password:'fixture-password',l2tpPsk:'fixture-psk'};
-  const engine:any=new RasVpnEngine();let args:string[]=[];engine.rasdial=async(value:string[])=>{args=value;return 691;};
-  await engine.start({profile,onError:()=>{}} as any);
-  assert.deepEqual(args,[rasEntryName(profile)]);assert.deepEqual(calls,[RAS_SETUP_SCRIPT,RAS_CLEAR_SCRIPT]);
-});
 
 test('OS encryption errors never create a reversible fallback', t => {
   t.after(() => CredentialSecurity.useProvider(testEncryption));

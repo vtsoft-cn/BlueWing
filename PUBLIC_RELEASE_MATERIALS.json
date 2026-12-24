@@ -5,20 +5,17 @@
   "confirmationDate": "2026-11-03",
   "binaryRedistribution": {
     "wintun": true,
-    "openconnectAndLibraries": true,
     "cronetAndChromium": true,
     "ruleSnapshots": true,
     "coreDependencyCorrespondingSource": true
   },
   "releaseOperations": {
-    "traditionalVpnGatewayValidation": false,
     "privateSecurityContactConfigured": false,
     "cleanWindowsValidation": true,
     "artifactSigningOrProvenance": true
   },
   "evidence": {
     "wintun": "docs/review/component-sources.md",
-    "openconnectAndLibraries": "docs/review/component-sources.md",
     "cronetAndChromium": "docs/review/component-sources.md",
     "coreDependencyCorrespondingSource": "docs/review/component-sources.md",
     "cleanWindowsValidation": "https://github.com/vtsoft-cn/BlueWing/actions/runs/51316147805",

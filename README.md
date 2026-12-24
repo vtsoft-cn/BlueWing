@@ -34,7 +34,7 @@
 
 ## 下载
 
-前往 [GitHub Releases](https://github.com/vtsoft-cn/BlueWing/releases) 查看公开版本和更新说明。有 Windows 安装包的版本会在 **Assets** 中提供 `BlueWingConnect-Setup.exe`。如果该版本只提供源码，可以按 [本地开发](#本地开发) 的步骤构建。
+打开 [最新正式版](https://github.com/vtsoft-cn/BlueWing/releases/latest)，在 **Assets** 中下载文件名以 `-Setup.exe` 结尾的 Windows x64 安装包。版本说明和旧版下载见 [全部版本](https://github.com/vtsoft-cn/BlueWing/releases)。如需自行构建，请参阅 [本地开发](#本地开发)。
 
 ## BlueWing 的特点
 
@@ -88,8 +88,8 @@
 | EasyConnect | 内置接入，支持账号密码和已实现的动态码认证流程；已有部分真实网关验证，兼容性仍取决于具体网关 |
 | SoftEther | 内置 Virtual HUB 与账号密码接入；已有真实网关验证，TUN 下提供 IPv4 TCP / UDP / ICMP 路径 |
 | aTrust | 已实现登录域、认证方式发现及部分交互认证；要求可信终端的网关可能拒绝接入，尚不能作为通用替代方案 |
-| IKEv2、L2TP/IPsec、SSTP、WireGuard 及其他企业网关协议 | 保留为实验功能，尚未完成真实网关验收，默认收起在“更多接入方式”中 |
-| 历史 OpenVPN 接入 | 已移除独立客户端及其配套运行库。旧配置保留，可删除，无法新建或连接。 |
+| WireGuard | 作为实验功能保留在“更多接入方式”中 |
+| 历史 RAS、OpenVPN 和 OpenConnect 接入 | 原配置保留，可备份和删除，无法新建或连接。原生 SoftEther 不受影响。 |
 
 界面中的接入类型表示存在实现入口，不代表所有服务器版本、认证方式、终端检查和网络组合均兼容。内置企业隧道目前不提供 IPv6；不同接入的 UDP / ICMP 能力也不相同。详细范围见 [多 VPN 接入设计](docs/design/multi-vpn-access.md) 和 [SoftEther 接入说明](docs/design/softether-access-implementation.md)。
 

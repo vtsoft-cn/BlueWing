@@ -308,13 +308,8 @@ export interface InstalledAppInfo {
 // VPN 接入(在应用内直接登录第三方 VPN 账号)
 // ---------------------------------------------------------------------------
 
-/** VPN 账号类型:ikev2/l2tp/sstp 走 Windows 原生 RAS(零依赖);openvpn 只用于读取旧配置。
- *  anyconnect/fortinet/globalprotect/pulse/nc/f5/array 走打包的
- *  openconnect.exe(Cisco AnyConnect / FortiClient SSL VPN / Palo Alto GlobalProtect /
- *  Pulse(Ivanti) / Juniper Network Connect / F5 BIG-IP / Array Networks 协议)。
- * softether 复用服务器自带的兼容端点(L2TP/SSTP),由 softetherMode 决定实际引擎。
- * WireGuard 不在此列——它原生作为 sing-box 节点出站,在"节点"页手动添加即可。
- * EasyConnect/aTrust/UniVPN 为厂商私有协议,无开源实现,不支持应用内登录(UI 提示)。 */
+/** 本配置类型仅支持启用 WireGuard。其他类型供历史记录展示、备份与删除。
+ * EasyConnect、aTrust 和原生 SoftEther 单独使用 CorporateVpnProfile。 */
 export type VpnProfileType =
   | 'ikev2'
   | 'l2tp'
@@ -330,7 +325,7 @@ export type VpnProfileType =
   | 'softether'
   | 'wireguard';
 
-/** SoftEther 服务器自带的客户端兼容端点(服务器默认同时开启),决定实际使用的引擎 */
+/** 旧版 SoftEther 兼容端点，保留以便读取历史配置 */
 export type SoftEtherMode = 'l2tp' | 'sstp' | 'openvpn';
 
 export interface VpnProfile {

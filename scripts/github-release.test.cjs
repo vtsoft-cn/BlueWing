@@ -6,28 +6,26 @@ const { pendingMaterials } = require('./release-materials.cjs');
 const { checkRuntime, verifyWintun } = require('./release-components.cjs');
 const { moduleKey } = require('./release-go-sources.cjs');
 const { reportingStatus } = require('./release-materials.cjs');
-const { credits, checkFedoraSources } = require('./release-vendor-evidence.cjs');
-const { valid, stateOK, protocols, checks } = require('./vpn-acceptance.cjs');
+const { credits } = require('./release-vendor-evidence.cjs');
 
-test('OpenVPN is retired, including unpacked files left by a previous build', () => {
+test('Legacy VPN engines are retired, including unpacked files left by a previous build', () => {
   const fs = require('node:fs'), path = require('node:path');
   const {checkDistribution} = require('./release-components.cjs');
-  assert.deepEqual(protocols,['ras','openconnect']);
-  assert.ok(!Object.values(require('./release-inputs.json').inputs).some(x=>x.group==='openvpnAndLibraries'));
+  assert.ok(!Object.values(require('./release-inputs.json').inputs).some(x=>['openvpnAndLibraries','openconnectAndLibraries'].includes(x.group)));
   const dir=fs.mkdtempSync(path.join(require('node:os').tmpdir(),'bw-bin-'));
   try {
     const sub=path.join(dir,'vpn');
     fs.mkdirSync(sub);
-    fs.writeFileSync(path.join(sub,'openconnect.exe'),'fixture');
+    fs.writeFileSync(path.join(sub,'wintun.dll'),'fixture');
     checkDistribution(dir);
-    for(const name of ['OpenVPN.exe','vcruntime140.DLL']) {
+    for(const name of ['OpenVPN.exe','OpenConnect.exe','libopenconnect-5.dll','vpnc-script-win.js','vcruntime140.DLL']) {
       const file=path.join(sub,name);
       fs.writeFileSync(file,'fixture');
-      assert.throws(()=>checkDistribution(dir),/legacy OpenVPN/);
+      assert.throws(()=>checkDistribution(dir),/retired VPN/);
       fs.unlinkSync(file);
     }
     fs.mkdirSync(path.join(sub,'openvpn'));
-    assert.throws(()=>checkDistribution(dir),/legacy OpenVPN/);
+    assert.throws(()=>checkDistribution(dir),/retired VPN/);
   } finally { fs.rmSync(dir,{recursive:true,force:true}); }
 });
 
@@ -44,38 +42,14 @@ test('a public reporting endpoint can satisfy only the reporting requirement', (
   }
 });
 
-test('acceptance requires a complete, current, sanitized record with all protocols', () => {
-  const sample = {schema:1,fingerprint:'test',tests:{}};
-  const ok = Object.fromEntries(checks.map(k=>[k,true]));
-  for (const p of protocols) sample.tests[p]={date:'2020-01-01',...ok};
-  assert.ok(valid(sample,'test'));
-  assert.ok(!valid(sample,'old'));
-  sample.tests.ras.recovered=false;
-  assert.ok(!valid(sample,'test'));
-  sample.tests.ras.recovered=true;
-  sample.tests.ras.username='fixture';
-  assert.ok(!valid(sample,'test'));
-  delete sample.tests.ras;
-  assert.ok(!valid(sample,'test'));
-  assert.ok(valid(sample,'test',true));
-});
-
-test('VPN observer rejects dirty baselines and incomplete restoration', () => {
-  const off = {present:false,active:false,network:'A'.repeat(64)};
-  const on = {present:true,active:true,network:'B'.repeat(64)};
-  assert.ok(stateOK(off,on,true));
-  assert.ok(stateOK(off,off,false));
-  assert.ok(!stateOK(on,on,true));
-  assert.ok(!stateOK(off,{...off,network:on.network},false));
-  assert.ok(!stateOK(off,{...off,present:true},false));
-});
-
-test('Fedora checks all source digests and the full declared input list', () => {
-  const hash = createHash('sha512').update(require('node:fs').readFileSync(__filename)).digest('hex');
-  const record = 'SHA512 (sample) = '+hash;
-  checkFedoraSources(record,{sample:__filename});
-  assert.throws(()=>checkFedoraSources(record,{}));
-  assert.throws(()=>checkFedoraSources(record,{sample:require.resolve('./release-inputs.json')}));
+test('retired clients cannot impose a gateway acceptance prerequisite on tag builds', () => {
+  const m=structuredClone(require('../PUBLIC_RELEASE_MATERIALS.json'));
+  assert.ok(!Object.hasOwn(m.releaseOperations,'traditionalVpnGatewayValidation'));
+  assert.ok(!Object.hasOwn(m.binaryRedistribution,'openconnectAndLibraries'));
+  assert.deepEqual(pendingMaterials(m,undefined,{reporting:true}),[]);
+  assert.ok(pendingMaterials(m,undefined,{reporting:false}).includes('privateSecurityContactConfigured'));
+  m.binaryRedistribution.ruleSnapshots=false;
+  assert.deepEqual(pendingMaterials(m,undefined,{reporting:true}),['ruleSnapshots']);
 });
 
 test('license notices retain attribution for identical texts', () => {

@@ -127,13 +127,13 @@ app.whenReady().then(async () => {
   await wait('document.querySelector(".vpn-access")?.innerText.includes("已知公司资源仍保持保护")');
   assert.equal(await js(hasButton('连接 VPN')), true);
   // Upgrades preserve retired profiles without allowing the executable to start.
-  for (const fields of [{type:'openvpn'}, {type:'softether',softetherMode:'openvpn'}]) {
+  for (const fields of [{type:'openvpn'}, {type:'ikev2'}, {type:'anyconnect'}, {type:'softether',softetherMode:'sstp'}]) {
     savedEngines = [{...fields,id:'retired',name:'LegacyFixture',server:'vpn.example.com',createdAt:1}];
     window.webContents.send('evpn:profiles',savedEngines);
     const entry = 'document.querySelector("[aria-label=\\"删除VPN 接入 LegacyFixture\\"]")';
     await wait('!!'+entry);
     await js(entry+'.parentElement.click()');
-    await wait('document.body.innerText.includes("此版本已移除 OpenVPN 接入")');
+    await wait('document.body.innerText.includes("此接入方式已停用")');
     assert.equal(await js(hasButton('连接 VPN')),false);
     assert.equal(await js('document.querySelector("[aria-label=编辑接入配置]").disabled'),true);
     await js(entry+'.click()');

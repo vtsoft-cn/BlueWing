@@ -2,9 +2,9 @@
 
 ## 生成和复核
 
-在 Windows x64 上安装 Node 24、Go 1.26.12、PowerShell 7、Python 3、Git 与 7-Zip，使用系统的 tar.exe 和 curl.exe。先按项目脚本构建两个内核并运行 `npm run licenses:inventory`，再运行 `npm run release:materials`。上游输入默认缓存在 `temp/oss-sources/`。使用 `npm run release:materials -- --offline` 需要所有依赖、工具链、固定输入和规则数据已在本机就绪。
+在 Windows x64 上安装 Node 24、Go 1.26.12、PowerShell 7、Python 3、Git，使用系统的 tar.exe 和 curl.exe。先按项目脚本构建两个内核并运行 `npm run licenses:inventory`，再运行 `npm run release:materials`。上游输入默认缓存在 `temp/oss-sources/`。使用 `npm run release:materials -- --offline` 需要所有依赖、工具链、固定输入和规则数据已在本机就绪。
 
-标签构建会自动执行相同校验。仅验证不发版时，在 Actions → Verify Windows build → Run workflow 勾选来源检查。修改第三方文件后，先核对上游原件与版本，再更新 `scripts/release-inputs.json` 中的 URL 和摘要。遇到上游变更时不要直接接受新摘要。安装器 RPM 和构建日志只用于核验，不重复分发。
+标签构建会自动执行相同校验。仅验证不发版时，在 Actions → Verify Windows build → Run workflow 勾选来源检查。修改第三方文件后，先核对上游原件与版本，再更新 `scripts/release-inputs.json` 中的 URL 和摘要。遇到上游变更时不要直接接受新摘要。
 
 - `component-evidence.json` 记录两个源码包的 SHA-256、DLL 对应关系、Wintun API、模块数量和重建结果。
 - `third-party-sources.zip` 中的 `release-inputs.json` 记录锁定的下载地址和 SHA-256。按组件收录源码、构建配方和规则输入。文件名相同但版本不同的依赖必须各自保留。
@@ -12,34 +12,11 @@
 
 ## 1. Wintun 0.14.1
 
-已将两份 amd64 DLL 与 [WireGuard 官方压缩包](https://www.wintun.net/builds/wintun-0.14.1.zip) 比对，确认字节一致、签名有效、许可原文随包。核对[预编译许可第 3 条](https://git.zx2c4.com/wintun/tree/prebuilt-binaries-license.txt)涉及的调用范围时，检查了 Go 的 golang.zx2c4.com/wintun 封装及 OpenConnect 的 wintun.c。两处各使用 14 个接口，均在随包 wintun.h 中定义。核验脚本对照头文件检查实际调用名称。未修改 DLL，项目不单独发布 DLL 或宣称官方背书。
+安装包包含一份 `bin/wintun.dll`。已与 [WireGuard 官方压缩包](https://www.wintun.net/builds/wintun-0.14.1.zip) 的 amd64 文件比对，签名有效，保留预编译许可原文。核验脚本检查 Go 封装调用的 14 个接口均在官方头文件中声明。未修改 DLL，项目不单独发布 DLL 或宣称官方背书。
 
-两个内核从 bin 加载运行库。OpenConnect 的 wintun.c 显式使用 LOAD_LIBRARY_SEARCH_APPLICATION_DIR，因此安装目录中须在 openconnect.exe 旁再放一份。两处共享同一来源、同一摘要。更换使用者或封装时需复核。
+## 2–3. 已移除的桌面程序
 
-## 2. OpenVPN 桌面程序已移除
-
-从本次修订起，发行文件不包含原有 OpenVPN 2.7.8-I002 目录、其 vcruntime140.dll 和配套工具，材料任务不再获取对应 MSI 或打包其源码。构建前和安装包检查都会拒绝这些遗留文件。旧版本及其分发条件不受此变更影响。sing-box 中独立的 Go 模块按内核依赖保留许可和源码。
-
-## 3. OpenConnect 9.21.git.25.70d1e79
-
-[构建 10748288 的 Fedora 44 x86_64 目录](https://download.copr.fedorainfracloud.org/results/dwmw2/openconnect/fedora-44-x86_64/10748288-mingw-openconnect/)提供安装器 RPM、源 RPM 和 builder-live.log.gz。按源 RPM 的规范文件定位 70d1e79d1e55849dfc71dcc199b1edb535b547e4。只提取安装器内容，逐项匹配 17 个二进制和 vpnc-script-win.js。文本允许 Git 换行差异。COPYING.LGPL 在安装目录 LICENSES/upstream/OpenConnect-LGPL-2.1.txt 中保留一份。
-
-| DLL | 对应源码 |
-| --- | --- |
-| libopenconnect、openconnect.exe、list-system-keys.exe | oc-44-src.rpm |
-| iconv、libgmp、libintl、libnettle 与 libhogweed | mingw-win-iconv、mingw-gmp、mingw-gettext、mingw-nettle |
-| libtasn1、libwinpthread、libxml2、zlib1 | mingw-libtasn1、mingw-winpthreads、mingw-libxml2、mingw-zlib |
-| liblz4、libstoken | COPR 的 mingw-lz4、mingw-stoken |
-| libgnutls、libgcc_s_seh | 下方的 Fedora 打包配方、补丁和对应上游源码 |
-| wintun | 同第 1 项 |
-
-版本以构建日志为准。两个历史源 RPM 使用以下等价构建材料，未声称取得原始 RPM 文件。
-
-- GnuTLS 3.8.13-1.fc44 使用 Fedora 的 [272f7a3](https://src.fedoraproject.org/rpms/gnutls/c/272f7a38412003bb14257e7270e195527a0f585c)。解开 gnutls-fedora.tar，按 sources 清单恢复文件名。上游源码、签名、密钥环、GMP 及 leancrypto 均与 Fedora 的 SHA-512 匹配。spec、补丁和配置脚本一并保留。
-- libgcc 使用 mingw-gcc 16.1.1-1.fc44 的 [054f7cb](https://src.fedoraproject.org/rpms/mingw-gcc/c/054f7cb0896af1b96aaee217dd59352f1546ec4e)。解开 mingw-gcc-fedora.tar，使用其中的两份补丁和 spec。gcc-16.1.1-20260501.tar 由 spec 中的[精确源码提交](https://gnu.googlesource.com/gcc/+/f4e68dc3bdc8f1c5d202db92c8c7bcd89c638688)生成，用 `xz -T1 -9e -k gcc-16.1.1-20260501.tar` 可按配方压缩。
-- 本次按上述方式重新压缩的 GCC 文件与 Fedora `sources` 中的 SHA-512 不同，原因未确定。交付物固定的是 spec 指定的 Git 提交、目录树与未压缩 tar 的 SHA-256，不将重压文件标作 Fedora 原件。
-- 在 Fedora 44 构建环境中，将各自的外部源文件与补丁放到 rpmbuild 的 SOURCES，使用 `rpmbuild -ba` 配合对应 spec 构建。其余依赖的源 RPM 可用 `rpmbuild --rebuild` 重建。各依赖见 release-inputs.json 的 fedora 字段和 component-evidence.json 的 vendor.packages。
-- OpenConnect 以独立进程运行。对 LGPL 动态库，可在测试副本中保留原件，退出应用后用 ABI 兼容、同名的 x64 构建替换 bin/vpn/openconnect 下的 DLL，再验证启动与连接。发布的完整性检查仅在构建环节运行。版权与许可原文由 COMPONENT-NOTICES.txt 及 LICENSES/upstream 提供。具体组件仍适用其自身条款。
+不再分发独立 OpenVPN、OpenConnect 程序及其专用 DLL 和脚本。无需再下载原始安装器、Fedora 源 RPM 和 GCC 源码。历史版本不受此变更影响。sing-box 自带的 Go 协议实现独立于这些桌面程序，仍按内核依赖提供源码和许可。
 
 ## 4. Cronet
 

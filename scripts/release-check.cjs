@@ -27,7 +27,7 @@ for(const item of inventory.binaries)assert.equal(hash(read(item.file)),item.sha
 require('./release-components.cjs').checkDistribution(path.join(root,'bin'));
 require('./release-components.cjs').checkRuntime(inventory.binaries);
 const online = ['--online','--github','--public'].some(x => process.argv.includes(x));
-const {pending,reporting,accepted} = require('./release-materials.cjs').review(materials,online);
+const {pending,reporting} = require('./release-materials.cjs').review(materials,online);
 if (process.argv.includes('--github')) {
   const proof=JSON.parse(read('release-evidence/component-evidence.json'));
   assert.equal(proof.inputs,hash(read('scripts/release-inputs.json')),'Upstream inputs changed');
@@ -46,12 +46,12 @@ if (process.argv.includes('--github')) {
   fs.appendFileSync(process.env.GITHUB_OUTPUT, `ready=${pending.length === 0}\n`);
   fs.appendFileSync(process.env.GITHUB_OUTPUT, `pending=${JSON.stringify(pending)}\n`);
   fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,
-    `GitHub 私密报告入口 ${reporting === null ? '查询失败' : reporting ? '已开启' : '未开启'} · 传统 VPN 实测记录 ${accepted ? '通过' : '未齐'}\n\n`);
+    `GitHub 私密报告入口 ${reporting === null ? '查询失败' : reporting ? '已开启' : '未开启'}\n\n`);
   if (pending.length) {
     fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,
       `## 公开发行材料未齐\n\n公开发行还缺 ${pending.length} 项材料。请参考 PUBLIC_RELEASE_CHECKLIST.md。\n\n`
       + pending.map(key => `- \`${key}\`\n`).join(''));
   }
 }
-console.log(JSON.stringify({technicalChecks:'PASS',cores,reporting,accepted,publicBinaryReleaseReady:pending.length===0,pending,sourceSnapshotCommand:'npm run public:source'},null,2));
+console.log(JSON.stringify({technicalChecks:'PASS',cores,reporting,publicBinaryReleaseReady:pending.length===0,pending,sourceSnapshotCommand:'npm run public:source'},null,2));
 if(process.argv.includes('--public')&&pending.length){console.error('Public binary distribution blocked: missing reviewed release evidence.');process.exitCode=1;}

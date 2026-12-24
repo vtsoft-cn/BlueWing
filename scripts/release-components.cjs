@@ -2,7 +2,6 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const zlib = require('node:zlib');
 const {createHash} = require('node:crypto');
 const {execFileSync, execFile} = require('node:child_process');
 const {promisify} = require('node:util');
@@ -21,8 +20,8 @@ function compare(file, bytes, isText = false) {
 // Reject stale copies from older checkouts, including files not tracked by Git.
 function checkDistribution(dir) {
   for (const item of fs.readdirSync(dir,{withFileTypes:true})) {
-    assert.ok(!/^(?:openvpn(?:\.exe)?|vcruntime140\.dll)$/i.test(item.name),
-      'Unexpected legacy OpenVPN component: '+item.name);
+    assert.ok(!/^(?:(?:openvpn|openconnect)(?:\.exe)?|libopenconnect-\d+\.dll|vpnc-script-win\.js|vcruntime140\.dll)$/i.test(item.name),
+      'Unexpected retired VPN component: '+item.name);
     if(item.isDirectory()) checkDistribution(path.join(dir,item.name));
   }
 }
@@ -79,37 +78,17 @@ function verifyWintun(header, consumers) {
   return result;
 }
 
-function verifyWindows(scratch, getModule) {
-  const sevenZip = path.join(process.env.ProgramFiles,'7-Zip','7z.exe');
-  const extract = (file,dir,names) => run(sevenZip,['x','-y','-o'+dir,file,...names]);
-  const oc = path.join(scratch,'openconnect');
-  const nsis = path.join(scratch,'openconnect-installer.exe');
-  fs.writeFileSync(nsis,entry(input('oc-44.rpm'),'*/bin/openconnect-installer-*.exe'));
-  const ocFiles = fs.readdirSync(path.join(root,'bin/vpn/openconnect')).filter(x => /\.(dll|exe|js)$/i.test(x));
-  extract(nsis,oc,ocFiles);
-  for (const file of ocFiles) compare('bin/vpn/openconnect/'+file,fs.readFileSync(path.join(oc,file)),file.endsWith('.js'));
-  const tar = path.join(scratch,'openconnect.tar.gz');
-  fs.writeFileSync(tar,entry(input('oc-44-src.rpm'),'openconnect-70d1e79.tar.gz'));
-  compare('LICENSES/upstream/OpenConnect-LGPL-2.1.txt',entry(tar,'*/COPYING.LGPL'),true);
-  const log = zlib.gunzipSync(fs.readFileSync(input('oc-builder-live.log.gz'))).toString();
-  const packages = {};
-  for (const [,pkg,version] of log.matchAll(/^ (mingw64-[\w+-]+)\s+(?:noarch|x86_64)\s+\d+:([\w.-]+)/gm)) {
-    packages[pkg] = version;
-  }
-  for (const [pkg,v] of Object.entries(lock.fedora)) assert.equal(packages['mingw64-'+pkg],v,pkg);
-
+function verifyWindows(getModule) {
   const dll = entry(input('wintun.zip'),'wintun/bin/amd64/wintun.dll');
-  for (const f of ['bin/wintun.dll','bin/vpn/openconnect/wintun.dll']) compare(f,dll);
+  compare('bin/wintun.dll',dll);
   compare('LICENSES/upstream/Wintun-prebuilt.txt',entry(input('wintun.zip'),'wintun/LICENSE.txt'),true);
   const wtSigner = signature(path.join(root,'bin/wintun.dll'),'WireGuard LLC');
-  const c = text(entry(tar,'*/wintun.c'));
   const wrapper = getModule('golang.zx2c4.com/wintun');
   const bindings = text(entry(wrapper,'*/*.go'));
   const calls = verifyWintun(text(entry(input('wintun.zip'),'wintun/include/wintun.h')), {
-    openconnect: Array.from(c.matchAll(/Resolve\((Wintun\w+)\)/g),x=>x[1]),
     go: Array.from(bindings.matchAll(/(?:modwintun|dll)\.NewProc\("(\w+)"\)/g),x=>x[1]),
   });
-  return {wintun:{signer:wtSigner,calls},openconnect:{files:ocFiles,versions:lock.fedora}};
+  return {wintun:{signer:wtSigner,calls}};
 }
 
 function rules(dir) {
@@ -151,7 +130,7 @@ function verifyCronet(getModule) {
   return {chromium, module: path.basename(file)};
 }
 
-function packComponents(out, goSources, offline = false) {
+function packComponents(out, goSources) {
   const scratch = fs.mkdtempSync(path.join(require('node:os').tmpdir(),'bw-components-'));
   try {
     const stage = path.join(scratch,'source');
@@ -165,10 +144,10 @@ function packComponents(out, goSources, offline = false) {
       assert.equal(hash(dest),module.sha256);
       return dest;
     };
-    const windows = verifyWindows(scratch,getModule);
+    const windows = verifyWindows(getModule);
     const cronet = verifyCronet(getModule);
     const ruleCounts=rules(path.join(stage,'rules'));
-    const excluded = new Set(['wintun.zip','oc-44.rpm','oc-builder-live.log.gz','protobuf-arena']);
+    const excluded = new Set(['wintun.zip','protobuf-arena']);
     const sources = new Map();
     for (const [name,{group,sha256}] of Object.entries(lock.inputs)) {
       // Installer downloads and raw build logs are verification inputs only.
@@ -185,7 +164,7 @@ function packComponents(out, goSources, offline = false) {
       fs.copyFileSync(path.join(__dirname,name),path.join(stage,name));
     }
     fs.copyFileSync(path.join(root,'docs/review/component-sources.md'),path.join(stage,'README.md'));
-    const vendor=require('./release-vendor-evidence.cjs').supplement(stage,scratch,offline);
+    const vendor=require('./release-vendor-evidence.cjs').supplement(stage);
     const archive = path.join(out,'third-party-sources.zip');
     run('tar.exe',['-a','-cf',archive,'-C',stage,'.']);
     const report = {schemaVersion:1, inputs:hash(path.join(stage,'release-inputs.json')),
@@ -204,7 +183,7 @@ async function prepare(offline) {
   for (const file of binaries) assert.equal(hash(path.join(root,file.file)),file.sha256,file.file);
   await fetchInputs(offline);
   const goSources = require('./release-go-sources.cjs').pack(out);
-  packComponents(out,goSources,offline);
+  packComponents(out,goSources);
 }
 
 if (require.main === module) prepare(process.argv.includes('--offline')).catch(error => {

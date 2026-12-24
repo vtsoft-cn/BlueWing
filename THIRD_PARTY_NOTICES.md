@@ -21,8 +21,7 @@
 
 源码输入及 SHA-256 见 [release-inputs.json](scripts/release-inputs.json)，对应的构建配方、版本、复核及替换说明见[第三方材料记录](docs/review/component-sources.md)。Release 中的两份源码包与 `component-evidence.json` 可用同一版本的 `SHA256SUMS.txt` 和来源证明核对。
 
-- **Wintun 0.14.1** 的两份 amd64 DLL 字节一致，均匹配[官方压缩包](https://www.wintun.net/builds/wintun-0.14.1.zip)，签名为 WireGuard LLC。两处使用者均通过随包头文件中定义的接口调用，详见[预编译许可](LICENSES/upstream/Wintun-prebuilt.txt)。
-- **OpenConnect 9.21.git.25.70d1e79** 与 [COPR 构建 10748288](https://copr.fedorainfracloud.org/coprs/dwmw2/openconnect/build/10748288/) 的 Fedora 44 版本一致。保留一份 [LGPL-2.1 原文](LICENSES/upstream/OpenConnect-LGPL-2.1.txt)。源 RPM、Fedora 的补丁、对应上游源码及 DLL 替换说明见材料记录。
+- **Wintun 0.14.1**  的 amd64 DLL 匹配[官方压缩包](https://www.wintun.net/builds/wintun-0.14.1.zip)，签名为 WireGuard LLC。Go 封装通过随包头文件中定义的接口调用，详见[预编译许可](LICENSES/upstream/Wintun-prebuilt.txt)。
 - **libcronet.dll** 来自 cronet-go/lib/windows_amd64 的 c10c03c318db，Chromium 150.0.7871.63。已定位对应构建脚本和 NaiveProxy 源码。Windows 工具版本见来源记录，自动收集的许可及声明见发行安装包 LICENSES/COMPONENT-NOTICES.txt。
 - **规则快照** 的处理方式和版本见[规则来源记录](docs/review/component-sources.md)。国内域名和广告规则来自 [v2fly/domain-list-community](https://github.com/v2fly/domain-list-community/tree/dd4e3c080cee602512768e8109f89fafaa94b8ca)，按 MIT 分发，许可在 `LICENSES/upstream/v2fly-domain-list-community.txt`。国内 IP 数据由 [china-operator-ip](https://github.com/gaoyifan/china-operator-ip) 聚合，MIT 许可在 `LICENSES/upstream/china-operator-ip.txt`。私有 IP 集合从 [Loyalsoldier/geoip](https://github.com/Loyalsoldier/geoip/blob/dcfc269a27da86bb335031e68e2cff63cd1b6057/plugin/special/private.go) 提取、合并并转换为 SRS，该集合按 [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) 共享，全文在 `LICENSES/upstream/Loyalsoldier-geoip.txt`。
 

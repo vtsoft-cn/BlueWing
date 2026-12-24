@@ -38,7 +38,6 @@ import { existingCorporateVpn, getCorporateVpn, setVpnRoutingInitializer } from 
 import { applyCorporateConfig } from './vpn/CorporateConfig';
 import { VpnEngineManager } from './system/vpn/VpnEngineManager';
 import { isRetiredVpnProfile } from '../utils/vpnProfiles';
-import { OpenConnectEngine } from './system/vpn/OpenConnectEngine';
 
 const coreConnectionIntent = new ConnectionIntent();
 let mainWindow: BrowserWindow | null = null;
@@ -708,16 +707,6 @@ async function handleCoreStart(options?: { userInitiated?: boolean; shouldContin
 // -------------------------------------------------------------
 // VPN 接入(应用内直接登录第三方 VPN 账号)
 // -------------------------------------------------------------
-// 环境判定注入:custody 移交需要"TUN 实际生效"(核心在跑 + 设置开 TUN + 管理员)
-VpnEngineManager.getInstance().setEnvProbe(() => ({
-  coreRunning: SingBoxManager.getInstance().getState() === 'running',
-  tunActive:
-    SingBoxManager.getInstance().getState() === 'running' &&
-    Database.getInstance().getSettings().tunEnabled &&
-    SingBoxManager.getInstance().isAdmin(),
-  isAdmin: SingBoxManager.getInstance().isAdmin(),
-}));
-
 // VPN 状态变化:推送渲染层;网络事实(网卡/内网段/DNS)签名变化且核心在跑时,
 // 防抖重载配置注入/撤除 vpn-corp 数据面(非 userInitiated,不触碰代理开关)
 let vpnNetworkSignature = '';
@@ -726,7 +715,7 @@ VpnEngineManager.getInstance().on('state', (info: VpnRuntimeInfo) => {
   mainWindow?.webContents.send('evpn:state', info);
   const sig =
     ['connected', 'enabled'].includes(info.state)
-      ? [info.adapterName || '', ...[...info.routes].sort(), ...info.dnsServers, ...info.domainSuffixes].join('|')
+      ? [info.profileId, ...[...info.routes].sort(), ...info.dnsServers, ...info.domainSuffixes].join('|')
       : '';
   if (sig === vpnNetworkSignature) return;
   vpnNetworkSignature = sig;
@@ -768,20 +757,11 @@ ipcMain.handle('evpn:deleteProfile', async (_, id: string) => {
   if (deleted) broadcastVpnProfilesChanged();
   return deleted;
 });
-ipcMain.handle('evpn:connect', (_, id: string, extra?: { mfaCode?: string }) =>
-  VpnEngineManager.getInstance().connect(id, extra)
+ipcMain.handle('evpn:connect', (_, id: string) =>
+  VpnEngineManager.getInstance().connect(id)
 );
 ipcMain.handle('evpn:disconnect', () => VpnEngineManager.getInstance().disconnect());
 ipcMain.handle('evpn:getState', () => VpnEngineManager.getInstance().getState());
-ipcMain.handle('evpn:getEngines', () => {
-  const dataDir = Database.getInstance().getDataDir();
-  return {
-    openconnect: {
-      available: OpenConnectEngine.locateBinary() !== null,
-      dir: path.join(dataDir, 'vpn-engines', 'openconnect'),
-    },
-  };
-});
 ipcMain.handle('system:openPath', (_, p: string) => {
   if (typeof p !== 'string' || !p) return false;
   try {

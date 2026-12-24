@@ -13,14 +13,12 @@
 
 ## 复核方法
 
-有仓库写权限的维护者可在空目录中使用已登录的 GitHub CLI 和 PowerShell 下载并核验本次草稿。
+本次测试草稿及对应标签已清理，未对外发布。核验记录中的标签名指构建时的来源。维护者可在归档的 8 个原始附件所在目录中，用 GitHub CLI 和 PowerShell 复核。当前正式版的校验清单与来源证明请从[对应版本](https://github.com/vtsoft-cn/BlueWing/releases)下载。
 
 ```powershell
 $repo = 'vtsoft-cn/BlueWing'
 $tag = 'v1.0.1-rc.1'
 $commit = 'a71999f11f974a0a8911009bda0e0b108a6ea2c4'
-gh release download $tag --repo $repo
-if ($LASTEXITCODE) { throw '附件下载失败' }
 $rows = Get-Content -LiteralPath SHA256SUMS.txt -ErrorAction Stop
 if ($rows.Count -ne 6) { throw '校验清单条目数异常' }
 foreach ($row in $rows) {

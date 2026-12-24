@@ -19,21 +19,21 @@ git push origin refs/tags/v1.2.3
 
 标签任务在构建后自动运行 `npm run release:materials`。该步骤核验上游原件、重编规则，使用归档内的依赖离线重建两个内核。新增的两份源码压缩包和 `component-evidence.json` 随版本上传并生成来源证明。可在 [Verify Windows build](https://github.com/vtsoft-cn/BlueWing/actions/workflows/verify.yml) 手动勾选材料检查，验证时不上传也不发布。详见[来源、去重方式和剩余事项](docs/review/component-sources.md)。
 
-## 公开发行材料（9 项适用，保留原编号）
+## 公开发行材料（7 项适用，保留原编号）
 
-静态记录见 [PUBLIC_RELEASE_MATERIALS.json](PUBLIC_RELEASE_MATERIALS.json)。运行 `npm run release:status` 还会自动核对第 7 和第 8 项，操作方法见[验收指南](docs/review/release-operations.md)。自动核验通过的项目无需手工改值。手工审核完成后，将对应布尔值设为 `true`，在 `evidence` 里以相同键名填写仓库文件路径或 HTTPS 证据链接。审核记录应写明版本、实际文件摘要和复核依据。更换组件时重新核对相关记录。不要提交账号、工单原文或真实网关信息。
+静态记录见 [PUBLIC_RELEASE_MATERIALS.json](PUBLIC_RELEASE_MATERIALS.json)。运行 `npm run release:status` 还会自动核对第 8 项，操作方法见[验收指南](docs/review/release-operations.md)。自动核验通过的项目无需手工改值。手工审核完成后，将对应布尔值设为 `true`，在 `evidence` 里以相同键名填写仓库文件路径或 HTTPS 证据链接。审核记录应写明版本、实际文件摘要和复核依据。更换组件时重新核对相关记录。不要提交账号、工单原文或真实网关信息。
 
 | 项目 | 需要核对并留存的证据 |
 | --- | --- |
-| 1 · Wintun · `wintun` | 已复核官方原件、签名、两处调用接口和许可原文。变更 DLL 或调用方时重新核对。 |
+| 1 · Wintun · `wintun` | 已复核官方原件、签名、调用接口和许可原文。变更 DLL 或调用方时重新核对。 |
 | 2 · OpenVPN 桌面程序 | 已从发行范围移除，不计入待审项。构建时检查旧目录、可执行文件和随附运行库均未混入。 |
-| 3 · OpenConnect · `openconnectAndLibraries` | 已对应 Fedora 44 原始安装器、源 RPM、缺失的两套构建配方与源码、许可和替换说明。详见[材料记录](docs/review/component-sources.md)。 |
+| 3 · OpenConnect 桌面程序 | 已从发行范围移除，同时去掉对应的 DLL、安装脚本及专用源码材料。 |
 | 4 · Cronet · `cronetAndChromium` | 已核对 Windows 构建链、Chromium、NaiveProxy 和工具版本。源树许可与补充声明合并到 COMPONENT-NOTICES.txt。 |
 | 5 · 规则快照 · `ruleSnapshots` | 四个规则集均从固定原始数据重建并匹配。国内域名已切换到 v2fly 的 cn 分类，三份数据来源许可均随包提供。 |
 | 6 · 内核依赖 · `coreDependencyCorrespondingSource` | 已归档实际依赖和许可，两份内核均从归档离线重建并比对哈希。每个标签重新核验。 |
-| 7 · 传统 VPN · `traditionalVpnGatewayValidation` | 授权环境运行 `npm run release:vpn`，手动连接、验证资源与异常恢复，自动记录 RAS 和 OpenConnect 的脱敏结果。 |
+| 7 · 传统 VPN 网关验收 | 已移除 RAS、OpenVPN 和 OpenConnect 桌面接入，本项不再适用。保留企业 VPN 回归、分流和打包检查。 |
 | 8 · 私密报告 · `privateSecurityContactConfigured` | 由管理员启用 [私密报告](SECURITY.md)，流水线自动查询公开接口。另有已验收私密渠道时可留存独立证据。 |
-| 9 · 干净 Windows CI · `cleanWindowsValidation` | [托管 Windows 检查记录](https://github.com/vtsoft-cn/BlueWing/actions/runs/51316147805)覆盖内核、集成、安装维护、界面和打包检查，每个标签重新跑。真实网关单列为第 7 项。 |
+| 9 · 干净 Windows CI · `cleanWindowsValidation` | [托管 Windows 检查记录](https://github.com/vtsoft-cn/BlueWing/actions/runs/51316147805)覆盖内核、集成、安装维护、界面和打包检查，每个标签重新跑。 |
 | 10 · 签名或来源证明 · `artifactSigningOrProvenance` | 已验证 [v1.0.1-rc.1 的六份文件及构建来源](docs/review/provenance-v1.0.1-rc.1.md)。每次发版均重新生成证明。下载后可执行 `gh attestation verify 安装包路径 --repo vtsoft-cn/BlueWing`。Windows Authenticode 代码签名需要另配证书。 |
 
 ## 其他发布检查
@@ -49,6 +49,5 @@ git push origin refs/tags/v1.2.3
 - [ ] 决定采用脱敏后的新公开快照还是协调清理历史；不要将私有开发历史或内部现场材料直接镜像公开。
 - [ ] 若发现真实凭据曾泄露，先撤销/轮换，再处理历史和已有公开副本。
 - [ ] 确认维护版本说明。
-- [x] RAS 凭据改走私有管道与 Windows RasSetCredentialsW；取消密码 argv 和 PSK 明文电话簿写入，覆盖结构编译、管道和失败清理回归。
 
 运行 `npm run release:check` 检查许可文件、构建清单和哈希。运行 `npm run release:check -- --public` 检查公开二进制发行材料。发布前还需核对实际交付的文件和对应源码。

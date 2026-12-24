@@ -179,7 +179,7 @@ export const VpnAccess: React.FC<{
   const pendingAuthLookups = useRef(new Set<string>());
   const [detailTab, setDetailTab] = useState<'resources' | 'help'>('resources');
   const [addPickerOpen, setAddPickerOpen] = useState(false);
-  // ---- 协议引擎类档案(IKEv2/L2TP/SSTP/WireGuard/…,与原生协议并列在同一列表) ----
+  // ---- 协议引擎类档案(WireGuard 及历史记录,与原生协议并列在同一列表) ----
   const [engineProfiles, setEngineProfiles] = useState<EngineVpnProfile[]>([]);
   const [engineRuntime, setEngineRuntime] = useState<VpnRuntimeInfo | null>(null);
   const [engineEditorFor, setEngineEditorFor] = useState<EngineVpnProfile | null | undefined>(undefined);
@@ -253,7 +253,7 @@ export const VpnAccess: React.FC<{
     label: ENGINE_LABELS[p.type] || p.type,
   }));
   const profiles = [
-    // 协议引擎类档案(IKEv2/L2TP/SSTP/WireGuard/…)
+    // 协议引擎类档案(WireGuard 及历史记录)
     ...engineItems
       .filter((item) =>
         `${item.name} ${item.host} ${item.label}`.toLowerCase().includes(search.toLowerCase()))
@@ -728,7 +728,7 @@ export const VpnAccess: React.FC<{
                 </header>
                 <div className="vpn-connection-body">
                   {retired && (
-                    <div className="vpn-notice" role="status">此版本已移除 OpenVPN 接入。原配置已保留，可在左侧列表中删除。</div>
+                    <div className="vpn-notice" role="status">此接入方式已停用。原配置已保留，可在左侧列表中删除。{selected.engine.type === 'softether' && ' 如需使用原生 SoftEther，请从“新增接入”选择 SoftEther。'}</div>
                   )}
                   {(engineStateFor(selected.engine.id)?.state === 'enabled') && (
                     <div className="vpn-notice" role="status">
@@ -761,11 +761,6 @@ export const VpnAccess: React.FC<{
                         <button
                           className="vpn-button primary"
                           onClick={async () => {
-                            if (selected.engine.useMfa) {
-                              // 引擎类 MFA:走引擎编辑弹窗补验证码(简化:直接连接,验证码在弹窗内补充)
-                              setEngineEditorFor(selected.engine);
-                              return;
-                            }
                             await window.electronAPI?.vpn?.connect(selected.engine.id);
                             await refreshEngineProfiles();
                           }}
@@ -1461,7 +1456,6 @@ export const VpnAccess: React.FC<{
       {engineEditorFor !== undefined && (
         <VpnProfileEditorModal
           profile={engineEditorFor}
-          lockType={!engineEditorFor?.id}
           onSave={async (profile) => {
             const ok = await window.electronAPI?.vpn?.saveProfile(profile);
             if (ok) {
@@ -1478,13 +1472,6 @@ export const VpnAccess: React.FC<{
       )}
     </div>
   );
-};
-
-// 类型弹层里引擎类型的徽标缩写
-const ENGINE_TYPE_MARKS: Record<string, string> = {
-  ikev2: 'IK', l2tp: 'L2', sstp: 'SS', openvpn: 'OP', anyconnect: 'AC',
-  fortinet: 'FT', globalprotect: 'GP', pulse: 'PU', nc: 'JN', f5: 'F5',
-  array: 'AR', wireguard: 'WG',
 };
 
 /** 类型选择弹层:独立组件——useModalExit 的开/关状态随挂载/卸载自然复位。
@@ -1563,12 +1550,12 @@ const AddTypePicker: React.FC<{
           </section>
           <section className="vpn-type-experimental" aria-label="更多接入方式">
             <button className="vpn-type-disclosure" type="button" aria-expanded={showExperimental} aria-controls={experimentalId} onClick={() => setShowExperimental(value => !value)}>
-              <span className="vpn-type-disclosure-copy"><strong>更多接入方式 <span className="vpn-type-experimental-badge">实验功能</span></strong><small>标准协议与其他企业网关</small></span>
+              <span className="vpn-type-disclosure-copy"><strong>更多接入方式 <span className="vpn-type-experimental-badge">实验功能</span></strong><small>使用密钥配置 WireGuard 隧道</small></span>
               <ChevronDown size={17} className={showExperimental ? 'is-expanded' : ''} aria-hidden="true" />
             </button>
             <div id={experimentalId} hidden={!showExperimental}>
               {showExperimental && <>
-                <p className="vpn-type-experimental-note" role="note">以下类型尚未完成真实网关验证，连接效果取决于网关和认证要求。</p>
+                <p className="vpn-type-experimental-note" role="note">WireGuard 为实验功能，启用配置后请确认内网资源可用。</p>
                 <div className="vpn-type-engine-grid">
                   {TYPE_GROUPS.map((t) => (
                     <button
@@ -1577,7 +1564,7 @@ const AddTypePicker: React.FC<{
                       className="vpn-provider-option vpn-type-engine"
                       onClick={() => { if (clickGuard()) return; onPickEngine(t.id); }}
                     >
-                      <span className="vpn-provider-mark neutral" aria-hidden="true">{ENGINE_TYPE_MARKS[t.id] || 'EN'}</span>
+                      <span className="vpn-provider-mark neutral" aria-hidden="true">WG</span>
                       <span className="vpn-type-copy">
                         <strong>{t.label}</strong>
                         {t.hint && <small>{t.hint}</small>}

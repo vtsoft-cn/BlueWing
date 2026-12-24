@@ -229,14 +229,9 @@ export const api = {
     getProfiles: (): Promise<EngineVpnProfile[]> => ipcRenderer.invoke('evpn:getProfiles'),
     saveProfile: (profile: EngineVpnProfile): Promise<boolean> => ipcRenderer.invoke('evpn:saveProfile', profile),
     deleteProfile: (id: string): Promise<boolean> => ipcRenderer.invoke('evpn:deleteProfile', id),
-    connect: (id: string, extra?: { mfaCode?: string }): Promise<boolean> =>
-      ipcRenderer.invoke('evpn:connect', id, extra),
+    connect: (id: string): Promise<boolean> => ipcRenderer.invoke('evpn:connect', id),
     disconnect: (): Promise<void> => ipcRenderer.invoke('evpn:disconnect'),
     getState: (): Promise<VpnRuntimeInfo | null> => ipcRenderer.invoke('evpn:getState'),
-    /** 引擎可用性(openconnect 二进制是否存在)与放置目录 */
-    getEngines: (): Promise<{
-      openconnect: { available: boolean; dir: string };
-    }> => ipcRenderer.invoke('evpn:getEngines'),
     onStateChange: (callback: (info: VpnRuntimeInfo | null) => void): (() => void) => {
       const sub = (_e: unknown, info: VpnRuntimeInfo | null) => callback(info);
       ipcRenderer.on('evpn:state', sub);

@@ -1,28 +1,16 @@
 # 如何完成公开发行验收
 
-运行 `npm run release:status` 查看当前缺项。它只访问 GitHub 的公开设置接口，既不登录企业账号，也不拨号。普通 `npm run release:check` 是本地检查，不查询报告入口。JSON 清单记录静态确认，以下两项还会根据实时结果和验收记录自动计算。发版时只要还有一项待处理，就只保存草稿。
+运行 `npm run release:status` 查看当前缺项。它只访问 GitHub 的公开设置接口，既不登录企业账号，也不拨号。普通 `npm run release:check` 是本地检查，不查询报告入口。JSON 清单记录静态确认，私密报告入口以在线检查结果为准。发版时只要还有一项待处理，就只保存草稿。
 
 ## 私密报告
 
 仓库管理员在 [Advanced Security](https://github.com/vtsoft-cn/BlueWing/settings/security_analysis) 开启 Private vulnerability reporting。工作流会请求[匿名只读接口](https://api.github.com/repos/vtsoft-cn/BlueWing/private-vulnerability-reporting)，仅当 enabled 为布尔值 true 时认可。入口关闭、接口限流或超时均不会自动通过。若组织另有经核实的私密渠道，可按原方式填写静态证据。无需在 GitHub Secrets 中添加管理令牌。维护者还可从 [Security Advisories](https://github.com/vtsoft-cn/BlueWing/security/advisories) 复核表单。
 
-## 传统 VPN
+## 接入范围
 
-这是一套有人操作的验收流程。请在经授权的隔离 Windows x64 环境中，用当前代码生成并运行的 BlueWing、PowerShell 7 和测试账号执行。不要在 CI 或生产中的会话上操作。无参数执行 `npm run release:vpn` 只查看进度。
+当前桌面端提供 EasyConnect、aTrust、原生 SoftEther 和实验性 WireGuard。Windows RAS 与 OpenConnect 不再随桌面端提供，发版无需连接真实网关。旧配置仍可备份和删除，不会自动发起连接。曾通过 L2TP、SSTP 或 OpenVPN 兼容端点配置的 SoftEther 可以通过“新增接入”另建原生 SoftEther 配置，需服务器支持原生协议。
 
-每次先断开被测 VPN，保持其他网络条件不变，分别完成以下两个验收流程。RAS 请选择 Windows IKEv2、L2TP/IPsec 或 SSTP，OpenConnect 请选择使用随包 openconnect.exe 的授权网关。所有密码和验证码只输入到客户端。
-
-```powershell
-npm run release:vpn -- ras
-npm run release:vpn -- openconnect
-```
-
-1. 脚本记录当前网络基线。若已有同类进程或 BlueWing 电话簿条目，先换干净的测试环境。
-2. 根据提示在 BlueWing 内连接，按授权保存测试凭据。确认能访问测试内网资源，核实流量确实从对应 VPN 经过。确认成功后输入 y。
-3. 在客户端断开并等待恢复，重新连接，核对保存的凭据可用。根据隔离环境的测试计划验证异常恢复，最后断开。
-4. 观察器只读取 RAS 条目状态或匹配随包二进制哈希的进程，以及路由、DNS 和系统代理。断开后它会对照基线。进程存在无法单独证明隧道和资源可用，凭据行为与异常场景也须由操作人核实。网络配置同时发生其他变化时请重新验收。
-
-通过后，程序按协议增量写入 `docs/review/vpn-acceptance.json`，内容限于日期、协议、检查布尔值和代码指纹。不会写入网络基线、主机地址、用户名或凭据。单项失败或取消不会写入该次通过记录。复核后将该文件随代码提交，两类接入全部通过且指纹匹配时，下个版本自动识别。VPN 实现或验收工具变动后旧记录失效。
+本地运行 `npm test` 和 `node --test scripts/github-release.test.cjs`。推送版本标签后，Windows 流水线自动运行回归、重建、打包和发行条件检查。测试通过不代表所有企业网关均已实测。
 
 ## 国内域名规则切换
 

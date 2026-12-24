@@ -13,9 +13,6 @@ import { ProfileRepository } from '../main/vpn/ProfileRepository';
 import { CredentialVault } from '../main/vpn/CredentialVault';
 import { credentialKey, legacyCredentialKey, profileIdentity } from '../main/vpn/ProfileIdentity';
 import { VpnEngineManager } from '../main/system/vpn/VpnEngineManager';
-import { RasVpnEngine } from '../main/system/vpn/RasVpnEngine';
-import { RasCredentials } from '../main/system/vpn/RasCredentials';
-import { WindowsNetQuery } from '../main/system/vpn/WindowsNetQuery';
 import { Database } from '../main/db/Database';
 import { LogManager } from '../main/log/LogManager';
 
@@ -164,40 +161,23 @@ test('regression: manual public-core stop must cancel the in-flight two-second s
   assert.equal(state, 'stopped', 'an earlier startup retry revived a cancelled core');
 });
 
-test('regression: RAS network-info completion must not resurrect a disconnected session', async t => {
-  const profile: any = { id: 'ras-fixture', name: 'fixture', type: 'ikev2', server: 'fixture.example.com', username: 'fixture' };
-  const manager: VpnEngineManager = new (VpnEngineManager as any)();
-  manager.setEnvProbe(() => ({ coreRunning: false, tunActive: false, isAdmin: false }));
-  t.mock.method(Database, 'getInstance', () => ({ getVpnProfiles: () => [profile], upsertVpnProfile() {} }) as any);
-  t.mock.method(LogManager, 'getInstance', () => ({ addLog() {} }) as any);
-  t.mock.method(WindowsNetQuery, 'runPowerShell', async () => 'ok');
-  t.mock.method(WindowsNetQuery, 'findAdapterByDescription', async () => ({ name: 'fixture-adapter', interfaceIndex: 123 }) as any);
-  t.mock.method(RasCredentials, 'run', async () => ({ ok: true }));
-  t.mock.method(RasVpnEngine.prototype as any, 'rasdial', async () => 0);
-  let release!: (info: any) => void, entered!: () => void;
-  const waiting = new Promise<void>(r => entered = r);
-  t.mock.method(WindowsNetQuery, 'getAdapterNetwork', () => { entered(); return new Promise<any>(r => release = r); });
-  t.after(async () => manager.shutdown());
-  const connecting = manager.connect(profile.id);
-  await waiting;
-  await manager.disconnect();
-  assert.equal(manager.getState()?.state, 'disconnected');
-  release({ routes: [], dnsServers: [], domainSuffixes: [], ipv4: '10.44.0.2', connectedPrefix: '10.44.0.0/24' });
-  await connecting;
-  console.log('RAS state after disconnect and late network completion:', manager.getState()?.state);
-  assert.equal(manager.getState()?.state, 'disconnected');
-});
-
 test('regression: WireGuard must not report connected with the routing core stopped', async t => {
   const profile: any = { id: 'wg-fixture', name: 'fixture', type: 'wireguard', server: '192.0.2.1', privateKey: Buffer.alloc(32, 1).toString('base64'), peerPublicKey: Buffer.alloc(32, 2).toString('base64'), localAddress: '10.7.0.2/32', extraRoutes: ['10.77.0.0/16'] };
-  t.mock.method(Database, 'getInstance', () => ({ getVpnProfiles: () => [profile], upsertVpnProfile() {} }) as any);
+  t.mock.method(Database, 'getInstance', () => ({ getVpnProfiles: () => [profile, { ...profile, id: 'ras', type: 'ikev2' }, { ...profile, id: 'oc', type: 'anyconnect' }], upsertVpnProfile() {} }) as any);
   t.mock.method(LogManager, 'getInstance', () => ({ addLog() {} }) as any);
   const manager: VpnEngineManager = new (VpnEngineManager as any)();
-  manager.setEnvProbe(() => ({ coreRunning: false, tunActive: false, isAdmin: false }));
   t.after(async () => manager.shutdown());
   await manager.connect(profile.id);
   console.log('WireGuard while routing core stopped:', manager.getState()?.state);
   assert.notEqual(manager.getState()?.state, 'connected');
   assert.equal(manager.getState()?.state, 'enabled');
   assert.ok(manager.getSplitConfig()?.wireguard);
+  for (const id of ['ras','oc']) {
+    assert.equal(await manager.connect(id), false);
+    assert.equal(manager.getState()?.profileId, profile.id);
+    assert.ok(manager.getSplitConfig()?.wireguard);
+  }
+  await manager.disconnect();
+  assert.equal(manager.getSplitConfig(),null);
+  assert.equal(manager.getState()?.state,'disconnected');
 });
