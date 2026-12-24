@@ -38,6 +38,12 @@ npx electron dist/main/index.js
 
 集成测试使用本地模拟服务和实际内核。它们验证资源匹配、DNS 和转发行为，企业网关的兼容性仍取决于网关版本和认证策略。
 
+### GitHub 自动检查
+
+分支推送和拉取请求只改首页 README、更新日志或[工作流](../../.github/workflows/verify.yml)列出的普通文档时，会跳过 Windows 构建。只要同时改了代码、配置或发布材料，就会照常检查。`src/README.md` 随安装包分发，单独修改也会触发构建。
+
+需要补跑时，在 **Actions → Verify Windows build → Run workflow** 选择分支手动运行。标签发版仍执行完整检查。
+
 ## 构建内核和安装包
 
 修改 Go 代码后，只重建对应的内核。提交前一并核对二进制、源码归档及清单。
