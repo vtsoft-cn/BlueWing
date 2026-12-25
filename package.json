@@ -23,7 +23,7 @@
     "test:vpn-core": "node scripts/test-vpn-core.cjs",
     "build:vpn-core": "node scripts/build-vpn-core.cjs",
     "build:vpn-preview": "npm run build:vpn-core && npm run build && node scripts/build-vpn-preview.cjs",
-    "dist": "node scripts/preserve-data.js backup && npm run build && node scripts/dist-wrapper.js && node scripts/preserve-data.js restore",
+    "dist": "npm run build && node scripts/windows-installer.cjs",
     "dist:dir": "node scripts/preserve-data.js backup && npm run build && node scripts/dist-wrapper.js --dir && node scripts/preserve-data.js restore",
     "build:routing-core": "node scripts/build-routing-core.cjs",
     "test:installer": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/test-network-maintenance.ps1",
@@ -117,6 +117,7 @@
       }
     ],
     "win": {
+      "publish": null,
       "target": [
         {
           "target": "nsis",

@@ -9,6 +9,8 @@ const local = path.join(tools, 'toolchain', 'go', 'bin', 'go.exe');
 const go = process.env.GO_BINARY || (fs.existsSync(local) ? local : 'go');
 const env = {
   ...process.env,
+  // Keep Windows builds independent of a C compiler on the build host.
+  CGO_ENABLED: '0',
   GOTOOLCHAIN: 'go1.26.12',
   GOPATH: process.env.GOPATH || path.join(tools, 'gopath'),
   GOCACHE: process.env.GOCACHE || path.join(tools, 'gocache'),

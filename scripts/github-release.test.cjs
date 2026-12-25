@@ -7,6 +7,32 @@ const { checkRuntime, verifyWintun } = require('./release-components.cjs');
 const { moduleKey } = require('./release-go-sources.cjs');
 const { reportingStatus } = require('./release-materials.cjs');
 const { credits } = require('./release-vendor-evidence.cjs');
+const { buildInstaller } = require('./windows-installer.cjs');
+
+test('tag and local builds use one Windows x64 NSIS recipe with no implicit updater', () => {
+  const local = [], ci = [];
+  buildInstaller(false, (...args) => local.push(args));
+  buildInstaller(true, (...args) => ci.push(args));
+  assert.equal(require('../package.json').build.win.publish, null);
+  assert.deepEqual(ci[0], ['dist-wrapper.js','--win','nsis','--x64','--publish','never',
+    '--config.directories.output=release-ci','--config.npmRebuild=false']);
+  assert.deepEqual(local[1], ci[0].map(arg => arg.replace('=release-ci', '=release')));
+  assert.deepEqual(local[2], ['verify-network-release.cjs','release','BlueWingConnect-Setup.exe']);
+  assert.deepEqual(ci[1], ['verify-network-release.cjs','release-ci','BlueWingConnect-Setup.exe','--require-notices']);
+  assert.equal(ci.length, 2);
+});
+
+test('local portable data is restored even if packaging or installer checks fail', () => {
+  for (const failing of ['dist-wrapper.js','verify-network-release.cjs']) {
+    const calls = [];
+    assert.throws(() => buildInstaller(false, (script, stage) => {
+      calls.push([script,stage]);
+      if (script === failing) throw new Error('package failure');
+    }), /package failure/);
+    assert.deepEqual(calls[0], ['preserve-data.js','backup']);
+    assert.deepEqual(calls.at(-1), ['preserve-data.js','restore']);
+  }
+});
 
 test('Legacy VPN engines are retired, including unpacked files left by a previous build', () => {
   const fs = require('node:fs'), path = require('node:path');

@@ -8,7 +8,7 @@
 | --- | --- |
 | `npm run build:vpn-core` | [企业 VPN 内核](build-vpn-core.cjs) |
 | `npm run build:routing-core` | [分流内核](build-routing-core.cjs) |
-| `npm run dist` | [Windows 打包](dist-wrapper.js)和[便携数据保护](preserve-data.js) |
+| `npm run dist` | [Windows x64 打包](windows-installer.cjs) · [安装包核验](verify-network-release.cjs) · [便携数据保护](preserve-data.js) |
 | `npm run public:source` | [Windows 和 Android 源码快照](public-source.cjs) |
 | Android 发版 | [构建与检查](build-android-ci.ps1) · [移动内核依赖与许可](android-notices.cjs) · [APK 签名和验证](sign-android.ps1) |
 

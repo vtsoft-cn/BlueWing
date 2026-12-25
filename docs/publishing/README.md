@@ -19,6 +19,16 @@ git push origin refs/tags/v1.2.3
 - 有缺项时，工作流在摘要和草稿中列出缺项并停在草稿。材料通过且来源证明生成成功时，自动公开正式版或标为 Pre-release 的测试版。绿色检查本身不代表已公开。
 - 上传中断可在 Actions 对同一次运行点 **Re-run failed jobs**。只允许续传同一提交生成的草稿。已发布版本和手工草稿不会被覆盖。修改代码或补齐材料后请提交并使用新标签，旧标签不会自动读取新提交。
 
+## Windows 本机打包与自动发版
+
+本机先运行 `npm ci`，再运行 `npm run dist`，安装包生成在 `release/BlueWingConnect-Setup.exe`。标签构建和手动发版演练使用同一个 [Windows 打包脚本](../../scripts/windows-installer.cjs)，输出到 `release-ci/`，并额外核验第三方组件声明。演练可在 [Verify Windows build](https://github.com/vtsoft-cn/BlueWing/actions/workflows/verify.yml) 手动勾选材料检查，不会上传附件。
+
+两个 Windows 内核均使用 `CGO_ENABLED=0`。打包脚本使用锁文件中的 Electron 和 electron-builder，生成 x64 NSIS 安装包。客户端通过自己的更新模块读取 GitHub Releases，打包时关闭 electron-builder 自动推断的更新地址。构建结束后解出安装包内的应用文件，与 `win-unpacked` 逐个比对 SHA-256。
+
+**v1.1.0 的 Windows 包** 由维护者从原标签在本机打包。[GitHub 独立核验](https://github.com/vtsoft-cn/BlueWing/actions/runs/51783742945) 检查了其中的 370 个文件。该版本请按源码包内的 `VERIFY.md` 核对，Windows 使用 `windows-verification.jsonl`，Android 保留原始构建证明。后续标签仍由 GitHub Actions 构建并生成来源证明。
+
+Windows 版尚未使用 Authenticode 发行者签名。通过浏览器下载后仍可能出现 [SmartScreen 提示](https://learn.microsoft.com/zh-cn/windows/apps/package-and-deploy/smartscreen-reputation)。
+
 ## Android 签名
 
 Android 包含 ARM64 和 x86_64 两种架构。构建从根目录 `package.json` 读取版本，标签任务会先写入对应版本号。版本代码按主版本、次版本、补丁和预发布顺序生成，同一标签重跑不变。

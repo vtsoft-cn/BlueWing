@@ -48,10 +48,7 @@ jobs:
       # Inspect the same installer on the runner. No upload or publication.
       - name: Build and inspect the Windows installer without publishing
         if: github.event_name == 'workflow_dispatch' && inputs.materials
-        run: |
-          node scripts/dist-wrapper.js --win nsis --x64 --publish never --config.directories.output=release-ci --config.npmRebuild=false
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          node scripts/verify-network-release.cjs release-ci BlueWingConnect-Setup.exe --require-notices
+        run: node scripts/windows-installer.cjs --ci
       - name: Build and verify the Android APK with a disposable test key
         if: github.event_name == 'workflow_dispatch' && inputs.materials
         shell: pwsh

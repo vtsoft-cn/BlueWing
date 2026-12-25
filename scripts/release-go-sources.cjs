@@ -62,6 +62,7 @@ function collect(dir) {
     assert.equal(build.GoVersion, pinned);
     const settings = Object.fromEntries(build.Settings.map(x => [x.Key,x.Value]));
     assert.equal(settings.GOOS + '/' + settings.GOARCH, 'windows/amd64');
+    assert.equal(settings.CGO_ENABLED, '0', name + ' must match the Windows x64 build without CGO');
     const core = {name, target, sha256:manifest.sha256, sourceArchiveSha256:manifest.sourceArchiveSha256,
       cgo:settings.CGO_ENABLED, tags:manifest.tags,
       ldflags:'-s -w -H=windowsgui' + (name === 'routing'

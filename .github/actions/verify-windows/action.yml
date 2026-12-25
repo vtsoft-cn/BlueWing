@@ -40,6 +40,8 @@ runs:
       run: npm test
     - shell: pwsh
       run: npm run test:vpn-core
+      env:
+        CGO_ENABLED: '0'
     - name: Full runtime integration
       if: hashFiles('bin/rules/geosite-cn.srs') != ''
       shell: pwsh

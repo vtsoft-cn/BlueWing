@@ -2,8 +2,11 @@ const fs = require('node:fs'), path = require('node:path'), crypto = require('no
 const asar = require('@electron/asar');
 const hash = b => crypto.createHash('sha256').update(b).digest('hex');
 const root = path.resolve(__dirname, '..');
-const release = path.resolve(root, process.argv[2] || 'release-network-audit-fixed');
+const release = path.resolve(root, process.argv[2] || 'release');
 const resources = path.join(release, 'win-unpacked', 'resources');
+// BlueWing checks GitHub Releases itself. A builder-inferred updater config
+// would make the payload depend on whether the checkout includes .git.
+assert.ok(!fs.existsSync(path.join(resources, 'app-update.yml')), 'Unexpected electron-updater configuration');
 let count = 0;
 function verifyDist(dir) {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -60,6 +63,44 @@ try {
   assert.equal(invalid.status, 1);
   assert.equal(fs.readFileSync(path.join(tmp, 'invalid.json'), 'utf8'), 'broken');
 } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
-const installer = path.join(release, process.argv[3] || 'BlueWingConnect-NetworkAuditFixed-Setup.exe');
+const installer = path.join(release, process.argv[3] || 'BlueWingConnect-Setup.exe');
 assert.ok(fs.statSync(installer).size > 20e6);
-console.log(JSON.stringify({ result: 'PASS', distFiles: count, licenseFiles, cores: verified, installer, installerBytes: fs.statSync(installer).size, installerSHA256: hash(fs.readFileSync(installer)) }, null, 2));
+
+async function digest(file) {
+  const sum = crypto.createHash('sha256');
+  for await (const chunk of fs.createReadStream(file)) sum.update(chunk);
+  return sum.digest('hex');
+}
+
+function payloadFiles(dir) {
+  return fs.readdirSync(dir, {recursive:true, withFileTypes:true}).filter(entry => {
+    assert.ok(entry.isDirectory() || entry.isFile(), 'Unexpected link in Windows payload: ' + entry.name);
+    return entry.isFile();
+  }).map(entry => path.relative(dir, path.join(entry.parentPath, entry.name))).sort();
+}
+
+// Inspect the actual embedded archive without running the installer. Use the
+// same 7za that the pinned electron-builder used to create this NSIS package.
+async function verifyInstaller() {
+  const sevenZip = await require('app-builder-lib/out/toolsets/7zip').getPath7za();
+  const unpacked = path.join(release, 'win-unpacked');
+  const files = payloadFiles(unpacked);
+  assert.ok(files.includes('BlueWing Connect.exe'), 'Missing desktop executable');
+  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'bluewing-payload-'));
+  try {
+    const result = spawnSync(sevenZip, ['x', '-bd', '-bb0', installer, '-o' + scratch],
+      {windowsHide:true, timeout:180000, encoding:'utf8'});
+    if (result.error) throw result.error;
+    assert.equal(result.status, 0, result.stderr || result.stdout);
+    assert.deepEqual(payloadFiles(scratch), files, 'Installer files differ from win-unpacked');
+    for (const name of files) {
+      assert.equal(await digest(path.join(scratch, name)), await digest(path.join(unpacked, name)),
+        'Changed file inside NSIS installer: ' + name);
+    }
+  } finally {
+    fs.rmSync(scratch, {recursive:true, force:true, maxRetries:3});
+  }
+  console.log(JSON.stringify({result:'PASS', distFiles:count, licenseFiles, payloadFiles:files.length,
+    cores:verified, installer, installerBytes:fs.statSync(installer).size, installerSHA256:await digest(installer)}, null, 2));
+}
+verifyInstaller().catch(error => { console.error(error); process.exitCode = 1; });

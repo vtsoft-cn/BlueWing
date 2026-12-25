@@ -38,10 +38,8 @@ jobs:
       - name: Verify release inputs and report outstanding evidence
         id: checks
         run: node scripts/release-check.cjs --github
-      - name: Build Windows x64 installer
-        run: node scripts/dist-wrapper.js --win nsis --x64 --publish never --config.directories.output=release-ci --config.npmRebuild=false
-      - name: Verify packaged files, licenses, cores and version
-        run: node scripts/verify-network-release.cjs release-ci BlueWingConnect-Setup.exe
+      - name: Package and verify the Windows x64 installer with the local build recipe
+        run: node scripts/windows-installer.cjs --ci
       - name: Build and lint the universal Android APK
         shell: pwsh
         run: ./scripts/build-android-ci.ps1
