@@ -160,6 +160,13 @@ test('release notes hide empty categories and omit all technical links', () => {
   assert.throws(() => releaseBody({新增: ['[link](https://example.org)']}), /link-free/);
 });
 
+test('major releases can lead with a short overview without changing routine releases', () => {
+  const body = releaseBody({新增: ['主题'], 版本亮点: ['界面重构']});
+  assert.equal(body, '**🌟 版本亮点**\n\n- 界面重构\n\n**✨ 新增**\n\n- 主题');
+  assert.doesNotMatch(releaseBody({版本亮点: [], 修复: ['显示异常']}), /版本亮点/);
+  assert.throws(() => releaseBody({版本亮点: ['https://example.org']}), /link-free/);
+});
+
 test('conventional changes provide a concise fallback without commit links or build noise', async () => {
   const {options} = fixture();
   const commits = ['feat(ui): 流量排行 (#32)', 'feat: 流量排行', 'chore: build',

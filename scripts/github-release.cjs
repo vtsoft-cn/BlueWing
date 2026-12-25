@@ -80,7 +80,7 @@ function compactAssets(tag, dir, out, installer) {
   return [...downloads, manifest];
 }
 
-const categories = { 新增: '✨', 优化: '🚀', 修复: '🔧', 移除: '🗑️' };
+const categories = { 版本亮点: '🌟', 新增: '✨', 优化: '🚀', 修复: '🔧', 移除: '🗑️' };
 
 function versionNotes(tag) {
   versionFromTag(tag);
