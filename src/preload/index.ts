@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron';
+import type { AppUpdateState } from '../types/updates';
 import type { RuleHealth, QuickImportResult, ApplicationIdentity } from '../types';
 import { ProxyNode, Subscription, RouteRule, AppRule, DnsConfig, AppSettings, LogBatch, LatencyResult, TrafficStats, VpnProfile as EngineVpnProfile, VpnRuntimeInfo } from '../types';
 import { CorporateVpnAPI, VpnProfile, VpnState } from '../types/corporateVpn';
@@ -208,6 +209,19 @@ export const api = {
       const sub = (_: any, s: AppSettings) => callback(s);
       ipcRenderer.on('settings:changed', sub);
       return () => ipcRenderer.removeListener('settings:changed', sub);
+    },
+  },
+
+  updates: {
+    get: (): Promise<AppUpdateState> => ipcRenderer.invoke('updates:get'),
+    check: (): Promise<void> => ipcRenderer.invoke('updates:check'),
+    download: (): Promise<void> => ipcRenderer.invoke('updates:download'),
+    cancel: (): Promise<void> => ipcRenderer.invoke('updates:cancel'),
+    install: (): Promise<void> => ipcRenderer.invoke('updates:install'),
+    onChange: (handle: (state: AppUpdateState) => void) => {
+      const listener = (_: unknown, state: AppUpdateState) => handle(state);
+      ipcRenderer.on('updates:changed', listener);
+      return () => ipcRenderer.removeListener('updates:changed', listener);
     },
   },
 

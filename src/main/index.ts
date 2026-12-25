@@ -1,5 +1,5 @@
 import { windowPalette } from './tray/ThemeIcon';
-import { app, BrowserWindow, dialog, ipcMain as electronIpcMain, nativeTheme, powerMonitor, screen, shell } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain as electronIpcMain, nativeTheme, powerMonitor, screen, session, shell } from 'electron';
 import { guardedIpc } from './security/IpcSecurity';
 import { ConnectionIntent } from './core/ConnectionIntent';
 import { canBackUpUpload } from '../utils/routingPools';
@@ -26,6 +26,7 @@ import { TakeoverLinkage } from './system/TakeoverLinkage';
 import { TunAdapter } from './system/TunAdapter';
 import { ElevatedRelaunch } from './system/ElevatedRelaunch';
 import { ProcessScanner } from './system/ProcessScanner';
+import { AppUpdates, cleanOldUpdates, updateRequestAllowed } from './net/AppUpdates';
 import { TcpPing } from './net/TcpPing';
 import { SpeedTestRunner } from './net/SpeedTestRunner';
 import { WebDAVSyncService } from './net/WebDAVSyncService';
@@ -278,6 +279,49 @@ function createWindow(): void {
 
 let quitState: 'running' | 'cleaning' | 'ready' = 'running';
 
+// Separate in-memory network session. Neither Chromium cookies nor subscription
+// credentials belong in a public version check.
+const updatesDir = path.join(app.getPath('temp'), 'BlueWingUpdates');
+let updateClient: Electron.Session | undefined;
+const updates = new AppUpdates({
+  current: app.getVersion(),
+  directory: updatesDir,
+  request(url, signal) {
+    if (!updateClient) {
+      updateClient = session.fromPartition('bluewing-app-updates', { cache: false });
+      updateClient.webRequest.onBeforeRequest((details, next) => next({ cancel: !updateRequestAllowed(details.url) }));
+    }
+    return updateClient.fetch(url, {
+      signal, credentials: 'omit', cache: 'no-store', redirect: 'follow',
+      headers: { 'User-Agent': 'BlueWing-Update', Accept: url.startsWith('https://api.github.com/')
+        ? 'application/vnd.github+json' : 'application/octet-stream' },
+    });
+  },
+  notify(state) {
+    if (quitState !== 'running') return;
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('updates:changed', state);
+    if (state.error || ['available', 'ready', 'opened'].includes(state.phase)) {
+      LogManager.getInstance().addLog(state.error ? 'warn' : 'info',
+        '应用更新 · ' + (state.version || '') + ' ' + (state.error || state.phase), 'system');
+    }
+  },
+  async confirm(version) {
+    if (!mainWindow || mainWindow.isDestroyed() || quitState !== 'running') return false;
+    const result = await dialog.showMessageBox(mainWindow, {
+      type: 'question', title: '更新 BlueWing', message: '安装 BlueWing v' + version + '？',
+      detail: '安装时会退出 BlueWing 并断开当前连接。请先保存工作，再按安装向导完成更新。',
+      buttons: ['稍后', '打开安装程序'], defaultId: 0, cancelId: 0, noLink: true,
+    });
+    return result.response === 1 && quitState === 'running';
+  },
+  launch: file => quitState === 'running' ? shell.openPath(file) : Promise.resolve('quitting'),
+});
+ipcMain.handle('updates:get', () => updates.snapshot());
+ipcMain.handle('updates:check', () => updates.check());
+ipcMain.handle('updates:download', () => updates.download());
+ipcMain.handle('updates:cancel', () => updates.cancel());
+ipcMain.handle('updates:install', () => updates.install());
+
 app.whenReady().then(async () => {
   // 锁未落定前不得做任何初始化(重试期间 app 可能已 ready,必须在此等待)
   bootLog('whenReady');
@@ -320,6 +364,14 @@ app.whenReady().then(async () => {
   initializeCoreLifecycle();
   createWindow();
   bootLog('main window created');
+  if (app.isPackaged && process.platform === 'win32') {
+    void cleanOldUpdates(updatesDir).catch(() => {});
+    const check = () => {
+      if (quitState === 'running' && Database.getInstance().getSettings().autoCheckUpdates !== false) void updates.check();
+    };
+    setTimeout(() => { if (updates.snapshot().phase === 'idle') check(); }, 10_000).unref();
+    setInterval(check, 8 * 60 * 60_000).unref();
+  }
 
   // A suspended transport cannot retain a truthful connected state. Require a fresh
   // company login after waking; the public proxy lifecycle remains independent.
@@ -389,6 +441,7 @@ app.on('before-quit', async (event) => {
   event.preventDefault();
   if (quitState === 'cleaning') return;
   quitState = 'cleaning';
+  updates.cancel();
   coreConnectionIntent.cancel();
   proxyLifecycle.invalidate();
   cancelTunAutoRecovery('应用退出');

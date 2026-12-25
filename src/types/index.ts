@@ -184,6 +184,7 @@ export interface AppSettings {
   startOnBoot: boolean;
   startMinimized: boolean;
   autoConnectOnLaunch: boolean;
+  autoCheckUpdates?: boolean;
   closeToTray: boolean;
   
   // Inbound & Proxy

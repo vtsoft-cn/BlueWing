@@ -59,6 +59,7 @@ if (!process.versions.electron) {
   ].map(r => ({...r,enabled:true}));
   const apps = ['chrome.exe','msedge.exe','pwsh.exe','xftp.exe','explorer.exe'];
   const values = {
+    'updates:get':{phase:'idle'},
     'settings:get':settings, 'settings:credentialStatus':{mode:'normal',lockedRecords:0,lockedSettings:[],pendingChanges:false},
     'core:getState':'running','core:getVersion':'1.14.3','core:getRuleHealth':[],
     'nodes:getAll':nodes,'nodes:getActiveId':nodes[0].id,'subs:getAll':subs,'subs:update':true,
@@ -74,6 +75,15 @@ if (!process.versions.electron) {
   };
   const calls = [];
   for (const key of Object.keys(values)) ipcMain.handle(key,()=>values[key]);
+  const update={version:'1.2.0',notes:'新增\n\n- 支持新的分流规则',size:85200000};
+  const publishUpdate=(sender,next)=>{
+    values['updates:get']=next;
+    sender.send('updates:changed', next);
+  };
+  ipcMain.handle('updates:check',({sender})=>publishUpdate(sender,{...update,phase:'available'}));
+  ipcMain.handle('updates:download',({sender})=>publishUpdate(sender,{...update,phase:'downloading',received:update.size/2}));
+  ipcMain.handle('updates:cancel',({sender})=>publishUpdate(sender,{...update,phase:'available'}));
+  ipcMain.handle('updates:install',({sender})=>publishUpdate(sender,{...update,phase:'opened'}));
   ipcMain.handle('routing:saveAppRules', (_, updated) => { values['routing:getAppRules'] = updated; return true; });
   ipcMain.handle('routing:chooseApp',()=> 'client.exe');
   ipcMain.handle('dns:save', (_, data)=>{values['dns:get']=data; return true;});
@@ -306,6 +316,33 @@ if (!process.versions.electron) {
 
     for(const label of ['节点','订阅','网站分流','应用分流','DNS','流量路径','测速','连接诊断','日志','备份','设置','系统代理','TUN','高级','关于','VPN 接入','主题']) {
       const g=await tab(label); await capture(g.tab);
+      if (g.tab === 'about') {
+        assert.equal(await js('!!document.querySelector(".bw-update-badge")'), false);
+        await press('检查更新');
+        await ready('document.querySelector(".bw-update-badge")?.title.startsWith("新版本")');
+        assert.equal(await js('document.querySelector(".bw-update-badge").textContent'), '');
+        await tab('设置');
+        assert.equal(await js('!!document.querySelector("[data-target=about] .bw-update-dot")'),true);
+        await tab('首页');
+        await click('.bw-update-badge');
+        await ready('document.querySelector("main").dataset.page==="about" && document.body.innerText.includes("新版本 v1.2.0")');
+        await ready('Math.abs(document.querySelector(".bw-nav-marker").getBoundingClientRect().top-document.querySelector("[data-nav=settings]").getBoundingClientRect().top)<1');
+        await capture('about-update');
+        await press('下载更新');
+        assert.equal(await js('document.querySelector("progress").position'),.5);
+        await press('取消下载');
+        await press('下载更新');
+        await tab('首页');
+        publishUpdate(page,{...update,phase:'ready'});
+        await ready('document.querySelector(".bw-update-badge")?.title.startsWith("待安装")');
+        await click('.bw-update-badge');
+        await press('安装更新');
+        assert.equal(values['updates:get'].phase,'opened');
+        await click('[aria-label=自动检查更新]');assert.equal(settings.autoCheckUpdates,false);
+        await click('[aria-label=自动检查更新]');assert.equal(settings.autoCheckUpdates,true);
+        publishUpdate(page,{phase:'current'});
+        await ready('document.body.innerText.includes("已是最新版本") && !document.querySelector(".bw-update-badge")');
+      }
       if (g.tab === 'routing') {
         await glide('网站处理方式',2);
         await ready('!!document.querySelector("[aria-label=指定出口节点]")');

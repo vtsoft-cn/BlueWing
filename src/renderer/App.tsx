@@ -26,6 +26,7 @@ import { Logs } from './pages/Logs';
 import { Backup } from './pages/Backup';
 import { Settings } from './pages/Settings';
 import { About } from './pages/About';
+import { useUpdateBadge } from './hooks/useAppUpdates';
 import { VpnAccess, VpnAccessStatus } from './pages/VpnAccess';
 import {
   ProxyNode,
@@ -68,6 +69,7 @@ const emptyTraffic: TrafficStats = {
 export const App: React.FC = () => {
   useEffect(listenForChoiceDrags, []);
   const [currentTab, setCurrentTab] = useState<NavTab>('dashboard');
+  const updateBadge = useUpdateBadge();
   const photo = useWindowPhoto();
   const [previewPage, setPreviewPage] = useState<PreviewPage | null>(null);
   const editor = currentTab === 'appearance' && photo.active ? previewPage : null;
@@ -435,6 +437,7 @@ export const App: React.FC = () => {
       <div className="bw-layout flex-1 flex overflow-hidden" inert={!!editor}>
         <Sidebar
           currentTab={visibleTab}
+          updateBadge={updateBadge}
           onSelectTab={navigate}
         />
 
@@ -453,7 +456,7 @@ export const App: React.FC = () => {
 
           <main ref={scroller} key={page} data-page={visibleTab} className={`flex-1 min-h-0 no-drag ${currentTab === 'vpn-access' ? 'overflow-hidden' : 'overflow-y-auto'}`}>
           <div className={`bw-content bw-page-enter ${currentTab === 'vpn-access' ? 'h-full min-h-0' : ''}`}>
-            <SectionNavigation currentTab={visibleTab} onSelectTab={navigate}/>
+            <SectionNavigation currentTab={visibleTab} updateBadge={updateBadge} onSelectTab={navigate}/>
             {currentTab === 'appearance' && <AppearancePanel hidden={editor === 'dashboard'} onAdjustPhoto={() => setPreviewPage('dashboard')}
               value={savedAppearance} preview={stylePreview} onPreview={previewStyle} mode={settings.theme}
               dark={isDark} onHome={() => navigate('dashboard')}
@@ -557,7 +560,8 @@ export const App: React.FC = () => {
             )}
 
             {currentTab === 'about' && (
-              <About coreVersion={coreVersion} />
+              <About coreVersion={coreVersion} autoCheck={settings.autoCheckUpdates !== false}
+                onAutoCheck={autoCheckUpdates => handleUpdateSettings({ autoCheckUpdates })} />
             )}
           </div>
         </main>

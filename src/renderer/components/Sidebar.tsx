@@ -3,7 +3,7 @@ import { reduceMotion } from '../hooks/motion';
 import { NavigationLens } from '../appearance/NavigationLens';
 import { listenForIconMotion } from '../appearance/iconMotion';
 import {
-  Activity, GitFork, Globe, Home,
+  Activity, CheckCircle2, Download, GitFork, Globe, Home, LoaderCircle,
   LayoutGrid, Network, Rss, Server, Settings, Terminal,
 } from 'lucide-react';
 import { BrandMark } from './BrandMark';
@@ -37,6 +37,7 @@ export function primaryPage(page: NavTab) {
 
 interface SidebarProps {
   currentTab: NavTab;
+  updateBadge?: string;
   onSelectTab: (tab: NavTab) => void;
 }
 
@@ -82,7 +83,7 @@ function useMenuMarker(currentTab: NavTab) {
   return { root, marker };
 }
 
-export function Sidebar({ currentTab, onSelectTab }: SidebarProps) {
+export function Sidebar({ currentTab, onSelectTab, updateBadge }: SidebarProps) {
   const selected = primaryPage(currentTab);
   const { root, marker } = useMenuMarker(selected);
   useLayoutEffect(() => listenForIconMotion(root.current!), [root]);
@@ -101,6 +102,13 @@ export function Sidebar({ currentTab, onSelectTab }: SidebarProps) {
           <button key={id} type="button" data-nav={id} aria-current={id === selected ? 'page' : undefined}
             onClick={() => onSelectTab(id)}><Icon size={17} strokeWidth={1.8}/>{label}</button>
         )}
+        {group.name === '偏好' && updateBadge && (
+          <button type="button" className="bw-update-badge" aria-label={updateBadge + '，查看应用更新'}
+            title={updateBadge + ' · 查看应用更新'} onClick={() => onSelectTab('about')}>
+            {updateBadge === '下载中' ? <LoaderCircle aria-hidden="true" className="animate-spin"/>
+              : updateBadge === '待安装' ? <CheckCircle2 aria-hidden="true"/> : <Download aria-hidden="true"/>}
+          </button>
+        )}
       </section>
         )}
       </div>
@@ -108,7 +116,7 @@ export function Sidebar({ currentTab, onSelectTab }: SidebarProps) {
   </aside>;
 }
 
-export function SectionNavigation({currentTab, onSelectTab}: SidebarProps) {
+export function SectionNavigation({currentTab, onSelectTab, updateBadge}: SidebarProps) {
   const section = primaryPage(currentTab);
   if (section !== 'paths' && section !== 'settings') return null;
   const tabs = section === 'paths' ? tools : preferences;
@@ -121,6 +129,7 @@ export function SectionNavigation({currentTab, onSelectTab}: SidebarProps) {
       {tabs.map(([id, label]) => <button type="button" key={id} data-target={id}
         aria-current={id === currentTab ? 'page' : undefined} onClick={() => id !== currentTab && onSelectTab(id)}>
         {label}
+        {id === 'about' && currentTab !== 'about' && updateBadge && <i className="bw-update-dot" aria-label={updateBadge}/>}
       </button>)}
     </nav>
   </div>;
