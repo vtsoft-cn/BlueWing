@@ -14,6 +14,7 @@ import { CredentialVault } from '../main/vpn/CredentialVault';
 import { credentialKey, legacyCredentialKey, profileIdentity } from '../main/vpn/ProfileIdentity';
 import { VpnEngineManager } from '../main/system/vpn/VpnEngineManager';
 import { Database } from '../main/db/Database';
+import { Operation, failureCode } from '../main/log/Operation';
 import { LogManager } from '../main/log/LogManager';
 
 class Core extends EventEmitter {
@@ -145,7 +146,7 @@ test('regression: manual public-core stop must cancel the in-flight two-second s
   const context: any = { quitState: 'running', coreConnectionIntent: new ConnectionIntent(),
     cancelTunAutoRecovery() {},
     Database: { getInstance: () => db }, SingBoxManager: { getInstance: () => core }, getCorporateVpn: () => vpn, existingCorporateVpn: () => vpn,
-    LogManager: { getInstance: () => ({ addLog() {} }) }, TrayManager: { getInstance: () => ({ updateMenu() {} }) },
+    failureCode, LogManager: { getInstance: () => ({ addLog() {}, operation: () => new Operation('代理') }) }, TrayManager: { getInstance: () => ({ updateMenu() {} }) },
     SystemProxy: { shouldAutoEnableSystemProxy: () => false, setCorporateRouting() {}, recoverIfUnavailable: async () => true },
     VpnEngineManager: { getInstance: () => ({ getSplitConfig: () => undefined }) }, ConfigGenerator: { generate: () => ({ inbounds: [] }) },
     proxyLifecycle: { stop: async () => true, settled: async () => true }, lastCoreStartOkAt: 0, lastCoreStartHadTun: false, tunFatalRetryCount: 0,

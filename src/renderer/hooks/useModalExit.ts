@@ -1,4 +1,5 @@
-import { useCallback, useRef, useState } from 'react';
+import { reduceMotion } from './motion';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 /**
  * 弹窗关闭动画:调用 requestClose() 后先给蒙版/面板挂收场类
@@ -12,12 +13,15 @@ export function useModalExit(onClose: () => void, durationMs = 200): {
 } {
   const [exiting, setExiting] = useState(false);
   const closingRef = useRef(false);
+  const timeout = useRef<number>(undefined);
+  useEffect(() => () => window.clearTimeout(timeout.current), []);
 
   const requestClose = useCallback(() => {
     if (closingRef.current) return;
     closingRef.current = true;
+    if (reduceMotion()) { onClose(); return; }
     setExiting(true);
-    setTimeout(onClose, durationMs);
+    timeout.current = window.setTimeout(onClose, durationMs);
   }, [onClose, durationMs]);
 
   return { exiting, requestClose };

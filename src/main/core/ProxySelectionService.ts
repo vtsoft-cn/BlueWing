@@ -23,10 +23,22 @@ export class ProxySelectionService {
    * Set active proxy node with zero-downtime Clash API hot-switching when core is running.
    */
   public static async selectNode(nodeId: string): Promise<{ success: boolean; hotSwitched: boolean; error?: string }> {
-    return this.exclusive(() => this.selectNodeInternal(nodeId));
+    return this.exclusive(async () => {
+      const trace = LogManager.getInstance().operation('出口切换', 'core');
+      trace.step('请求切换代理出口');
+      try {
+        const result = await this.selectNodeInternal(nodeId, trace);
+        trace.step(result.success ? (result.hotSwitched ? '热切换完成' : '出口选择已保存') :
+          '应用代理出口失败', result.success ? 'info' : 'error');
+        return result;
+      } catch (e) {
+        trace.step('切换异常', 'error');
+        throw e;
+      }
+    });
   }
 
-  private static async selectNodeInternal(nodeId: string): Promise<{ success: boolean; hotSwitched: boolean; error?: string }> {
+  private static async selectNodeInternal(nodeId: string, trace: import('../log/Operation').Operation): Promise<{ success: boolean; hotSwitched: boolean; error?: string }> {
     const db = Database.getInstance();
     const nodes = db.getNodes();
     const target = nodes.find((n) => n.id === nodeId);
@@ -58,24 +70,16 @@ export class ProxySelectionService {
     try { live = JSON.parse(core.getLiveConfig()); } catch {}
     const selector = live?.outbounds?.find((o: any) => o.tag === 'proxy');
     const canHotSwitch = !wasDirect && live?.route?.final === 'proxy' && selector?.outbounds?.includes(tag);
+    trace.step('目标协议 ' + target.type.toUpperCase() + ' · 热切换可用 ' + !!canHotSwitch);
     const switched = canHotSwitch && await this.putClashSelector(port, 'proxy', tag, secret);
     if (switched) {
-      LogManager.getInstance().addLog(
-        'info',
-        `已热切换活跃节点 -> ${target.name} (${target.type.toUpperCase()}) [零断流热重载]`,
-        'core'
-      );
       this.updateTray();
       return { success: true, hotSwitched: true };
     }
 
     // 3. Fallback: if hot-switch failed (e.g. selector not ready or node tag mismatch), gracefully reload core
-    LogManager.getInstance().addLog(
-      'warn',
-      canHotSwitch ? `Clash API 热切换未就绪，重载配置以切换至节点: ${target.name}` : `网络出口发生变化，重新应用路由和 DNS: ${target.name}`,
-      'core'
-    );
-
+    trace.step(canHotSwitch ? '热切换未就绪，重载路由配置' : '重载路由和 DNS 配置',
+      canHotSwitch ? 'warn' : 'info');
     return this.rebuild();
   }
 
@@ -83,15 +87,20 @@ export class ProxySelectionService {
   public static async selectDirect(): Promise<{ success: boolean; hotSwitched: boolean; error?: string }> {
     return this.exclusive(async () => {
       const db = Database.getInstance();
+      const trace = LogManager.getInstance().operation('出口切换', 'core');
+      trace.step('选择本机直连');
       db.saveSettings({ routingMode: 'direct' });
       const core = SingBoxManager.getInstance();
       let live: any;
       try { live = JSON.parse(core.getLiveConfig()); } catch {}
       if (core.getState() !== 'running' || live?.route?.final === 'direct') {
         this.updateTray();
+        trace.step('已保存，无需重载');
         return { success: true, hotSwitched: false };
       }
-      return this.rebuild();
+      const result = await this.rebuild();
+      trace.step(result.success ? '直连出口已生效' : '直连出口未能应用', result.success ? 'info' : 'error');
+      return result;
     });
   }
 

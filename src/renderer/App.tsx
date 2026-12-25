@@ -1,9 +1,20 @@
-import React, { useState, useEffect, useRef } from 'react';
-import { Sidebar, NavTab } from './components/Sidebar';
+import React, { useState, useEffect, useRef, useLayoutEffect, useMemo } from 'react';
+import { listenForChoiceDrags } from './hooks/choiceDrag';
+import { Sidebar, NavTab, primaryPage, SectionNavigation } from './components/Sidebar';
 import { CredentialStorageNotice } from './components/CredentialStorageNotice';
 import { PageHeader } from './components/PageHeader';
 import { ToastHost, toast } from './components/Toast';
 import { ConfirmDialogHost, confirmDialog } from './components/ConfirmDialog';
+import { DEFAULT_SCENE, type Appearance } from '../types/appearance';
+import { PhotoEditor, WindowBackdrop, type PreviewPage } from './appearance/WindowBackdrop';
+import { useWindowPhoto } from './appearance/useWindowPhoto';
+import { connectionLook } from '../utils/windowPhoto';
+import { AppearancePanel } from './appearance/AppearancePanel';
+import { normalizeAppearance, presetIcons, themeVariables } from '../utils/appearance';
+import { PathExplorer } from './overview/PathExplorer';
+import { Diagnostics } from './overview/Diagnostics';
+import { useExitChange, ExitNotice } from './overview/ExitNotice';
+import { createTrafficFeed, noTrafficUpdates } from './overview/history';
 import { Dashboard } from './pages/Dashboard';
 import { Nodes } from './pages/Nodes';
 import { Subscriptions } from './pages/Subscriptions';
@@ -35,13 +46,70 @@ const initialTheme: AppSettings['theme'] = (() => {
   return 'system';
 })();
 
+// Cache only the current look for the first paint. Named themes and all
+// authoritative preferences are reloaded from the main-process database.
+const lookKey='bluewing:current-look';
+function initialAppearance(){
+  try{return normalizeAppearance(JSON.parse(localStorage.getItem(lookKey)||'null'));}
+  catch{return normalizeAppearance(undefined);}
+}
+function rememberLook(value:Partial<AppSettings>){
+  try{
+    if(value.theme) localStorage.setItem('bluewing:theme',value.theme);
+    if(value.appearance) localStorage.setItem(lookKey,JSON.stringify({...normalizeAppearance(value.appearance),saved:[]}));
+  }catch{ /* The database remains available if browser storage is disabled. */ }
+}
+
 const emptyTraffic: TrafficStats = {
   downloadSpeed: 0, uploadSpeed: 0, totalDownload: 0, totalUpload: 0,
   latency: 0, uptime: 0, activeConnections: 0,
 };
 
 export const App: React.FC = () => {
+  useEffect(listenForChoiceDrags, []);
   const [currentTab, setCurrentTab] = useState<NavTab>('dashboard');
+  const photo = useWindowPhoto();
+  const [previewPage, setPreviewPage] = useState<PreviewPage | null>(null);
+  const editor = currentTab === 'appearance' && photo.active ? previewPage : null;
+  const visibleTab = editor ?? currentTab;
+  const page = primaryPage(currentTab);
+  const scroller = useRef<HTMLElement>(null);
+  useLayoutEffect(() => { if (scroller.current) scroller.current.scrollTop = 0; }, [currentTab]);
+  const previewScroll = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    const area = scroller.current;
+    if (editor && area) {
+      if (previewScroll.current === null) previewScroll.current = area.scrollTop;
+      area.scrollTop = 0;
+    } else if (previewScroll.current !== null) {
+      if (area && currentTab === 'appearance') {
+        area.scrollTop = previewScroll.current;
+        area.querySelector<HTMLButtonElement>('.bw-photo-open')?.focus({preventScroll:true});
+      }
+      previewScroll.current = null;
+      setPreviewPage(null);
+    }
+  }, [editor, currentTab]);
+  const [access, setAccess] = useState<{id?: string; website?: string; add?: boolean}>({});
+  const openAccess = (id?: string, website?: string) => {
+    setAccess({ id, website });
+    setCurrentTab('vpn-access');
+  };
+  const [ruleDraft, setRuleDraft] = useState<string>();
+  const openRule = (host?: string) => { setRuleDraft(host); setCurrentTab('routing'); };
+  const [focusApp, setFocusApp] = useState<string>();
+  const [companyPaths, setCompanyPaths] = useState(false);
+  const openPaths = (name?: string, company = false) => {
+    setFocusApp(name);
+    setCompanyPaths(company);
+    setCurrentTab('paths');
+  };
+  const navigate = (tab: NavTab) => {
+    if (tab === 'vpn-access') openAccess();
+    else if (tab === 'paths') openPaths();
+    else if (tab === 'routing') openRule();
+    else setCurrentTab(tab);
+  };
 
   const [coreState, setCoreState] = useState<string>('stopped');
   // stateChange 事件序号:loadAllData 的 core:getState 快照仅在拉取窗口内无新事件时应用
@@ -60,8 +128,10 @@ export const App: React.FC = () => {
     enableDnsRouting: true,
     servers: [],
   });
+  const settingsRevision=useRef(0);
+  const [initialLook]=useState(initialAppearance);
   const [settings, setSettings] = useState<AppSettings>({
-    theme: initialTheme,
+    theme: initialTheme,appearance:initialLook,
     language: 'zh-CN',
     startOnBoot: false,
     startMinimized: false,
@@ -95,7 +165,9 @@ export const App: React.FC = () => {
     },
   });
 
-  const [traffic, setTraffic] = useState<TrafficStats>(emptyTraffic);
+  const [feed] = useState(() => createTrafficFeed(emptyTraffic));
+  const showsTraffic = visibleTab === 'dashboard' || currentTab === 'paths' || currentTab === 'app-routing';
+  const {traffic, history} = React.useSyncExternalStore(showsTraffic ? feed.subscribe : noTrafficUpdates, feed.snapshot);
 
   // 系统深浅色模式实时跟随(修复:此前无监听,系统切换主题需重启应用才生效)
   const [systemDark, setSystemDark] = useState(
@@ -106,6 +178,7 @@ export const App: React.FC = () => {
   const loadAllData = async () => {
     if (!window.electronAPI) return;
     const seqBeforeFetch = coreEventSeqRef.current;
+    const oldRevision=settingsRevision.current;
     try {
       const [
         loadedNodes,
@@ -135,7 +208,10 @@ export const App: React.FC = () => {
       if (loadedRules) setRules(loadedRules);
       if (loadedAppRules) setAppRules(loadedAppRules);
       if (loadedDns) setDns(loadedDns);
-      if (loadedSettings) setSettings(loadedSettings);
+      if (loadedSettings && oldRevision===settingsRevision.current) {
+        setSettings(loadedSettings);
+        rememberLook(loadedSettings);
+      }
       // coreState 快照仅在拉取期间没有任何 stateChange 事件到达时才应用:
       // 事件是推送语义、必然不旧于快照;否则会出现"删除订阅触发停止→事件已到 stopped,
       // 而被 getVersion 拖慢的 Promise.all 随后用过期的 starting/stopping 快照覆盖",
@@ -154,11 +230,9 @@ export const App: React.FC = () => {
       const unsubState = window.electronAPI.core.onStateChange((state) => {
         coreEventSeqRef.current++;
         setCoreState(state);
-        if (state !== 'running') setTraffic(emptyTraffic);
+        if (state !== 'running') feed.clear();
       });
-      const unsubTraffic = window.electronAPI.core.onTraffic((t) => {
-        setTraffic(t);
-      });
+      const unsubTraffic = window.electronAPI.core.onTraffic(feed.publish);
       // 托盘发起的变更(节点切换/系统代理/TUN)同步到 UI
       const unsubNode = window.electronAPI.nodes.onNodeChanged((id) => {
         setActiveNodeId(id);
@@ -180,6 +254,8 @@ export const App: React.FC = () => {
         setDns(dnsCfg);
       });
       const unsubSettings = window.electronAPI.settings.onSettingsChanged((s) => {
+        ++settingsRevision.current;
+        rememberLook(s);
         setSettings(s);
       });
 
@@ -207,13 +283,24 @@ export const App: React.FC = () => {
   // Theme effect
   const isDark = settings.theme === 'dark' || (settings.theme === 'system' && systemDark);
 
-  useEffect(() => {
-    // 持久化主题设置,供下次启动的 index.html 早期脚本用作首帧初始值
-    try {
-      localStorage.setItem('bluewing:theme', settings.theme);
-    } catch {}
-    document.documentElement.classList.toggle('dark', isDark);
-  }, [isDark, settings.theme]);
+  const [stylePreview,previewStyle] = useState<Appearance | null>(null);
+  const savedAppearance = useMemo(() => normalizeAppearance(settings.appearance), [settings.appearance]);
+  const appearance = currentTab==='appearance' && stylePreview ? stylePreview : savedAppearance;
+  const dashboardLook = useMemo(() => connectionLook(appearance, photo.hideArt), [appearance, photo.hideArt]);
+  useEffect(()=>{if(currentTab!=='appearance')previewStyle(null);},[currentTab]);
+  useLayoutEffect(() => {
+    const root = document.documentElement;
+    root.classList.toggle('dark', isDark);
+    root.dataset.scene = appearance.details?.skin || appearance.scene || DEFAULT_SCENE;
+    root.dataset.effect = appearance.details?.effect || root.dataset.scene;
+    root.dataset.icons = appearance.details?.iconStyle || presetIcons(root.dataset.scene);
+    root.toggleAttribute('data-reduce-motion', appearance.reducedMotion);
+    root.toggleAttribute('data-clean',appearance.details?.decoration===false);
+    root.toggleAttribute('data-shaped',appearance.details?.radius!==undefined);
+    // Remove overrides unique to the previous surface mode.
+    for (const key of Array.from(root.style)) if (key.startsWith('--bw-slate-')) root.style.removeProperty(key);
+    for (const [key, value] of Object.entries(themeVariables(appearance, isDark))) root.style.setProperty(key, value);
+  }, [isDark, settings.theme, appearance]);
 
   // Connect Toggle
   const handleToggleConnect = async () => {
@@ -225,39 +312,10 @@ export const App: React.FC = () => {
     }
   };
 
-  // Node select
-  const selectingExit = useRef(false);
-  const handleSelectNode = async (id: string) => {
-    if (!window.electronAPI || selectingExit.current) return;
-    selectingExit.current = true;
-    try {
-      const success = await window.electronAPI.nodes.setActiveId(id);
-      setActiveNodeId(await window.electronAPI.nodes.getActiveId());
-      setSettings(await window.electronAPI.settings.get());
-      if (!success) toast.error('代理出口应用失败，请检查日志后重新连接');
-    } catch {
-      toast.error('切换代理出口失败，请重试');
-    } finally { selectingExit.current = false; }
-  };
-  const handleSelectDirect = async () => {
-    if (!window.electronAPI || selectingExit.current) return;
-    selectingExit.current = true;
-    try {
-      const success = await window.electronAPI.nodes.selectDirect();
-      setSettings(await window.electronAPI.settings.get());
-      if (!success) toast.error('直连出口应用失败，请检查日志后重新连接');
-    } catch {
-      toast.error('切换本机直连失败，请重试');
-    } finally { selectingExit.current = false; }
-  };
+  const { change, selectNode: handleSelectNode, selectDirect: handleSelectDirect, undo } = useExitChange({
+    nodes, activeNodeId, settings, setActiveNodeId, setSettings,
+  });
 
-  // Save Subscriptions
-  const handleSaveSubscriptions = async (newSubs: Subscription[]) => {
-    setSubscriptions(newSubs);
-    if (window.electronAPI) {
-      await window.electronAPI.subscriptions.save(newSubs);
-    }
-  };
 
   // Save Routing Rules
   const handleSaveRules = async (newRules: RouteRule[]) => {
@@ -265,36 +323,69 @@ export const App: React.FC = () => {
     if (window.electronAPI) {
       try {
         const applied = await window.electronAPI.routing.saveRules(newRules);
-        if (applied === false) toast.error('规则已保存，代理重连失败，请检查日志');
+        if (applied === false) {
+          toast.error('规则已保存，代理重连失败，请检查日志');
+          return false;
+        }
       } catch {
         setRules(await window.electronAPI.routing.getRules());
         toast.error('规则未能应用，请检查日志');
+        return false;
       }
     }
+    return true;
   };
 
   // Save App Rules
   const handleSaveAppRules = async (newRules: AppRule[]) => {
     setAppRules(newRules);
-    if (window.electronAPI) {
-      await window.electronAPI.routing.saveAppRules(newRules);
+    if (!window.electronAPI) return true;
+    try {
+      const applied = await window.electronAPI.routing.saveAppRules(newRules);
+      if (applied === false) toast.error('应用规则已保存，代理重载失败，请查看日志');
+      return true;
+    } catch {
+      const saved = await window.electronAPI.routing.getAppRules().catch(() => null);
+      setAppRules(saved ?? appRules);
+      toast.error('应用规则未能保存，请重试');
+      return false;
     }
   };
 
   // Save DNS
   const handleSaveDns = async (newDns: DnsConfig) => {
     setDns(newDns);
-    if (window.electronAPI) {
-      await window.electronAPI.dns.save(newDns);
+    if (!window.electronAPI) return true;
+    try {
+      if (await window.electronAPI.dns.save(newDns) === false) toast.error('DNS 已保存，代理重载失败，请查看日志');
+      return true;
+    } catch {
+      const saved = await window.electronAPI.dns.get().catch(() => null);
+      setDns(saved ?? dns);
+      toast.error('未能保存 DNS 配置，请重试');
+      return false;
     }
   };
 
   // Update Settings
   const handleUpdateSettings = async (partial: Partial<AppSettings>) => {
-    const merged = { ...settings, ...partial };
-    setSettings(merged);
-    if (window.electronAPI) {
-      await window.electronAPI.settings.save(merged);
+    const revision=++settingsRevision.current;
+    setSettings(prev => ({ ...prev, ...partial }));
+    try {
+      if (window.electronAPI && await window.electronAPI.settings.save(partial) === false) {
+        toast.error('设置已保存，代理未能应用更改，请查看日志');
+        return false;
+      }
+      if(revision===settingsRevision.current)rememberLook(partial);
+      return true;
+    } catch {
+      const saved = await window.electronAPI?.settings.get().catch(() => null);
+      if(revision===settingsRevision.current){
+        setSettings(saved || settings);
+        rememberLook(saved||settings);
+      }
+      toast.error('未能保存设置，请重试');
+      return false;
     }
   };
 
@@ -338,32 +429,43 @@ export const App: React.FC = () => {
   const activeNode = nodes.find((n) => n.id === activeNodeId) || nodes[0];
 
   return (
-    <div className="h-screen w-screen flex flex-col overflow-hidden bg-slate-100/70 dark:bg-slate-950 text-slate-800 dark:text-slate-100">
+    <div className="bw-workspace h-screen w-screen flex flex-col overflow-hidden">
+      <WindowBackdrop scene={appearance.scene || DEFAULT_SCENE} dark={isDark}/>
       {/* Workspace Body: Sidebar 通顶 + 右侧(页头 + 内容);空白区域可拖动窗口 */}
-      <div className="flex-1 flex overflow-hidden">
+      <div className="bw-layout flex-1 flex overflow-hidden" inert={!!editor}>
         <Sidebar
-          currentTab={currentTab}
-          onSelectTab={setCurrentTab}
-          theme={isDark ? 'dark' : 'light'}
+          currentTab={visibleTab}
+          onSelectTab={navigate}
         />
 
         {/* Right Column: PageHeader + Main Content */}
-        <div className="flex-1 flex flex-col overflow-hidden min-w-0">
-          <PageHeader
-            coreState={coreState}
-            activeNodeName={settings.routingMode === 'direct' || nodes.length === 0 ? '本机直连' : activeNode?.name}
-            latency={settings.routingMode === 'direct' || nodes.length === 0 ? undefined : activeNode?.ping}
-          />
-          <VpnAccessStatus showSummary={currentTab !== 'vpn-access'} onOpen={() => setCurrentTab('vpn-access')} />
+        <div className="bw-desk flex-1 flex flex-col overflow-hidden min-w-0">
+          <div className="bw-top-frame">
+            <PageHeader
+              notice={change && currentTab !== 'vpn-access' ? <ExitNotice change={change} undo={undo} /> : undefined}
+              coreState={coreState}
+              activeNodeName={settings.routingMode === 'direct' || nodes.length === 0 ? '本机直连' : activeNode?.name}
+              latency={settings.routingMode === 'direct' || nodes.length === 0 ? undefined : activeNode?.ping}
+            />
+            <VpnAccessStatus onOpen={() => openAccess()} />
+          </div>
           <CredentialStorageNotice />
 
-          {/* Main Content Area(key 随页签变化,触发入场动画;no-drag 保证滚动条可交互) */}
-          <main className={`flex-1 min-h-0 p-6 no-drag ${currentTab === 'vpn-access' ? 'overflow-hidden' : 'overflow-y-auto'}`}>
-          <div key={currentTab} className={`max-w-5xl mx-auto page-enter ${currentTab === 'vpn-access' ? 'h-full min-h-0' : ''}`}>
-            {currentTab === 'dashboard' && (
+          <main ref={scroller} key={page} data-page={visibleTab} className={`flex-1 min-h-0 no-drag ${currentTab === 'vpn-access' ? 'overflow-hidden' : 'overflow-y-auto'}`}>
+          <div className={`bw-content bw-page-enter ${currentTab === 'vpn-access' ? 'h-full min-h-0' : ''}`}>
+            <SectionNavigation currentTab={visibleTab} onSelectTab={navigate}/>
+            {currentTab === 'appearance' && <AppearancePanel hidden={editor === 'dashboard'} onAdjustPhoto={() => setPreviewPage('dashboard')}
+              value={savedAppearance} preview={stylePreview} onPreview={previewStyle} mode={settings.theme}
+              dark={isDark} onHome={() => navigate('dashboard')}
+              onChange={(appearance, theme) => handleUpdateSettings({ appearance, theme })} />}
+            {currentTab === 'paths' && <PathExplorer nodes={nodes} traffic={traffic}
+              running={coreState === 'running'} initialApp={focusApp} initialCompany={companyPaths} />}
+            {currentTab === 'diagnostics' && <Diagnostics nodes={nodes} rules={rules} settings={settings}
+              activeNodeId={activeNodeId} coreState={coreState} appRules={appRules}
+              onAccess={openAccess} onNavigate={navigate} dns={dns} onRule={openRule} />}
+            {visibleTab === 'dashboard' && (
               <Dashboard
                 coreState={coreState}
-                coreVersion={coreVersion}
                 onToggleConnect={handleToggleConnect}
                 nodes={nodes}
                 activeNodeId={activeNodeId}
@@ -372,7 +474,15 @@ export const App: React.FC = () => {
                 traffic={traffic}
                 settings={settings}
                 onUpdateSettings={handleUpdateSettings}
-                onNavigate={setCurrentTab}
+                onNavigate={navigate}
+                onAccess={openAccess}
+                onAddAccess={() => { setAccess({ add: true }); setCurrentTab('vpn-access'); }}
+                onPaths={openPaths}
+                switching={change?.state === 'switching'}
+                history={history}
+                subscriptions={subscriptions}
+                appearance={dashboardLook}
+                dark={isDark}
                 onRequestTunElevation={handleRequestTunElevation}
               />
             )}
@@ -385,21 +495,17 @@ export const App: React.FC = () => {
                 onSelectNode={handleSelectNode}
                 onSelectDirect={handleSelectDirect}
                 directSelected={settings.routingMode === 'direct' || nodes.length === 0}
-                selectionDisabled={coreState === 'starting' || coreState === 'stopping'}
+                selectionDisabled={change?.state === 'switching' || coreState === 'starting' || coreState === 'stopping'}
                 subscriptions={subscriptions}
               />
             )}
 
             {currentTab === 'subscriptions' && (
-              <Subscriptions
-                subscriptions={subscriptions}
-                onSaveSubscriptions={handleSaveSubscriptions}
-                onRefreshNodes={loadAllData}
-              />
+              <Subscriptions subscriptions={subscriptions}/>
             )}
 
             {currentTab === 'routing' && (
-              <Routing
+              <Routing initialHost={ruleDraft}
                 rules={rules}
                 activeNodeId={activeNodeId}
                 onSaveRules={handleSaveRules}
@@ -410,12 +516,12 @@ export const App: React.FC = () => {
             )}
 
             {currentTab === 'app-routing' && (
-              <AppRouting appRules={appRules} onSaveAppRules={handleSaveAppRules} onOpenRouting={() => setCurrentTab('routing')} />
+              <AppRouting appRules={appRules} nodes={nodes} applications={traffic.applications} onSaveAppRules={handleSaveAppRules} onOpenRouting={() => openRule()} />
             )}
 
             {currentTab === 'dns' && <DNS dns={dns} onSaveDns={handleSaveDns} />}
             {currentTab === 'vpn-access' && (
-              <VpnAccess settings={settings} coreState={coreState}
+              <VpnAccess initialAdd={access.add} initialProfileId={access.id} initialWebsite={access.website} settings={settings} coreState={coreState}
                 publicProxy={{ enabled: !!activeNode && settings.routingMode !== 'direct', name: activeNode?.name, mode: settings.routingMode }} />
             )}
 
@@ -438,8 +544,11 @@ export const App: React.FC = () => {
               />
             )}
 
-            {currentTab === 'settings' && (
+            {page === 'settings' && (
               <Settings
+                onRouting={() => openRule()}
+                activeCategory={currentTab === 'settings' ? 'general' : currentTab === 'system-proxy' ? 'proxy' :
+                  currentTab === 'advanced' ? 'core' : currentTab === 'tun' ? 'tun' : undefined}
                 settings={settings}
                 onUpdateSettings={handleUpdateSettings}
                 coreVersion={coreVersion}
@@ -448,12 +557,15 @@ export const App: React.FC = () => {
             )}
 
             {currentTab === 'about' && (
-              <About theme={isDark ? 'dark' : 'light'} coreVersion={coreVersion} />
+              <About coreVersion={coreVersion} />
             )}
           </div>
         </main>
         </div>
       </div>
+
+      {editor && <PhotoEditor page={editor} onPreview={setPreviewPage}
+        hasArt={appearance.scene !== 'minimal'} onClose={() => setPreviewPage(null)}/>}
 
       {/* 全局轻提示与确认对话框 */}
       <ToastHost />

@@ -1,4 +1,6 @@
-import { Tray, Menu, nativeImage, NativeImage, BrowserWindow, app } from 'electron';
+import { windowsBypass } from '../../utils/sitePatterns';
+import { ThemeIcon, windowPalette, traySizes } from './ThemeIcon';
+import { Tray, Menu, nativeImage, nativeTheme, NativeImage, BrowserWindow, app } from 'electron';
 import { Database } from '../db/Database';
 import { SingBoxManager } from '../core/SingBoxManager';
 import { SystemProxy } from '../system/SystemProxy';
@@ -11,6 +13,8 @@ export class TrayManager {
   private tray: Tray | null = null;
   private mainWindow: BrowserWindow | null = null;
 
+  private readonly icons=new ThemeIcon();
+  private readonly handleTheme=()=>this.updateMenu();
   private constructor() {}
 
   public static getInstance(): TrayManager {
@@ -27,7 +31,7 @@ export class TrayManager {
       try {
         const img = nativeImage.createFromPath(p);
         if (!img.isEmpty()) {
-          return img.resize({ width: 16, height: 16 });
+          return traySizes(img);
         }
       } catch {}
     }
@@ -39,6 +43,8 @@ export class TrayManager {
 
     const icon = this.getTrayIcon();
     this.tray = new Tray(icon);
+    this.icons.reset();
+    nativeTheme.on('updated', this.handleTheme);
     this.tray.setToolTip('青翼连接 BlueWing Connect - 未连接');
 
     this.tray.on('click', () => {
@@ -95,14 +101,16 @@ export class TrayManager {
     // 托盘图标:任一接管方式生效即视为开启(系统代理与 TUN 互斥二选一,
     // 只看 systemProxyEnabled 会在 TUN 模式下误显"未开启"图标)
     const proxyOn = isRunning && (settings.systemProxyEnabled || settings.tunEnabled);
-    const statePng = trayIconPath(proxyOn);
-    if (statePng) {
-      try {
-        const img = nativeImage.createFromPath(statePng);
-        if (!img.isEmpty()) {
-          this.tray.setImage(img.resize({ width: 16, height: 16 }));
-        }
-      } catch {}
+    try {
+      const palette=windowPalette(settings,nativeTheme.shouldUseDarkColors);
+      this.icons.update(palette.icon,proxyOn,(windowIcon,trayIcon)=>{
+        tray.setImage(trayIcon);
+        if(this.mainWindow&&!this.mainWindow.isDestroyed())this.mainWindow.setIcon(windowIcon);
+      });
+    } catch {
+      // The menu must remain usable if Windows cannot replace an icon.
+      const fallback=trayIconPath(proxyOn);
+      if(fallback&&!tray.isDestroyed())tray.setImage(fallback);
     }
 
     const contextMenu = Menu.buildFromTemplate([
@@ -148,7 +156,7 @@ export class TrayManager {
             );
             const started = await core.start(config, canStart);
             if (started && settings.systemProxyEnabled) {
-              await SystemProxy.enable('127.0.0.1', settings.mixedPort, settings.systemProxyBypassLan, settings.customBypassList);
+              await SystemProxy.enable('127.0.0.1', settings.mixedPort, ...windowsBypass(db.getRules(), db.getAppRules(), settings.systemProxyBypassLan, db.getDns().hosts));
             }
             // 与主进程 handleCoreStart 同一套 TUN 剥除兜底:权限不足被剥除且代理为关时
             // 自动开启系统代理,避免托盘连接后无任何流量出口
@@ -199,7 +207,7 @@ export class TrayManager {
           db.saveSettings({ systemProxyEnabled: newState, ...(patch || {}) });
           if (core.getState() === 'running') {
             if (newState) {
-              await SystemProxy.enable('127.0.0.1', settings.mixedPort, settings.systemProxyBypassLan, settings.customBypassList);
+              await SystemProxy.enable('127.0.0.1', settings.mixedPort, ...windowsBypass(db.getRules(), db.getAppRules(), settings.systemProxyBypassLan, db.getDns().hosts));
             } else {
               await SystemProxy.disable();
             }
@@ -227,7 +235,7 @@ export class TrayManager {
             );
             const started = await core.start(config, canStart);
             if (started) {
-              await SystemProxy.enable('127.0.0.1', settings.mixedPort, settings.systemProxyBypassLan, settings.customBypassList);
+              await SystemProxy.enable('127.0.0.1', settings.mixedPort, ...windowsBypass(db.getRules(), db.getAppRules(), settings.systemProxyBypassLan, db.getDns().hosts));
             }
           }
           this.updateMenu();
@@ -259,7 +267,7 @@ export class TrayManager {
           if (patch?.systemProxyEnabled === false) {
             await SystemProxy.disable();
           } else if (patch?.systemProxyEnabled === true && core.getState() === 'running') {
-            await SystemProxy.enable('127.0.0.1', settings.mixedPort, settings.systemProxyBypassLan, settings.customBypassList);
+            await SystemProxy.enable('127.0.0.1', settings.mixedPort, ...windowsBypass(db.getRules(), db.getAppRules(), settings.systemProxyBypassLan, db.getDns().hosts));
           }
           if (core.getState() === 'running') {
             const config = ConfigGenerator.generate(
@@ -293,6 +301,7 @@ export class TrayManager {
   }
 
   public destroy(): void {
+    nativeTheme.removeListener('updated',this.handleTheme);
     if (this.tray) {
       this.tray.destroy();
       this.tray = null;

@@ -1,277 +1,206 @@
-import React, { useState, useEffect } from 'react';
-import { ModalCloseX, ModalShell } from '../components/ModalShell';
+import React, { useEffect, useState } from 'react';
+import { ArrowDown, ArrowUp, ArrowUpRight, ArrowRight, Ban, Check, FolderOpen, Plus, RefreshCw, Search, Trash2, Waypoints } from 'lucide-react';
+import type { AppRule, ApplicationTraffic, InstalledAppInfo, ProxyNode } from '../../types';
+import { appName, processFile } from '../../utils/appNames';
+import { AppMark, useAppDirectory } from '../components/AppIdentity';
+import { ModalCloseX, ModalShell, useModalClose } from '../components/ModalShell';
 import { Portal } from '../components/Portal';
-import {Plus, Trash2, X, RefreshCw, AppWindow} from 'lucide-react';
-import { AppRule, InstalledAppInfo } from '../../types';
+import { Segment } from '../components/Segment';
+import { formatSpeed } from '../components/TrafficRanking';
 import { toast } from '../components/Toast';
+import { useListMotion } from '../hooks/motion';
+import { describeOutlet } from '../overview/outlets';
+import { useVpnSnapshot } from '../vpn/useVpnSnapshot';
+import './applications.css';
 
-interface AppRoutingProps {
+interface Props {
   appRules: AppRule[];
-  onSaveAppRules: (rules: AppRule[]) => void;
+  nodes: ProxyNode[];
+  applications?: ApplicationTraffic[];
+  onSaveAppRules: (rules: AppRule[]) => Promise<boolean>;
   onOpenRouting: () => void;
 }
 
-export const AppRouting: React.FC<AppRoutingProps> = ({ appRules, onSaveAppRules, onOpenRouting }) => {
-  const [runningApps, setRunningApps] = useState<InstalledAppInfo[]>([]);
-  const [isScanning, setIsScanning] = useState(false);
-  const [showAddModal, setShowAddModal] = useState(false);
-  const [customName, setCustomName] = useState('');
-  const requestClose = () => { setShowAddModal(false); setCustomName(''); setCustomPath(''); };
-  const [customPath, setCustomPath] = useState('');
-  const [customAction] = useState<'proxy' | 'direct' | 'block'>('proxy');
+type Action = AppRule['action'];
+const policies = [['proxy','走代理',Waypoints],['direct','直连',ArrowRight],['block','阻止',Ban]] as const;
+const file = (path: string) => processFile(path.trim().replace(/^["']|["']$/g, ''));
+const keyOf = (path: string) => file(path).toLowerCase();
+const valid = (name:string) => /^[^\\/:*?"<>|\x00-\x1f]{1,251}\.exe$/i.test(name);
+type Add = (path: string, action: Action, name?:string) => Promise<boolean>;
 
-  const fetchRunningApps = async () => {
-    if (!window.electronAPI) return;
-    setIsScanning(true);
-    try {
-      const apps = await window.electronAPI.routing.getRunningApps();
-      setRunningApps(apps);
-    } finally {
-      setIsScanning(false);
-    }
-  };
+function Policy({value, onSelect, label, busy}: {
+  value: Action; onSelect: (action: Action) => void; label: string; busy:boolean;
+}) {
+  return <Segment value={value} aria-label={label} className="bw-policy" data-action={value}>
+    {policies.map(([action,text,Icon])=><button type="button" key={action} aria-pressed={value===action}
+      disabled={busy} onClick={()=>value !== action && onSelect(action)}>
+      <Icon size={14} strokeWidth={2.2} aria-hidden="true"/>{text}
+    </button>)}
+    <span aria-hidden="true" className="bw-policy-ink">
+      {policies.map(([action,text,Icon])=><span key={action} data-chosen={value===action}>
+        <Icon size={14} strokeWidth={2.2}/>{text}
+      </span>)}
+    </span>
+  </Segment>;
+}
 
+function ChooseApp({ add, blocked, busy, className }: {
+  add:Add; blocked:Set<string>; busy:boolean; className?:string;
+}) {
+  const close = useModalClose();
+  const [apps, setApps] = useState<InstalledAppInfo[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [scan, rescan] = useState(0);
+  const [text, setText] = useState('');
+  const [action, setAction] = useState<Action>('proxy');
   useEffect(() => {
-    fetchRunningApps();
-  }, []);
-
-  const handleToggle = (id: string) => {
-    const updated = appRules.map((a) => (a.id === id ? { ...a, enabled: !a.enabled } : a));
-    onSaveAppRules(updated);
+    let alive = true;
+    setLoading(true);
+    window.electronAPI.routing.getRunningApps().then((rows:InstalledAppInfo[])=>{
+      if (!alive) return;
+      const byName = new Map<string,InstalledAppInfo>();
+      for (const row of rows) if (valid(file(row.exePath)) && !byName.has(keyOf(row.exePath))) {
+        byName.set(keyOf(row.exePath), row);
+      }
+      setApps(Array.from(byName.values()).sort((a,b)=>(a.name || '').localeCompare(b.name || '','zh-CN')));
+    }).catch(()=>{if (alive) toast.warn('暂时无法获取应用，可以选择程序文件');})
+      .finally(()=>{if (alive) setLoading(false);});
+    return ()=>{alive=false;};
+  },[scan]);
+  const identity = useAppDirectory(apps.map(a=>a.exePath));
+  const q = text.trim().toLowerCase();
+  const results = apps.filter(app=>!q || [app.exePath,app.name,identity(app.exePath).label]
+    .join(' ').toLowerCase().includes(q));
+  const typed = file(text);
+  if (valid(typed) && !results.some(a=>keyOf(a.exePath)===keyOf(typed))) {
+    results.unshift({exePath:typed,name:appName(typed)});
+  }
+  const list = useListMotion<HTMLDivElement>(JSON.stringify(results.map(a=>a.exePath)));
+  const choose = async (app: InstalledAppInfo) => {
+    if (!busy && await add(app.exePath,action,app.name)) close();
   };
-
-  const handleActionChange = (id: string, action: 'proxy' | 'direct' | 'block') => {
-    const updated = appRules.map((a) => (a.id === id ? { ...a, action } : a));
-    onSaveAppRules(updated);
-  };
-
-  const handleDelete = (id: string) => {
-    const updated = appRules.filter((a) => a.id !== id);
-    onSaveAppRules(updated);
-  };
-
-  const handleAddApp = (app: InstalledAppInfo) => {
-    if (appRules.some((r) => r.exePath.toLowerCase() === app.exePath.toLowerCase())) {
-      toast.warn('该应用已在分流列表中');
-      return;
-    }
-    const newRule: AppRule = {
-      id: Math.random().toString(36).substring(2),
-      name: app.name,
-      exePath: app.exePath,
-      action: 'proxy',
-      enabled: true,
-    };
-    onSaveAppRules([...appRules, newRule]);
-    setShowAddModal(false);
-  };
-
-  const handleAddCustom = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!customName || !customPath) return;
-    const newRule: AppRule = {
-      id: Math.random().toString(36).substring(2),
-      name: customName,
-      exePath: customPath,
-      action: customAction,
-      enabled: true,
-    };
-    onSaveAppRules([...appRules, newRule]);
-    setShowAddModal(false);
-    setCustomName('');
-    setCustomPath('');
-  };
-
-  return (
-    <div className="space-y-4">
-      {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3 bg-white dark:bg-slate-900 p-4 rounded-2xl border border-slate-200/80 dark:border-slate-800/80 shadow-sm">
-        <div className="min-w-0">
-          <h3 className="font-bold text-sm text-slate-900 dark:text-slate-100">
-            Windows 应用分流
-          </h3>
-          <p className="text-xs text-slate-400">
-            这里设置程序的默认行为。已命中路由规则的请求优先按规则处理。
-            <button type="button" onClick={onOpenRouting} className="ml-1 text-blue-600 dark:text-blue-400 hover:underline">
-              前往路由，为程序指定节点或独立连接
-            </button>
-          </p>
-        </div>
-
-        <div className="flex items-center flex-wrap gap-2 flex-shrink-0">
-          <button
-            onClick={fetchRunningApps}
-            disabled={isScanning}
-            className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-medium flex items-center space-x-1.5 hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors whitespace-nowrap"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 ${isScanning ? 'animate-spin' : ''}`} />
-            <span>扫描已运行软件</span>
-          </button>
-          <button
-            onClick={() => setShowAddModal(true)}
-            className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 dark:bg-blue-500 dark:hover:bg-blue-400 text-white text-xs font-medium flex items-center space-x-1.5 shadow-sm shadow-blue-500/25 transition-colors whitespace-nowrap"
-          >
-            <Plus className="w-4 h-4" />
-            <span>添加应用</span>
-          </button>
-        </div>
-      </div>
-
-      {/* App Rules List */}
-      <div className="bg-white dark:bg-slate-900 p-5 rounded-2xl border border-slate-200/80 dark:border-slate-800/80 shadow-sm space-y-3">
-        {appRules.length > 0 ? (
-          <div className="space-y-2">
-            {appRules.map((rule) => (
-              <div
-                key={rule.id}
-                className="p-3.5 rounded-xl border border-slate-200/80 dark:border-slate-800/80 bg-slate-50/40 dark:bg-slate-800/30 flex items-center justify-between gap-3"
-              >
-                <div className="flex items-center space-x-3 min-w-0 flex-1">
-                  <input
-                    type="checkbox"
-                    checked={rule.enabled}
-                    onChange={() => handleToggle(rule.id)}
-                    className="w-4 h-4 rounded text-blue-600 focus:ring-0 flex-shrink-0"
-                  />
-                  <div className="w-9 h-9 rounded-xl bg-blue-500/10 text-blue-600 dark:text-blue-400 flex items-center justify-center font-bold flex-shrink-0">
-                    <AppWindow className="w-4 h-4" />
-                  </div>
-                  <div className="min-w-0">
-                    <h5 className="font-medium text-xs text-slate-800 dark:text-slate-200 truncate">
-                      {rule.name}
-                    </h5>
-                    <p className="text-[11px] font-mono text-slate-400 truncate">
-                      {rule.exePath}
-                    </p>
-                  </div>
-                </div>
-
-                <div className="flex items-center space-x-3 flex-shrink-0">
-                  {/* Action Segmented Control */}
-                  <div className="flex items-center p-0.5 rounded-lg bg-slate-200/60 dark:bg-slate-800 border border-slate-300/40 dark:border-slate-700 text-xs">
-                    <button
-                      onClick={() => handleActionChange(rule.id, 'proxy')}
-                      className={`px-2.5 py-1 rounded-md text-[11px] font-medium transition-all ${
-                        rule.action === 'proxy'
-                          ? 'bg-blue-600 text-white shadow-sm'
-                          : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
-                      }`}
-                    >
-                      代理
-                    </button>
-                    <button
-                      onClick={() => handleActionChange(rule.id, 'direct')}
-                      className={`px-2.5 py-1 rounded-md text-[11px] font-medium transition-all ${
-                        rule.action === 'direct'
-                          ? 'bg-emerald-600 text-white shadow-sm'
-                          : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
-                      }`}
-                    >
-                      直连
-                    </button>
-                    <button
-                      onClick={() => handleActionChange(rule.id, 'block')}
-                      className={`px-2.5 py-1 rounded-md text-[11px] font-medium transition-all ${
-                        rule.action === 'block'
-                          ? 'bg-red-600 text-white shadow-sm'
-                          : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
-                      }`}
-                    >
-                      阻止
-                    </button>
-                  </div>
-
-                  <button
-                    onClick={() => handleDelete(rule.id)}
-                    className="p-1.5 rounded-md text-slate-400 hover:text-red-600 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              </div>
-            ))}
-          </div>
-        ) : (
-          <div className="p-8 text-center text-slate-400 text-xs">
-            暂无应用分流规则，点击“添加应用”即可将软件加入代理或直连白名单。
-          </div>
-        )}
-      </div>
-
-      {/* Add App Modal */}
-      {showAddModal && (
-        <Portal>
-        <ModalShell overlayClassName="bg-black/60 z-[200]" onClose={requestClose}>
-      <div className="bg-white dark:bg-slate-900 rounded-2xl max-w-lg w-full p-5 border border-slate-200 dark:border-slate-800 shadow-2xl space-y-4 max-h-[80vh] flex flex-col">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-200 dark:border-slate-800">
-              <h3 className="font-bold text-sm text-slate-900 dark:text-slate-100">
-                选择已检测到的应用程序
-              </h3>
-              <ModalCloseX onClick={requestClose} />
-            </div>
-
-            {/* Quick List */}
-            <div className="overflow-y-auto space-y-1.5 flex-1 pr-1">
-              {runningApps.map((app, i) => (
-                <div
-                  key={i}
-                  onClick={() => handleAddApp(app)}
-                  className="p-2.5 rounded-xl border border-slate-200/80 dark:border-slate-800/80 hover:bg-blue-50 dark:hover:bg-blue-900/20 cursor-pointer flex items-center justify-between transition-colors"
-                >
-                  <div className="flex items-center space-x-2.5">
-                    <div className="w-7 h-7 rounded-lg bg-blue-500/10 text-blue-600 dark:text-blue-400 flex items-center justify-center text-xs font-bold">
-                      <AppWindow className="w-3.5 h-3.5" />
-                    </div>
-                    <div>
-                      <div className="text-xs font-semibold text-slate-800 dark:text-slate-200">
-                        {app.name}
-                      </div>
-                      <div className="text-[10px] font-mono text-slate-400 truncate max-w-xs">
-                        {app.exePath}
-                      </div>
-                    </div>
-                  </div>
-                  <span className="text-xs font-medium text-blue-600 dark:text-blue-400">
-                    添加
-                  </span>
-                </div>
-              ))}
-            </div>
-
-            {/* Manual input */}
-            <form onSubmit={handleAddCustom} className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-2 text-xs">
-              <div className="font-semibold text-slate-700 dark:text-slate-300">
-                手动输入程序路径 (.exe)
-              </div>
-              <div className="grid grid-cols-2 gap-2">
-                <input
-                  type="text"
-                  required
-                  value={customName}
-                  onChange={(e) => setCustomName(e.target.value)}
-                  placeholder="软件名称"
-                  className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
-                />
-                <input
-                  type="text"
-                  required
-                  value={customPath}
-                  onChange={(e) => setCustomPath(e.target.value)}
-                  placeholder="程序名或完整路径 (例如: chrome.exe)"
-                  className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
-                />
-              </div>
-              <button
-                type="submit"
-                className="w-full py-2 bg-blue-600 text-white rounded-lg font-medium hover:bg-blue-700"
-              >
-                确认手动添加
-              </button>
-            </form>
-          </div>
-    </ModalShell>
-        </Portal>
-      )}
+  async function pick() {
+    try {
+      const name = await window.electronAPI.routing.chooseApp();
+      if (name) setText(name);
+    } catch { toast.error('未能选择应用文件'); }
+  }
+  return <section role="dialog" aria-modal="true" aria-label="添加应用"
+    className={'bw-card bw-app-chooser '+className}>
+    <header><h3>添加应用</h3><ModalCloseX/></header>
+    <div className="bw-choose-tools">
+      <label className="bw-search"><Search size={16}/>
+        <input type="search" autoFocus value={text} onChange={e=>setText(e.target.value)}
+          onKeyDown={e=>{
+            if (e.key==='Escape' && text) { e.preventDefault(); e.stopPropagation(); setText(''); }
+            if (e.key==='Enter' && !e.nativeEvent.isComposing && results.length===1 &&
+              !blocked.has(keyOf(results[0].exePath))) void choose(results[0]);
+          }}
+          placeholder="搜索应用或输入程序文件名" aria-label="搜索应用或进程"/>
+      </label>
+      <button type="button" className="bw-button" onClick={pick}><FolderOpen size={15}/>选择文件</button>
     </div>
-  );
-};
+    <div className="bw-choose-tools">
+      <Policy label="新应用的分流方式" value={action} onSelect={setAction} busy={busy}/>
+      <button className="bw-link" disabled={loading} onClick={()=>rescan(s=>s+1)}>
+        <RefreshCw size={14} className={loading?'animate-spin':''}/>{loading?'正在查找':'刷新列表'}
+      </button>
+    </div>
+    <div className="bw-choose-list" ref={list}>
+      {results.map(app=>{
+        const info = identity(app.exePath);
+        const exists = blocked.has(keyOf(app.exePath));
+        return <button key={app.exePath} title={app.exePath} disabled={exists||busy} onClick={()=>void choose(app)}>
+          <AppMark identity={info}/>
+          <span className="bw-app-copy"><strong>{app.name || info.label}</strong><small>{info.process}</small></span>
+          {exists ? <><Check size={15}/>已添加</> : <Plus size={16}/>}
+        </button>;
+      })}
+      {!results.length && <p className="bw-quiet">{loading?'正在查找程序…':'没有匹配的程序，可直接选择安装目录中的 .exe 文件'}</p>}
+    </div>
+    <p>点击应用即可添加，同名进程使用相同的分流方式。</p>
+  </section>;
+}
+
+export function AppRouting({appRules,nodes,applications = [],onSaveAppRules,onOpenRouting}:Props) {
+  const { snapshot } = useVpnSnapshot();
+  const [busy,setBusy] = useState(false);
+  const [chooser,setChooser] = useState(false);
+  const [query,setQuery] = useState('');
+  const traffic = new Map(applications.map(app=>[keyOf(app.name),app]));
+  const blocked = new Set(appRules.map(row=>keyOf(row.exePath)));
+  const recent = applications.filter(a=>valid(file(a.name)) && !blocked.has(keyOf(a.name)) &&
+    a.downloadSpeed + a.uploadSpeed > 0).slice(0,6);
+  const identity = useAppDirectory([...appRules.map(r=>r.exePath), ...recent.map(a=>a.name)]);
+  const rows = appRules.filter(r=>[r.name,r.exePath,identity(r.exePath).label]
+    .join(' ').toLowerCase().includes(query.trim().toLowerCase()));
+  const list = useListMotion<HTMLDivElement>(JSON.stringify(rows.map(r=>r.id)));
+  async function save(next: AppRule[]) {
+    if (busy) return false;
+    setBusy(true);
+    try { return await onSaveAppRules(next); } finally { setBusy(false); }
+  }
+  const add:Add = async (path,action,name)=>{
+    const exePath = file(path);
+    if (!valid(exePath) || blocked.has(keyOf(exePath))) return false;
+    return save([...appRules,{id:crypto.randomUUID(),name:name || appName(exePath),exePath,action,enabled:true}]);
+  };
+  function patch(app:AppRule, changes:Partial<AppRule>) {
+    void save(appRules.map(r=>r===app?{...r,...changes}:r));
+  }
+  return <div className="bw-applications">
+    <div className="bw-titlebar">
+      <div><h2>应用分流</h2><p>按程序设置默认出口。选择阻止后，该程序的流量将被拦截。</p></div>
+      <button className="bw-primary" onClick={()=>setChooser(true)}><Plus size={16}/>添加应用</button>
+    </div>
+    <section className="bw-card bw-app-rules">
+      <header>
+        <h3>已添加 <small>{appRules.length}</small></h3>
+        <label className="bw-search"><Search size={15}/><input type="search" value={query}
+          onChange={e=>setQuery(e.target.value)} aria-label="筛选应用规则" placeholder="查找应用"/></label>
+      </header>
+      <div ref={list} className="bw-app-policies">
+        {rows.map(r=>{
+          const info=identity(r.exePath);
+          const label=info.label;
+          const sample=traffic.get(keyOf(r.exePath));
+          const paths = sample?.paths?.filter(p=>p.active || p.downloadSpeed || p.uploadSpeed) ?? [];
+          const routes = [...new Set(paths.map(p=>describeOutlet(p.tag,nodes,snapshot).name))].join('、');
+          return <div className="bw-app-policy" key={r.id} data-enabled={r.enabled}>
+            <button type="button" role="switch" aria-label={'启用 '+label+' 的规则'} aria-checked={r.enabled}
+              disabled={busy} onClick={()=>patch(r,{enabled:!r.enabled})}><i className="bw-switch"/></button>
+            <AppMark identity={info}/>
+            <span className="bw-app-copy" title={info.detail}><strong>{label}</strong>
+              <small title={routes}>{!r.enabled?'已停用':routes || (sample ? '正在传输' : '暂无流量')}</small></span>
+            <span className="bw-app-rate">
+              <ArrowDown size={14}/>{sample?formatSpeed(sample.downloadSpeed):'—'}
+              <ArrowUp size={14}/>{sample?formatSpeed(sample.uploadSpeed):'—'}
+            </span>
+            <Policy value={r.action} onSelect={action=>patch(r,{action,enabled:true})} label={label+' 的分流方式'} busy={busy}/>
+            <button className="bw-app-delete" aria-label={'删除 '+label+' 的规则'} disabled={busy}
+              onClick={()=>void save(appRules.filter(a=>a!==r))}><Trash2 size={15}/></button>
+          </div>;
+        })}
+        {!rows.length && <div className="bw-quiet">{appRules.length?'没有匹配的应用':'还没有应用规则，可从下方选择或点击添加应用'}</div>}
+      </div>
+      <footer>已匹配的网站规则优先于应用默认出口。
+        <button className="bw-link" onClick={onOpenRouting}>网站分流<ArrowUpRight size={14}/></button></footer>
+    </section>
+    {!!recent.length && <section className="bw-card bw-recent-apps">
+      <h3>正在使用网络</h3>
+      {recent.map(app=>{
+        const info=identity(app.name);
+        return <div key={app.name}>
+          <AppMark identity={info}/>
+          <span className="bw-app-copy" title={info.detail}><strong>{info.label}</strong>
+            <small>{formatSpeed(app.downloadSpeed+app.uploadSpeed)}</small></span>
+          <button className="bw-link" disabled={busy} onClick={()=>void add(app.name,'direct',info.label)}>直连</button>
+          <button className="bw-link" disabled={busy} onClick={()=>void add(app.name,'proxy',info.label)}>走代理</button>
+        </div>;
+      })}
+    </section>}
+    {chooser && <Portal><ModalShell onClose={()=>setChooser(false)}>
+      <ChooseApp blocked={blocked} add={add} busy={busy}/>
+    </ModalShell></Portal>}
+  </div>;
+}

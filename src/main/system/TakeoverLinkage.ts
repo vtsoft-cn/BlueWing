@@ -1,3 +1,4 @@
+import { windowsBypass } from '../../utils/sitePatterns';
 import { SystemProxy } from './SystemProxy';
 import { Database } from '../db/Database';
 import { LogManager } from '../log/LogManager';
@@ -65,8 +66,7 @@ export class TakeoverLinkage {
     const enabled = await SystemProxy.enable(
       '127.0.0.1',
       settings.mixedPort,
-      settings.systemProxyBypassLan,
-      settings.customBypassList,
+      ...windowsBypass(db.getRules(), db.getAppRules(), settings.systemProxyBypassLan, db.getDns().hosts),
       isCurrent
     );
     if (!enabled) {

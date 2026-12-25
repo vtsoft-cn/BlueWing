@@ -166,7 +166,7 @@ export class SystemProxy {
     host: string = '127.0.0.1',
     port: number = 2080,
     bypassLan: boolean = true,
-    customBypassList?: string,
+    exclusions: readonly string[] = [],
     isCurrent: () => boolean = () => true,
   ): Promise<boolean> {
     return this.exclusive(async () => {
@@ -191,24 +191,7 @@ export class SystemProxy {
           ? '<local>;localhost;127.*;10.*;172.16.*;172.17.*;172.18.*;172.19.*;172.20.*;172.21.*;172.22.*;172.23.*;172.24.*;172.25.*;172.26.*;172.27.*;172.28.*;172.29.*;172.30.*;172.31.*;192.168.*'
           : '<local>;localhost;127.*';
 
-        if (customBypassList && customBypassList.trim()) {
-          const customParts = customBypassList
-            .split(/[\r\n,;，；]+/)
-            .map((s) => s.trim())
-            .filter(Boolean);
-          // Windows 绕过匹配中 *.example.com 只覆盖子域名,自动补裸域保证整站直连
-          for (const part of [...customParts]) {
-            if (part.startsWith('*.')) {
-              const bare = part.slice(2);
-              if (bare && !customParts.includes(bare)) {
-                customParts.push(bare);
-              }
-            }
-          }
-          if (customParts.length > 0) {
-            bypassList = `${bypassList};${customParts.join(';')}`;
-          }
-        }
+        if (exclusions.length) bypassList += ';' + exclusions.join(';');
 
         // Company domains, including single-label hosts and private IPs, must enter sing-box.
         // Non-company LAN still uses its DIRECT rules there.

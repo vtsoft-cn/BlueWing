@@ -1,5 +1,5 @@
 import React, { useEffect, useId, useState } from 'react';
-import { modalOverlayClass, modalPopClass, useMaskDrag } from './ModalShell';
+import { modalOverlayClass, modalPopClass, useBackdrop } from './ModalShell';
 
 export interface ConfirmOptions {
   title?: string;
@@ -31,21 +31,25 @@ export const ConfirmDialogHost: React.FC = () => {
   const [exiting, setExiting] = useState(false);
   const closingRef = React.useRef(false);
   const dialogRef = React.useRef<HTMLDivElement>(null);
+  const active = React.useRef<PendingConfirm | null>(null);
   const titleId = useId();
   const messageId = useId();
-  const maskDrag = useMaskDrag();
+  const backdrop = useBackdrop(() => close(false));
 
   useEffect(() => {
     askFn = (options) =>
       new Promise<boolean>((resolve) => {
-        // Host 常驻不卸载,closingRef 在上一次收场后残留 true;新弹窗即新生命周期,必须复位,
-        // 否则第二次起所有按钮点击都被 close() 的关闭锁吞掉(确认框永久死锁)
+        // Keep the original caller's promise alive on overlapping requests.
+        if (active.current) { resolve(false); return; }
         closingRef.current = false;
         setExiting(false);
-        setPending({ options, resolve });
+        active.current = { options, resolve };
+        setPending(active.current);
       });
     return () => {
       askFn = null;
+      active.current?.resolve(false);
+      active.current = null;
     };
   }, []);
 
@@ -53,24 +57,25 @@ export const ConfirmDialogHost: React.FC = () => {
     if (!pending) return;
     const previous = document.activeElement as HTMLElement | null;
     dialogRef.current?.querySelector<HTMLButtonElement>('button')?.focus();
-    return () => previous?.focus();
+    return () => previous?.focus({preventScroll: true});
   }, [pending]);
 
   if (!pending) return null;
   const { options, resolve } = pending;
-  const close = (v: boolean) => {
+  function close(v: boolean) {
     if (closingRef.current) return;
     closingRef.current = true;
+    active.current = null;
     setExiting(true);
     resolve(v);
     // 收场动画期内若又开了新弹窗,不得把新 pending 清掉(只清自己这次的状态)
     const mine = pending;
     setTimeout(() => setPending((curr) => (curr === mine ? null : curr)), 200);
-  };
+  }
 
   return (
     <div
-      {...maskDrag}
+      {...backdrop}
       className={`no-drag fixed inset-0 z-[210] bg-black/60 flex items-center justify-center p-4 ${modalOverlayClass(exiting)}`}
     >
       <div
@@ -101,7 +106,7 @@ export const ConfirmDialogHost: React.FC = () => {
         className={`bg-white dark:bg-slate-900 rounded-2xl max-w-sm w-full max-h-[calc(100dvh-2rem)] flex flex-col p-5 border border-slate-200 dark:border-slate-800 shadow-2xl ${modalPopClass(exiting)}`}
       >
         {options.title && (
-          <h4 id={titleId} className="font-semibold text-sm text-slate-900 dark:text-slate-100 mb-1.5">{options.title}</h4>
+          <h4 id={titleId} className="font-semibold text-sm text-slate-900 dark:text-slate-100 mb-1.5 break-words">{options.title}</h4>
         )}
         <p id={messageId} className="min-h-0 overflow-y-auto text-xs text-slate-500 dark:text-slate-400 leading-relaxed break-words whitespace-pre-line">
           {options.message}

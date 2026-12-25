@@ -1,0 +1,239 @@
+/* One fixed backdrop. Presets extend the colours of the connection card,
+   without repeating its illustration. A local photo replaces all the washes. */
+.bw-wallpaper {
+  position:absolute; inset:0; pointer-events:none; user-select:none;
+  overflow:hidden; z-index:-1;
+  opacity:calc(var(--bw-decor)*var(--bw-image)*.28);
+}
+.bw-wallpaper[data-wall=photo] {opacity:1;background:var(--bw-base)}
+.bw-wallpaper img {width:100%;height:100%;display:block;object-fit:cover;}
+.bw-rail-art {
+  position:absolute;inset:0 auto 0 0;width:var(--bw-rail-width);overflow:hidden;
+}
+.bw-rail-art svg {display:block;position:absolute;width:100%}
+.bw-rail-art svg:first-child {top:6%;mask-image:linear-gradient(transparent,#000 15%,#000 82%,transparent)}
+.bw-rail-art svg:last-child {bottom:0;mask-image:linear-gradient(transparent,#000 32%,#000 73%,#0003)}
+.bw-wallpaper[data-wall=letter] {
+  background:
+    radial-gradient(ellipse 42% 26% at 0 33%,#ffcb8a,transparent 76%),
+    radial-gradient(ellipse 38% 35% at 9% 68%,#edb2d9,transparent 80%),
+    linear-gradient(152deg,#3491ee,#a8dcff 41%,#ffcbaf 64%,#7396fd);
+}
+.dark .bw-wallpaper[data-wall=letter] {
+  background:
+    radial-gradient(ellipse 35% 25% at 0 28%,#df9471,transparent 76%),
+    radial-gradient(ellipse 54% 35% at 14% 65%,#ab629b,transparent 82%),
+    linear-gradient(157deg,#3157b2,#625ab0 35%,#353164 61%,#2c539b);
+}
+.bw-wallpaper[data-wall=alpine] {
+  background:linear-gradient(143deg,transparent 40%,#7ec3ff 40.1%,#2470be 80%),
+    linear-gradient(35deg,#194d94 25%,#e9faff 47%,#4a9de9 71%);
+}
+.bw-wallpaper[data-wall=aero] {
+  background:linear-gradient(153deg,#147fd9 6%,#7ed4ff 34%,#fff1d5 43%,#fdb471 64%,#398dd5);
+}
+.bw-wallpaper[data-wall=paper] {
+  background:radial-gradient(ellipse 32% 24% at 8% 23%,#d5895e,transparent 90%),
+    linear-gradient(158deg,#9aba96,#efe5bf 29%,#498273 65%,#133d36);
+}
+.bw-wallpaper[data-wall=matrix] {
+  background:linear-gradient(136deg,transparent 55%,#2953ba 55.2%,transparent 74%),
+    radial-gradient(ellipse 40% 23% at 3% 38%,#10b4c6,transparent),
+    linear-gradient(160deg,#1349af,#16337f 38%,#5c48bf 58%,#1ba6bd 86%);
+}
+.bw-wallpaper[data-wall=orbit] {
+  background:radial-gradient(ellipse at 3% 25%,#23619b,#20897f 33%,#12acaa 36%,#065268 49%,#142346);
+}
+.bw-wallpaper[data-wall=warp] {
+  background:linear-gradient(115deg,transparent 18%,#c682ff 31%,transparent 50%),
+    linear-gradient(35deg,#32137c,#be4da0 27%,#4629ad 50%,#319bcb 80%);
+}
+.bw-wallpaper[data-wall=abyss] {
+  background:linear-gradient(162deg,#56e1d1,#08679a 30%,#208f97 44%,#022948 68%,#007981);
+}
+.bw-wallpaper[data-wall=city] {
+  background:linear-gradient(175deg,#314683,#91578c 26%,#ed795c 48%,#663262 64%,#242756);
+}
+.bw-wallpaper[data-wall=eclipse] {
+  background:radial-gradient(ellipse 50% 72% at 8% 24%,#261a32 0%,#321723 23%,#ed9730 46%,#ab3e11 60%,#160f1a 90%);
+}
+.bw-wallpaper[data-wall=vinyl] {
+  background:radial-gradient(ellipse 54% 73% at 4% 55%,#d39954,#562d17 43%,#98673e 46%,#27140c 72%);
+}
+/* Keep content calm. The text panels are translucent paint, not a stack of
+   expensive full-viewport filters. Only one small moving surface samples it. */
+html[data-scene] .bw-wallpaper:not([data-wall=minimal]) + .bw-layout {
+  --desk-veil:color-mix(in srgb,var(--bw-base) 81%,transparent);
+  --rail-veil:color-mix(in srgb,var(--bw-card) 64%,transparent);
+  --nav-text:color-mix(in srgb,var(--bw-ink) 47%,var(--bw-muted));
+  --glass-text:var(--bw-glass-ink);
+}
+html[data-scene] .bw-wallpaper:not([data-wall=minimal]) + .bw-layout .bw-desk {background:var(--desk-veil)}
+html[data-scene] .bw-wallpaper:not([data-wall=minimal],[data-wall=photo]) + .bw-layout .bw-desk:has(main[data-page=appearance]) {
+  background:color-mix(in srgb,var(--bw-base) 91%,transparent);
+}
+html[data-scene] .bw-wallpaper:not([data-wall=minimal]) + .bw-layout .bw-sidebar {
+  background:transparent; color:var(--nav-text);
+  border-color:color-mix(in srgb,var(--bw-line) 80%,transparent);
+}
+html[data-scene] .bw-wallpaper:not([data-wall=minimal]) + .bw-layout .bw-sidebar::before {content:none}
+.bw-wallpaper:not([data-wall=minimal]) + .bw-layout .bw-brand {background:var(--rail-veil)}
+.bw-wallpaper:not([data-wall=minimal]) + .bw-layout .bw-brand span {color:var(--nav-text)}
+.bw-wallpaper:not([data-wall=minimal]) + .bw-layout .bw-sidebar nav {padding:0}
+.bw-wallpaper:not([data-wall=minimal]) + .bw-layout .bw-nav-list {
+  padding:0 7% 10px;
+  overflow-clip-margin:0;
+}
+/* The small pane samples the fixed background in place. Keep the label
+   on the separate foreground layer. No painted reflection follows the pane. */
+.bw-menu-glass {
+  display:block;position:absolute;inset:0;border-radius:inherit;pointer-events:none;
+  background-color:color-mix(in srgb,var(--bw-glass) var(--bw-glass-mix),transparent);
+  backdrop-filter:blur(var(--bw-glass-blur)) var(--bend,);
+  box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--bw-ink) 14%,transparent),0 2px 5px #05102712;
+}
+.bw-menu-glass > svg {position:absolute}
+html[data-clean] .bw-menu-glass {box-shadow:none;backdrop-filter:blur(var(--bw-glass-blur))}
+@media (prefers-reduced-transparency:reduce), (prefers-contrast:more), (forced-colors:active) {
+  .bw-menu-glass {display:none}
+}
+/* The outline veils the area outside the glass. It is clipped by the nav,
+   doesn't change layout, and moves together with the one composited marker. */
+html[data-scene] .bw-wallpaper:not([data-wall=minimal]) + .bw-layout .bw-nav-marker {
+  left:7%;right:7%;
+  outline:105vh solid var(--rail-veil);
+  /* The veil stops here. The child only refracts the visible pixels. */
+  background:transparent;
+  box-shadow:none;
+  backdrop-filter:none;
+}
+html[data-scene] .bw-wallpaper[data-wall=photo] + .bw-layout .bw-sidebar button[aria-current][data-ink=dark] {
+  color:#0b192e;text-shadow:0 0 2px #ffffff68;
+}
+html[data-scene] .bw-wallpaper[data-wall=photo] + .bw-layout .bw-sidebar button[aria-current][data-ink=light] {
+  color:#f8fbff;text-shadow:0 1px 2px #061025b0;
+}
+html[data-scene] .bw-wallpaper:not([data-wall=minimal]) + .bw-layout .bw-nav-marker::after {display:none}
+html[data-scene] .bw-wallpaper[data-wall=minimal] + .bw-layout .bw-sidebar button[aria-current] {color:var(--bw-glass-ink)}
+html[data-scene] .bw-wallpaper:not([data-wall=minimal]) + .bw-layout .bw-sidebar button[aria-current] {color:var(--glass-text)}
+html[data-scene] .bw-wallpaper:not([data-wall=minimal]) + .bw-layout .bw-sidebar button[aria-current] svg {color:currentColor}
+html[data-scene] .bw-wallpaper[data-wall=photo] + .bw-layout .bw-sidebar {
+  /* On a photograph, keep preview labels readable even on very bright spots. */
+  --bw-nav-underlay:color-mix(in srgb,var(--bw-card) 84%,transparent);
+}
+html[data-scene] .bw-wallpaper:not([data-wall=minimal],[data-wall=photo]) + .bw-layout main :is(.bw-card,.vpn-connection-card,.vpn-resource-card,.vpn-proxy-card,.vpn-routing-overview):not([role=dialog]) {
+  background-color:color-mix(in srgb,var(--bw-card) 94%,transparent);
+}
+
+/* Paint only the surfaces. Never fade controls, labels or foreground dialogs.
+   Keep a single cover image in the workspace so windows line up on resize. */
+html[data-scene] .bw-workspace:has(> .bw-wallpaper:not([data-wall=minimal]))::before {content:none}
+html[data-scene] .bw-wallpaper[data-wall=photo] + .bw-layout {
+  --desk-veil:color-mix(in srgb,var(--bw-base) var(--photo-guard,0%),transparent);
+  --rail-veil:color-mix(in srgb,var(--bw-card),transparent var(--photo-rail));
+  --nav-text:color-mix(in srgb,var(--bw-ink) 82%,var(--bw-muted));
+  --glass-text:var(--bw-glass-ink);
+}
+html[data-scene] .bw-wallpaper[data-wall=photo] + .bw-layout .bw-top-frame {
+  background:color-mix(in srgb,var(--bw-base),transparent var(--photo-header));
+}
+html[data-scene] .bw-wallpaper[data-wall=photo] + .bw-layout main {
+  background:color-mix(in srgb,var(--bw-base),transparent var(--photo-page));
+}
+.bw-wallpaper[data-wall=photo] + .bw-layout .bw-gateway { --panel-clear:var(--photo-gateway) }
+.bw-wallpaper[data-wall=photo] + .bw-layout .bw-vpn-summary { --panel-clear:var(--photo-vpn) }
+.bw-wallpaper[data-wall=photo] + .bw-layout .bw-traffic { --panel-clear:var(--photo-traffic) }
+.bw-wallpaper[data-wall=photo] + .bw-layout .bw-leaders { --panel-clear:var(--photo-leaders) }
+.bw-wallpaper[data-wall=photo] + .bw-layout .bw-quick-actions { --panel-clear:var(--photo-quick) }
+/* Treat the page as one piece of glass. Nested panels get a lighter wash
+   so stacking a group, row and field doesn't paint the photo back out.
+   Dialogs, popovers and the actual action/selection colours stay independent. */
+html[data-scene] .bw-wallpaper[data-wall=photo] + .bw-layout main .bw-content {
+  --photo-base:color-mix(in srgb,var(--bw-base),transparent var(--photo-cards));
+  --photo-inset:color-mix(in srgb,var(--photo-base) 45%,transparent);
+  --photo-field:color-mix(in srgb,var(--bw-base),transparent min(82%,var(--photo-cards)));
+  --photo-choice:color-mix(in srgb,var(--bw-accent) 14%,var(--bw-card));
+
+  & :is(.bw-card,.vpn-connection-card,.vpn-resource-card,.vpn-proxy-card,.vpn-routing-overview,
+        .vpn-profile-item,.vpn-empty-state,.bg-white.rounded-2xl.border,.bw-section-tabs,.bw-import:not(.dragging)):not([role=dialog],[role=dialog] *, .overlay-enter *, .overlay-exit *) {
+    background:color-mix(in srgb,var(--bw-card),transparent var(--panel-clear,var(--photo-cards)));
+  }
+  & :is(.vpn-multi-summary,.vpn-notice:not(.danger,.warning)) {
+    background:var(--photo-base);
+  }
+  & :is(.vpn-profile-item.selected,.vpn-profile-item:hover,.rounded-2xl.border.border-blue-500):not(.overlay-enter *, .overlay-exit *, [role=dialog] *) {
+    background:color-mix(in srgb,var(--photo-choice),transparent var(--photo-cards));
+  }
+  & :is(.vpn-proxy-fields,.vpn-flow-strip,.vpn-outlet-item,.vpn-auth-settings,.vpn-certificate-panel,.vpn-auto-discovery,
+        .bw-usage-metrics,.bw-usage-title details > div,.bw-test-hint):not(.overlay-enter *, .overlay-exit *, [role=dialog] *) {
+    background:var(--photo-inset);
+  }
+  & :is(.bw-search,.bw-select,.bw-segment,.bw-sites-input,.bw-site-node,.bw-rule-tools label,.bw-pref-field input,
+        .bw-log-toolbar select,.bw-send select,.bw-import-text textarea,.bw-cloud-controls input:not([type=checkbox]),
+        .vpn-input,.vpn-password-input,.vpn-search,input.bg-slate-50):not(.overlay-enter *, .overlay-exit *, [role=dialog] *) {
+    background:var(--photo-field);
+  }
+  & :is(.bw-button,.vpn-button:not(.primary,.danger,.text-danger),.vpn-heading-icon,.bw-icon-samples button:not([aria-pressed=true])):not(:hover,.overlay-enter *, .overlay-exit *, [role=dialog] *) {
+    background:color-mix(in srgb,var(--bw-card),transparent min(78%,var(--photo-cards)));
+  }
+}
+html[data-scene] .bw-wallpaper[data-wall=photo] + .bw-layout .bw-gateway-tools,
+html[data-scene] .bw-wallpaper[data-hide-art] + .bw-layout :is(.bw-gateway-main,.bw-preview),
+html[data-scene] .bw-wallpaper[data-wall=photo] + .bw-layout .bw-gateway-main:not(:has(.bw-scene)) {
+  background:transparent;
+}
+html[data-scene] .bw-wallpaper[data-wall=photo] + .bw-layout .bw-desk {
+  text-shadow:0 1px 3px color-mix(in srgb,var(--bw-base) 64%,transparent);
+}
+@media (prefers-reduced-transparency:reduce), (prefers-contrast:more), (forced-colors:active) {
+  .bw-wallpaper {visibility:hidden}
+  html[data-scene] .bw-workspace .bw-sidebar .bw-nav-list .bw-nav-marker {
+    outline:0;backdrop-filter:none;background:var(--bw-tint);
+    box-shadow:inset 0 0 0 1px var(--bw-accent);
+  }
+  html[data-scene] .bw-workspace .bw-sidebar {background:var(--bw-card)}
+}
+
+.bw-theme-page[hidden], .bw-pick-wall input[hidden] {display:none!important}
+.bw-theme-tools .bw-option.bw-pick-wall {display:grid;grid-template-columns:minmax(0,1fr);gap:9px}
+.bw-photo-source,.bw-photo-switch {display:flex;align-items:center;gap:9px;width:100%;text-align:left}
+.bw-photo-switch {justify-content:space-between;min-height:32px;font-size:13px}
+.bw-photo-source > span {flex:1}
+.bw-photo-source > img {width:42px;height:36px;border:1px solid var(--bw-line);border-radius:8px;object-fit:cover}
+.bw-photo-source .bw-link {padding:7px;color:var(--bw-muted)}
+.bw-photo-source .bw-link:hover {color:var(--bw-danger,#db4545)}
+.bw-pick-wall .bw-button {padding:7px 10px;font-size:12px}
+.bw-pick-wall .bw-photo-open {width:100%;color:var(--bw-accent);background:var(--bw-tint)}
+.bw-workspace .bw-photo-overlay {
+  align-items:center;justify-content:flex-end;padding:42px var(--bw-inset) 14px;
+  background:transparent;backdrop-filter:none;
+}
+.bw-workspace .bw-photo-overlay.is-left {
+  justify-content:flex-start;padding-left:calc(clamp(178px,16vw,232px) + var(--bw-inset));
+}
+.bw-photo-overlay .bw-photo-editor {
+  display:flex;flex-direction:column;width:330px;max-width:100%;max-height:100%;
+  padding:14px 17px 4px;isolation:isolate;
+  background:var(--bw-card);color:var(--bw-ink);border-color:var(--detail);
+  box-shadow:0 18px 60px #04153440,0 2px 10px #04153420;
+}
+.bw-photo-editor :is(header,footer,.bw-photo-pages) {
+  display:flex;align-items:center;justify-content:space-between;gap:8px;flex:none;
+}
+.bw-photo-editor header h3 {margin-right:auto}
+.bw-photo-editor .bw-link {font-size:12px;padding:5px 3px}
+.bw-photo-editor .bw-photo-pages {font-size:13px;padding:7px 0}
+.bw-photo-editor .bw-segment button {min-width:66px;font-size:12px}
+.bw-photo-ranges {min-height:0;overflow:auto;overscroll-behavior:contain;margin-right:-9px;padding-right:9px}
+.bw-photo-ranges h4 {font-size:12px;font-weight:650;color:var(--bw-accent);margin:10px 0 4px}
+.bw-photo-ranges .bw-option {font-size:13px;min-height:37px;padding:2px 0;border:0}
+.bw-photo-ranges button.bw-option {min-height:45px}
+.bw-photo-ranges .bw-option small {display:block;color:var(--bw-muted);font-size:11px}
+.bw-photo-ranges .bw-intensity strong {width:84px;font-weight:500}
+.bw-photo-ranges .bw-intensity input {margin-left:0;width:0}
+.bw-photo-ranges .bw-intensity output {width:37px;font-size:12px}
+.bw-photo-editor footer {margin-top:9px;padding:6px 0 8px;border-top:1px solid var(--bw-line);color:var(--bw-muted);font-size:12px}
+@media (max-height:685px) {
+  .bw-photo-ranges .bw-option {min-height:33px}
+  .bw-photo-ranges h4 {margin:5px 0 1px}
+}

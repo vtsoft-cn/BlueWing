@@ -23,7 +23,7 @@ function hasUserData(dir) {
   try {
     const d = JSON.parse(fs.readFileSync(db, 'utf8'));
     // 空库(全默认)不算有效数据,避免空状态反向覆盖
-    return (d.nodes || []).length > 0 || (d.subscriptions || []).length > 0 || (d.settings && d.settings.customBypassList);
+    return (d.nodes || []).length > 0 || (d.subscriptions || []).length > 0 || (d.rules || []).some(rule => !['rule-lan','rule-adblock','rule-cn-domains','rule-cn-ips'].includes(rule.id));
   } catch {
     return false;
   }

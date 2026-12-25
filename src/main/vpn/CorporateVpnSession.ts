@@ -1,3 +1,4 @@
+import { redactLogMessage } from '../security/DiagnosticRedaction';
 import { EventEmitter } from 'events';
 import { createHash, randomBytes } from 'crypto';
 import http from 'http';
@@ -70,9 +71,10 @@ export class CorporateVpnSession extends EventEmitter {
     private publicCore: PublicCore,
     private retryDelays = [2000, 5000, 10000, 30000, 30000],
     readonly scopeId?: string,
+    diagnostics?: VpnDiagnostics,
   ) {
     super();
-    this.diagnostics = new VpnDiagnostics(profiles.dir);
+    this.diagnostics = diagnostics ?? new VpnDiagnostics(profiles.dir);
     policy.prepare(profiles.list());
     core.on('event', (e: VpnCoreEvent) => {
       this.event(e).catch(() => {
@@ -314,7 +316,7 @@ export class CorporateVpnSession extends EventEmitter {
       let needsRouting = !this.publicCore.running() || signature(this.policy.runtime()) !== this.registered;
       this.clearConnectionTimeout();
       const generation = this.state.generation + 1;
-      this.diagnostics.begin(p, generation);
+      this.diagnostics.begin(p, generation, this.retries);
       this.change({
         state: 'starting',
         profileId: id,
@@ -334,10 +336,13 @@ export class CorporateVpnSession extends EventEmitter {
         }
         const secret = password || savedPassword || '';
         if (!secret && p.authMethod !== 'auth/smsCheckCode') throw new Error(this.vault.needsReentry(p) ? 'CREDENTIAL_REENTRY_REQUIRED' : '请输入密码');
+        this.diagnostics.write(id, { event: 'runtime-start', generation });
         this.policy.begin(p.id, this.profiles.list());
         await this.prepareRuntime(true);
         if (!isCurrent()) return;
         needsRouting = !this.publicCore.running() || signature(this.policy.runtime()) !== this.registered;
+        this.diagnostics.write(id, { event: 'runtime-ready', generation });
+        this.diagnostics.write(id, { event: 'routing-prepare', generation, rebuild: needsRouting, tun: !!this.publicCore.settings().tunEnabled });
         this.change({ preparingRouting: needsRouting });
         if (needsRouting) {
           const applied = await this.publicCore.applyRouting?.(isCurrent);
@@ -348,12 +353,17 @@ export class CorporateVpnSession extends EventEmitter {
         }
         this.change({ preparingRouting: false });
         await this.prepareRuntime();
+        if (!isCurrent()) return;
+        this.diagnostics.write(id, { event: 'routing-ready', generation });
         if (this.publicCore.settings().tunEnabled && !p.bindInterface)
           p.bindInterface = await physicalInterface();
         if (!isCurrent()) return;
         if (!this.publicCore.running()) throw new Error('PUBLIC_CORE_CHANGED');
+        this.diagnostics.write(id, { event: 'interface-selected', generation, mode: p.bindInterface ? 'bound' : 'system', interface: p.bindInterface });
+        this.diagnostics.write(id, { event: 'gateway-trust', generation, mode: p.tls.trustMode || 'auto' });
         p = await this.trustedProfile(p, generation);
         if (!isCurrent()) return;
+        this.diagnostics.write(id, { event: 'gateway-ready', generation });
         this.diagnostics.input(id, 'password', secret);
         this.desired = { id, password: secret };
         if (p.rememberPassword && password) {
@@ -370,6 +380,7 @@ export class CorporateVpnSession extends EventEmitter {
             p.id, p.gateway.host, p.gateway.port, p.tls.serverName || '',
           ])).digest('hex'))
           : undefined;
+        this.diagnostics.write(id, { event: 'auth-start', generation, timeoutMs: 45000 });
         this.core.send('connect', {
           profile: { ...p, tls: { ...p.tls, tunnelTrustDir } },
           password: secret,
@@ -396,8 +407,15 @@ export class CorporateVpnSession extends EventEmitter {
       this.sessionWasReady = false;
     }
     const generation = this.state.generation + 1;
+    const id = this.state.state !== 'idle' && this.state.profileId;
+    const before = this.state.generation;
+    if (id) this.diagnostics.write(id, {event: 'disconnect', generation: before, state: this.state.state, keepGuard: preserveIntent});
     try {
       this.policy.deactivate(this.profiles.list(), preserveIntent, this.scopeId || this.state.profileId);
+      if (id) this.diagnostics.write(id, {event: 'policy-removed', generation: before, keepGuard: preserveIntent});
+    } catch (error) {
+      if (id) this.diagnostics.write(id, {event: 'policy-error', generation: before, code: 'POLICY_APPLY_FAILED'});
+      throw error;
     } finally {
       this.change({
       state: 'idle',
@@ -410,6 +428,7 @@ export class CorporateVpnSession extends EventEmitter {
       this.notifyDisconnect(generation);
     }
   }
+  private discovery?: { id: string; generation: number };
   async discover(id: string): Promise<VpnAuthMethod[]> {
     return this.exclusive(async () => {
       if (!['idle', 'failed'].includes(this.state.state))
@@ -420,11 +439,13 @@ export class CorporateVpnSession extends EventEmitter {
       if (this.publicCore.settings().tunEnabled && !p.bindInterface)
         p.bindInterface = await physicalInterface();
       p = await this.trustedProfile(p, this.state.generation);
+      this.discovery = { id, generation:this.state.generation };
+      this.diagnostics.begin(p,this.state.generation,0,true);
       const e = await this.core.request(
         'discoverAuth',
         { profile: p, generation: this.state.generation },
         35000,
-      );
+      ).finally(() => { this.discovery = undefined; });
       if (!Array.isArray(e.data) || e.data.length > 128)
         throw new Error('认证方式响应不正确');
       const methods: VpnAuthMethod[] = e.data.map((x: any) => ({
@@ -533,6 +554,8 @@ export class CorporateVpnSession extends EventEmitter {
       throw new Error('本轮认证未提供切换短信的选项');
     if (this.state.profileId && challenge.kind !== 'confirm-sms' && value !== SWITCH_TO_SMS)
       this.diagnostics.input(this.state.profileId, 'verification-code', value);
+    this.diagnostics.write(challenge.profileId, {event: 'auth-response', generation, kind: challenge.kind,
+      switchToSms: value === SWITCH_TO_SMS, remainingMs: Math.max(0, challenge.expiresAt - Date.now())});
     this.core.send('respond', { challengeId: id, generation, value });
     this.change({ state: 'authenticating', challenge: undefined });
     this.armTimeout(45000, generation);
@@ -547,6 +570,8 @@ export class CorporateVpnSession extends EventEmitter {
     const revision = this.timeoutRevision;
     this.connectionTimeout = setTimeout(() => {
       if (this.state.generation === generation && this.timeoutRevision === revision) {
+        if (this.state.profileId) this.diagnostics.write(this.state.profileId, {
+          event: 'timeout', generation, code, timeoutMs: ms, state: this.state.state });
         this.fail(code);
       }
     }, ms);
@@ -558,8 +583,14 @@ export class CorporateVpnSession extends EventEmitter {
     const generation = this.state.generation + 1;
     const keepGuard = this.sessionWasReady || (!!this.desired && ['CORE_EXITED', 'VPN_TRANSPORT_DOWN', 'GATEWAY_UNREACHABLE'].includes(error));
     try { this.policy.deactivate(this.profiles.list(), keepGuard, this.scopeId || this.state.profileId); }
-    catch { error = 'POLICY_APPLY_FAILED'; }
-    if (this.state.profileId) this.diagnostics.write(this.state.profileId, { event: 'connection-error', generation: this.state.generation, code: error, ...errorDetail });
+    catch (cause) {
+      if (this.state.profileId) this.diagnostics.write(this.state.profileId, { event:'policy-error',
+        generation:this.state.generation, code:'POLICY_APPLY_FAILED', message:cause instanceof Error ? cause.message : undefined });
+    }
+    error = redactLogMessage(error);
+    if (errorDetail) errorDetail = { stage: redactLogMessage(errorDetail.stage), message: redactLogMessage(errorDetail.message),
+      ...(errorDetail.serverCode ? {serverCode: redactLogMessage(errorDetail.serverCode)} : {}) };
+    if (this.state.profileId) this.diagnostics.write(this.state.profileId, { event: 'connection-error', generation: this.state.generation, state: this.state.state, keepGuard, code: error, ...errorDetail });
     this.change({ state: 'failed', generation, error, errorDetail, challenge: undefined, preparingRouting: false });
     this.notifyDisconnect(generation);
     if (
@@ -573,6 +604,7 @@ export class CorporateVpnSession extends EventEmitter {
     ) {
       const intent = this.desired,
         delay = this.retryDelays[this.retries++];
+      this.diagnostics.write(intent.id, { event: 'retry-planned', generation, retry: this.retries, delayMs: delay });
       this.change({ state: 'reconnect_wait' });
       this.reconnectTimer = setTimeout(() => {
         if (this.desired === intent && this.state.generation === generation)
@@ -591,6 +623,10 @@ export class CorporateVpnSession extends EventEmitter {
     try { if (this.core.isRunning()) this.core.send('disconnect', { generation }); } catch { /* Child exit/EOF also closes its owned resources. */ }
   }
   private async event(e: VpnCoreEvent): Promise<void> {
+    if (!this.disposing && e.type === 'diagnostic' && this.discovery && this.discovery.id === e.profileId && this.discovery.generation === e.generation) {
+      this.diagnostics.trace(e.profileId, e.data, e.generation);
+      return;
+    }
     if (
       e.generation !== this.state.generation ||
       e.profileId !== this.state.profileId
@@ -599,13 +635,15 @@ export class CorporateVpnSession extends EventEmitter {
     if (this.disposing || ['idle', 'failed', 'reconnect_wait', 'stopping'].includes(this.state.state)) return;
     if (e.type === 'diagnostic') {
       if (e.data && typeof e.data === 'object') this.diagnostics.trace(e.profileId!, e.data, e.generation);
+    } else if (e.type === 'authenticated') {
+      this.diagnostics.write(e.profileId!, {event: 'auth-accepted', generation: e.generation});
     } else if (e.type === 'resourceReport') {
       if (e.data && typeof e.data === 'object') this.diagnostics.resourceReport(e.profileId!, e.generation, e.data);
     } else if (e.type === 'privateRouteObserved') {
       if (!['connected', 'applying_policy'].includes(this.state.state)) return;
       try {
         if (this.policy.learn(e.profileId!, e.data, this.profiles.list())) {
-          this.diagnostics.write(e.profileId!, { event: 'private-route-observed', address: e.data.address, port: e.data.port, outlet: e.data.outlet });
+          this.diagnostics.write(e.profileId!, { event: 'private-route-observed', generation: e.generation, port: e.data.port, outlet: e.data.outlet });
           this.change({});
         }
       } catch (error) {
@@ -629,6 +667,8 @@ export class CorporateVpnSession extends EventEmitter {
         throw new Error('Invalid challenge');
       // Replayed/expired prompts never replace the current round or extend its deadline.
       if (d.expiresAt <= Date.now() || this.state.challenge?.id === d.id) return;
+      this.diagnostics.write(e.profileId!, {event: 'auth-challenge', generation: e.generation, kind: d.kind,
+        remainingMs: Math.max(0, d.expiresAt - Date.now())});
       this.change({
         state: 'waiting_user',
         challenge: {
@@ -659,6 +699,12 @@ export class CorporateVpnSession extends EventEmitter {
         resources: this.policy.getResources(e.profileId!),
         revision,
       });
+      const resources = this.state.resources;
+      this.diagnostics.write(e.profileId!, {event: 'resources', generation: e.generation,
+        resourceRules: resources?.targets.length ?? 0,
+        ipRules: resources?.targets.reduce((n,r) => n + r.cidrs.length, 0) ?? 0,
+        domainRules: resources?.targets.reduce((n,r) => n + r.domains.length, 0) ?? 0,
+        dnsServers: resources?.dnsServers.length ?? 0, hosts: Object.keys(resources?.hosts ?? {}).length });
     } else if (e.type === 'tunnelReady') {
       if (!['authenticating', 'applying_policy'].includes(this.state.state)) return;
       this.sessionWasReady = true;
@@ -667,6 +713,7 @@ export class CorporateVpnSession extends EventEmitter {
         pid = this.publicCore.pid(),
         nonce = randomBytes(16).toString('hex');
       const profile = this.profiles.get(e.profileId!);
+      this.diagnostics.write(profile.id, {event: 'tunnel-ready', generation, timeoutMs: 18000});
       this.core.send('setProbe', { generation, value: nonce });
       this.policy.setProbe(profile.id, nonce, this.profiles.list());
       await this.verifyPolicy(
@@ -763,7 +810,13 @@ export class CorporateVpnSession extends EventEmitter {
         req.setTimeout(500, () => req.destroy());
         req.on('error', () => resolve(''));
       });
-      if (result === nonce && this.publicCore.running() && this.publicCore.pid() === requestPid) return;
+      if (this.state.generation !== generation) throw new Error('AUTH_CANCELLED');
+      if (result === nonce && this.publicCore.running() && this.publicCore.pid() === requestPid) {
+        if (this.state.profileId) this.diagnostics.write(this.state.profileId, {event: 'probe-success', generation, tries: i+1});
+        return;
+      }
+      if (this.state.profileId && [0, 4, 14, 29, 59].includes(i))
+        this.diagnostics.write(this.state.profileId, {event: 'probe-retry', generation, tries: i+1});
       await new Promise((r) => setTimeout(r, 100));
     }
     throw new Error('POLICY_APPLY_FAILED');

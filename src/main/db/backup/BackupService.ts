@@ -6,6 +6,10 @@
 import path from 'path';
 import fs from 'fs';
 import { Database } from '../Database';
+import { parseQuickInput, planQuickImport } from './QuickImport';
+import { backupProtection, MAX_BACKUP_FILE_BYTES } from '../../../utils/backupFormat';
+import type { Operation } from '../../log/Operation';
+import type { QuickImportResult } from '../../../types';
 import { BackupValidator } from './BackupValidator';
 import { WindowsBackupCodec } from './WindowsBackupCodec';
 import { AndroidBackupDecoder } from './AndroidBackupDecoder';
@@ -25,6 +29,85 @@ import {
 } from '../../../types';
 
 export class BackupService {
+  /** Explicit, portable export of connection profiles only. Never include
+   * account settings, VPN secrets, cloud credentials or a diagnostic dump. */
+  static transferFile(): string {
+    const db = Database.getInstance();
+    const nodes = db.getNodes().filter(n => !n.credentialsUnavailable);
+    const subscriptions = db.getSubscriptions().filter(s => !s.credentialsUnavailable && s.url)
+      .map(({ id, name, url }) => ({ id, name, url }));
+    if (!nodes.length && !subscriptions.length) throw new Error('没有可导出的节点或订阅。');
+    const json = JSON.stringify({ format: 'bluewing-profiles-v1', nodes, subscriptions });
+    if (Buffer.byteLength(json) > MAX_BACKUP_FILE_BYTES) throw new Error('配置过大。');
+    return json;
+  }
+
+  /** This path is additive from start to finish. Do not run the disruptive
+   * restore lifecycle or let the file choose the active exit, DNS or proxy. */
+  static quickImport(raw: string, trace?: Operation): QuickImportResult {
+    const fail = (message: string): QuickImportResult => {
+      trace?.step(message, 'error');
+      return { state: 'error', message };
+    };
+    if (typeof raw !== 'string' || !raw.trim()) return fail('没有可导入的内容。');
+    if (Buffer.byteLength(raw) > MAX_BACKUP_FILE_BYTES) return fail('文件超过 46 MiB，请拆分后导入。');
+    const content = raw.trim();
+    const protection = backupProtection(content);
+    trace?.step('开始读取 · ' + protection + ' · ' + Buffer.byteLength(content) + ' 字节');
+    const db = Database.getInstance();
+    const dir = db.getDataDir();
+    if (protection === 'portable') return fail('这份文件需要口令，请在备份页展开高级选项后选择备份文件。');
+    let parsed: RawParsedBackupData;
+    try {
+      parsed = parseQuickInput(content, value => this.parseRawContent(value));
+    } catch {
+      if (protection === 'local') return fail('这份本机备份无法解锁，请在导出它的电脑和 Windows 账户下打开。');
+      return fail('没有识别到可用配置，请检查链接或文件内容。');
+    }
+    trace?.step('格式识别完成 · ' + parsed.format);
+    let stage = '检查现有配置';
+    try {
+      const vpn = new ProfileRepository(dir);
+      const current = { nodes: db.getNodes(), subscriptions: db.getSubscriptions(), corporateVpn: vpn.list(),
+        rules: db.getRules(), appRules: db.getAppRules() };
+      stage = '匹配节点与分流规则';
+      const { added, duplicate, skipped } = planQuickImport(current, parsed, protection === 'local');
+      const counts = { nodes: added.nodes.length, groups: added.subscriptions.length, rules: added.rules.length,
+        appRules: added.appRules.length, corporateVpn: added.corporateVpn.length, settings: 0 };
+      const total = Object.values(counts).reduce((a,b) => a+b, 0);
+      trace?.step(`新增节点 ${counts.nodes} · 订阅 ${counts.groups} · 规则 ${counts.rules + counts.appRules} · VPN ${counts.corporateVpn} · 重复 ${duplicate} · 无效 ${skipped}`);
+      if (!total && !duplicate) return fail(skipped ? '配置不完整或缺少凭据，请使用原始链接或完整备份。' : '未找到可新增的配置。恢复系统设置请使用高级导入。');
+      const notes: string[] = [];
+      if (total) {
+        if (counts.corporateVpn + current.corporateVpn.length > 32) return fail('最多保存 32 个 VPN 接入，请先整理已有接入。');
+        const mode = db.credentialStatus().mode;
+        if (mode === 'locked' || mode === 'session') return fail('Windows 暂时无法保存凭据，请先解锁系统凭据存储。');
+        const nodes = current.nodes.concat(added.nodes);
+        stage = '保存配置';
+        if (counts.corporateVpn) { db.flushPending(); ImportJournal.begin(dir); }
+        try {
+          if (counts.corporateVpn) vpn.import(added.corporateVpn, 'merge');
+          db.replaceForImport({ nodes, subscriptions: current.subscriptions.concat(added.subscriptions),
+            rules: current.rules.concat(added.rules), appRules: current.appRules.concat(added.appRules),
+            dns: db.getDns(), settings: db.getSettings(), activeNodeId: db.getActiveNodeId() || nodes[0]?.id || '' });
+          if (counts.corporateVpn) ImportJournal.commit(dir);
+        } catch (e) {
+          if (counts.corporateVpn) { ImportJournal.recover(dir); db.reloadFromDisk(); }
+          throw e;
+        }
+        if (db.credentialStatus().mode === 'session') notes.push('系统加密暂时不可用，本次修改仅在本次运行中有效。');
+        if (counts.rules + counts.appRules) notes.push(protection === 'local' ? '新规则下次连接生效。' : '新规则已停用，可在分流页面确认后启用。');
+        if (counts.groups) notes.push('订阅已保存，更新后获取最新节点。');
+        if (counts.corporateVpn) notes.push('接入已保存，首次连接时填写密码。');
+      }
+      const labels = [[counts.nodes,'个节点'],[counts.groups,'个订阅'],[counts.rules + counts.appRules,'条规则'],[counts.corporateVpn,'个 VPN 接入']];
+      const message = (total ? '已添加 ' + labels.filter(([n]) => n).map(v => v.join(' ')).join('、') : '已存在，没有重复添加') +
+        (duplicate && total ? '，跳过 ' + duplicate + ' 项重复配置' : '') + (skipped ? '，略过 ' + skipped + ' 项不完整配置' : '');
+      trace?.step(message + (notes.length ? ' · ' + notes.join(' ') : ''), skipped ? 'warn' : 'info');
+      return { state: 'done', message, counts, duplicate, skipped, notes, subscriptions: added.subscriptions.map(s => s.id) };
+    } catch { return fail(stage + '失败，请检查文件格式和存储权限。'); }
+  }
+
   private static getLocalBackupPath(): string {
     const dataDir = Database.getInstance().getDataDir();
     if (!fs.existsSync(dataDir)) {

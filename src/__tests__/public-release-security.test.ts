@@ -203,10 +203,25 @@ test('actual core requires its per-launch token and does not grant an external O
   assert.match(coreApiSecret(),/^[0-9a-f]{64}$/);assert.equal(cfg.experimental.clash_api.secret,coreApiSecret());
   const file=path.join(dir,'config.json');fs.writeFileSync(file,JSON.stringify({outbounds:[{type:'direct',tag:'direct'}],experimental:{clash_api:{...cfg.experimental.clash_api,external_controller:`127.0.0.1:${port}`}}}));
   const child=spawn(path.resolve('bin/sing-box.exe'),['run','-c',file],{windowsHide:true,stdio:'ignore'});
-  t.after(async()=>{child.kill();await new Promise(r=>child.once('close',r));});
-  const url=`http://127.0.0.1:${port}/version`;let ready=false;
-  for(let i=0;i<100;i++){try{const response=await fetch(url);assert.equal(response.status,401);ready=true;break;}catch{await new Promise(r=>setTimeout(r,30));}}
-  assert.ok(ready);assert.equal((await fetch(url,{headers:coreApiHeaders()})).status,200);
+  const closed = new Promise<void>(resolve=>child.once('close',()=>resolve()));
+  t.after(async()=>{child.kill();await closed;});
+  const url=`http://127.0.0.1:${port}/version`;
+  // A first Windows launch can be slow under parallel builds. Only retry a
+  // refused local connection. Never swallow a wrong status or an early exit.
+  const deadline=Date.now()+20000;
+  let response: Response;
+  for (;;) {
+    assert.equal(child.exitCode,null,'core exited before its local API was ready');
+    try {
+      response=await fetch(url,{signal:AbortSignal.timeout(3000)});
+      break;
+    } catch (e) {
+      if ((e as {cause?: {code?:string}}).cause?.code!=='ECONNREFUSED' || Date.now()>=deadline) throw e;
+      await new Promise(r=>setTimeout(r,80));
+    }
+  }
+  assert.equal(response.status,401);
+  assert.equal((await fetch(url,{headers:coreApiHeaders()})).status,200);
   const external=await fetch(url,{headers:{...coreApiHeaders(),Origin:'https://untrusted.example'}});
   assert.equal(external.headers.get('access-control-allow-origin'),null);
 });

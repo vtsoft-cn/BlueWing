@@ -1,0 +1,878 @@
+// Exercise the compiled renderer and preload. All actions, addresses, proxy
+// data and traffic are fixtures. Never launch the application main process.
+const fs = require('node:fs');
+const path = require('node:path');
+const assert = require('node:assert/strict');
+const { setTimeout: wait } = require('node:timers/promises');
+const root = path.resolve(__dirname, '..');
+if (!process.versions.electron) {
+  const env = { ...process.env };
+  delete env.ELECTRON_RUN_AS_NODE;
+  const result = require('node:child_process').spawnSync(require('electron'), [__filename],
+    { env, cwd: root, windowsHide: true, timeout: 340000, stdio: 'inherit' });
+  process.exitCode = result.status ?? 1;
+} else {
+  const { app, BrowserWindow, ipcMain } = require('electron');
+  const work = path.join(root, 'temp', 'desktop-ui');
+  fs.mkdirSync(work, { recursive: true });
+  app.setPath('userData', fs.mkdtempSync(path.join(work,'window-')));
+  app.disableHardwareAcceleration();
+  app.commandLine.appendSwitch('force-device-scale-factor','1');
+  const { ProcessScanner } = require('../dist/main/system/ProcessScanner');
+  const { appName } = require('../dist/utils/appNames');
+  const { scenes: catalog } = require('../dist/utils/appearance');
+  const settings = {
+    theme: 'dark', appearance: {scene:'orbit',intensity:100,ambient:true},
+    language:'zh-CN', routingMode:'rule', webdav:{ serverUrl:'',username:'',password:'',remotePath:'BlueWing', autoSync:false },
+    systemProxyEnabled:true, systemProxyBypassLan:true, tunMtu:1500,tunStack:'system',tunAutoRoute:true,
+    tunEnabled:false, mixedPort:2080,clashApiEnabled:true, clashApiPort:9090, logLevel:'info',
+    testUrl:'https://example.invalid/ping', testTimeoutMs:5000, testConcurrent:6,
+  };
+  const nodes = ['东京 · 01','新加坡 · 02','中国香港 · 01','洛杉矶 · 01','东京 · 02','中国香港 · 02'].map((name,i) => ({
+    id:'line'+i, name, type: i === 5 ? 'hysteria2' : 'vless', server:'edge'+i+'.example.org',
+    groupId: i < 4 ? 's1':'s2', port:443, tls:true, reality:i<2, ping:[38,64,42,144,51,58][i],
+  }));
+  const subs = ['城市专线','备用线路'].map((name,i) => ({ id:'s'+(i+1), name,
+    url:'https://provider'+i+'.example.org/sub',nodeCount: i ? 2:4, lastUpdate:Date.now()-1350000,autoUpdate:true,
+    updateIntervalHours:i ? 12 : 24,status:'success',
+    userInfo: { upload:8472538371,download:68202952021,total:i ? 214748364800 : 107374182400,expire:Math.floor(Date.now()/1000)+86400*38 } }));
+  const profiles = ['总部办公','研发中心'].map((name,i) => ({ id:'office'+i, name, protocol:i?'atrust':'easyconnect',
+    gateway:{host:'vpn'+i+'.example.org',port:443},username:'operator', authMethod:'auth/psw', loginDomain:'',
+    authChoices:i?[{loginDomain:'',authType:'auth/psw',authName:'账号密码',supported:true}]:[],
+    diagnosticMode:'full',trafficMode:'split',tls:{trustMode:'auto'},hosts:{},bindInterface:'',dnsPort:0,socksPort:0,
+    rememberPassword:true,rememberSession:false, targets:[{domains:['work.example.org'],cidrs:['10.10.'+i+'.0/24']}] }));
+  const states = { office0:{generation:1,profileId:'office0',state:'connected'}, office1:{generation:2,profileId:'office1',state:'idle'} };
+  const snapshot = { profiles, state:states.office0, states, defaultProfileId:'office0',encryptionAvailable:true,passwordSaved:{office0:true} };
+  const exchange = {startedAt:new Date().toISOString(),url:'https://vpn0.example.org:443/session/resources?scope=desktop',
+    method:'POST',protocol:'HTTP/1.1',requestHeaders:{'User-Agent':['BlueWing'],'X-Request-Id':['demo-request']},
+    requestBody:'client=desktop&scope=authorized',requestBytes:31,responseProtocol:'HTTP/1.1',status:502,statusText:'502 Bad Gateway',
+    responseHeaders:{'Content-Type':['text/xml; charset=UTF-8'],'Server':['gateway'],'X-Request-Id':['demo-request']},
+    responseBody:'<?xml version="1.0" encoding="utf-8"?>\n<Auth>\n  <Result>0</Result>\n  <ErrorCode>502</ErrorCode>\n  <Message><![CDATA[Resource server timeout]]></Message>\n</Auth>',
+    durationMs:819,firstByteMs:802,remoteAddress:'192.0.2.1:443',responseBytes:161,responseEOF:true};
+  const rules = [
+    {id:'ex1',name:'*.example.com',domains:['*.example.com'],outbound:'direct'},
+    {id:'ex2',name:'192.168.*',ip:['192.168.*'],outbound:'direct'},
+    {id:'rule-lan',name:'局域网直连',ip:['geoip:private'],outbound:'direct'},
+    {id:'dev',name:'开发工具',domains:['dev.example.org'],outbound:'line0'},
+    {id:'video',name:'视频服务',domains:['video.example.org'],outbound:'line1'},
+    {id:'rule-cn-domains',name:'国内网站直连',domains:['geosite:cn'],outbound:'direct'},
+  ].map(r => ({...r,enabled:true}));
+  const apps = ['chrome.exe','msedge.exe','pwsh.exe','xftp.exe','explorer.exe'];
+  const values = {
+    'settings:get':settings, 'settings:credentialStatus':{mode:'normal',lockedRecords:0,lockedSettings:[],pendingChanges:false},
+    'core:getState':'running','core:getVersion':'1.14.3','core:getRuleHealth':[],
+    'nodes:getAll':nodes,'nodes:getActiveId':nodes[0].id,'subs:getAll':subs,'subs:update':true,
+    'routing:getRules':rules, 'routing:getRunningApps':apps.map(exePath=>({ exePath, name:appName(exePath) })),
+    'routing:getAppRules':apps.slice(0,3).map((exePath,i)=>({id:'app'+i,exePath,name:appName(exePath),action:i?'direct':'proxy',enabled:true})),
+    'dns:get':{ mode:'standard',servers:[],hosts:[],remoteDns:'https://resolver.example.org/dns-query',directDns:'192.0.2.1',fakeIpRange:'198.18.0.0/15',enableDnsRouting:true },
+    'vpn:snapshot':snapshot, 'evpn:getState':null,'evpn:getProfiles':[],
+    'vpn:listHttp':[{name:'sample',status:502,method:'POST',attempt:'abc123abc456',generation:2,timestamp:exchange.startedAt,route:'/session/resources',durationMs:819}],
+    'vpn:readHttp':exchange,'backup:getLatestLocalBackupInfo':{exists:false},'system:isAdmin':false,'system:getAppVersion':'1.1.0-preview.1',
+    'log:read':{reset:true,entries:['开始连接 · 总部办公','网关已响应 · 186 ms','已收到 2 组资源','路由已生效','已连接 · 东京 · 01'].map((message,i)=>({
+      id:String(i),timestamp:new Date(Date.now()-91500+i*785).toISOString(),level:'info',source:'net',message
+    }))},
+  };
+  const calls = [];
+  for (const key of Object.keys(values)) ipcMain.handle(key,()=>values[key]);
+  ipcMain.handle('routing:saveAppRules', (_, updated) => { values['routing:getAppRules'] = updated; return true; });
+  ipcMain.handle('routing:chooseApp',()=> 'client.exe');
+  ipcMain.handle('dns:save', (_, data)=>{values['dns:get']=data; return true;});
+  ipcMain.handle('routing:saveRules', (_, updated) => { values['routing:getRules'] = updated; return true; });
+  ipcMain.handle('settings:save',(_,patch)=>{Object.assign(settings,patch);return true;});
+  ipcMain.handle('nodes:setActiveId', async (_,id)=>{
+    await wait(140);
+    values['nodes:getActiveId']=id;return true;
+  });
+  ipcMain.handle('subs:upsert',(_,draft)=>{ calls.push(draft.url); return { id:'s3',refresh:false }; });
+  ipcMain.handle('backup:quickImport',(_,text)=>{ calls.push(text); return {state:'done',message:'已导入 1 个节点',notes:[],subscriptions:[]}; });
+  ipcMain.handle('routing:identifyApps',async(_,names)=>{
+    // Optional read-only local icon check. Real paths never appear in saved fixtures.
+    if (process.env.BLUEWING_CHECK_ICONS === '1') {
+      const matches=await ProcessScanner.describe(names,async file=>(await app.getFileIcon(file,{size:'normal'})).toDataURL());
+      return matches.map(row=>({...row, paths:[]}));
+    }
+    return names.map(process=>({process,label:appName(process),paths:[]}));
+  });
+  app.whenReady().then(async()=>{
+    const win=new BrowserWindow({show:false,width:1200,height:780,useContentSize:true,
+      webPreferences:{preload:path.join(root,'dist/preload/index.js'),sandbox:true,nodeIntegration:false,
+        contextIsolation:true,offscreen:true,backgroundThrottling:false}});
+    const page=win.webContents;
+    const errors=[];
+    page.session.webRequest.onBeforeRequest((d,cb)=>cb({cancel:! /^(file:|data:|blob:)/.test(d.url)}));
+    page.on('console-message', event=>{if(event.level==='error'||event.level===3){console.error(event.message);errors.push(event.message);}});
+    const js=code=>page.executeJavaScript(code).catch(e=>{throw new Error(code.slice(0,100)+' '+e.message);});
+    async function ready(code) {
+      for(let i=0;i<260;i++){if(await js(code)) return; await wait(60);}
+      throw Error('Missing '+code+' on '+(await js('document.body.innerText.slice(0,260)')));
+    }
+    const click=async selector=>{
+      const ref='document.querySelector('+JSON.stringify(selector)+')';
+      await ready(ref+' !== null');await js(ref+'.click()');await wait(90);
+    };
+    const press=async label=>{
+      const ref='[...document.querySelectorAll("button")].find(b=>b.textContent.trim()==='+JSON.stringify(label)+')';
+      await ready('!!'+ref);await js(ref+'.click()');await wait(110);
+    };
+    const fill=async (selector,value)=>{
+      await js('(()=>{const el=document.querySelector('+JSON.stringify(selector)+');Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el),"value").set.call(el,'+JSON.stringify(value)+');el.dispatchEvent(new Event("input",{bubbles:true}));})()');
+      await wait(50);
+    };
+    async function capture(name) {
+      await wait(130);
+      const image=await page.capturePage();
+      assert.ok(!image.isEmpty());
+      fs.writeFileSync(path.join(work,name+'.png'),image.toPNG());
+    }
+    const geometry=()=>js('(()=>{const nav=document.querySelector(".bw-nav-marker").getBoundingClientRect(), target=document.querySelector("nav [aria-current=page]").getBoundingClientRect(), main=document.querySelector("main");return {y:nav.y,ty:target.y,w:nav.width,tw:target.width,top:main.getBoundingClientRect().top,over:main.scrollWidth-main.clientWidth,scroll:main.scrollHeight-main.clientHeight,tab:main.dataset.page}})()');
+    async function tab(label) {
+      const sub = {'连接诊断':'diagnostics','流量路径':'paths','测速':'speedtest','备份':'backup','关于':'about','主题':'appearance','高级':'advanced','系统代理':'system-proxy','TUN':'tun'}[label];
+      if (sub) {
+        if (!await js('!!document.querySelector("[data-target='+sub+']")')) {
+          await press(['diagnostics','speedtest','paths'].includes(sub)?'网络工具':'设置');
+        }
+        await click('[data-target='+sub+']');
+      } else await press(label);
+      // A busy software compositor can finish late on a large window. Wait for
+      // the real transition to settle, then still check the final coordinates.
+      await js(`new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))`);
+      await js(`Promise.allSettled(document.querySelector('.bw-nav-marker').getAnimations()
+        .filter(a=>a.transitionProperty==='transform').map(a=>a.finished)).then(()=>true)`);
+      await wait(160);
+      const g=await geometry();
+      assert.ok(Math.abs(g.y-g.ty)<1&&Math.abs(g.w-g.tw)<1,JSON.stringify(g));
+      assert.equal(g.top,36,JSON.stringify(g));
+      assert.ok(g.over<2,JSON.stringify(g));
+      return g;
+    }
+    await win.loadFile(path.join(root,'dist/renderer/index.html'));
+    await ready('document.body.innerText.includes("东京 · 01")');
+    // The offscreen renderer starts hidden. Simulate a visible window and
+    // drive the very same Page Visibility handlers used when restoring it.
+    await js('Object.defineProperty(document,"hidden",{value:false, configurable:true});document.dispatchEvent(new Event("visibilitychange"));void 0');
+    await js('window.normalClock=Date.now;window.sampleTime=Date.now()-61000; Date.now=()=>window.sampleTime;void 0');
+    let lastTraffic;
+    const totals=apps.map(()=>({up:0,down:0}));
+    for (let i=0; i<=60; i++) {
+      await js('window.sampleTime+=1000');
+      const applications=apps.map((name,k)=>{
+        const rate=(1 + Math.sin(i*.46+k)*.21 + Math.cos(i*2.72)*.099 + (Math.exp(-((i-26)**2)/4)+Math.exp(-((i-47)**2)/6))*.98);
+        const downloadSpeed=Math.round([3850000,2070000,1380000,730000,250000][k]*rate);
+        const uploadSpeed=Math.round([122000,96000,47000,420000,22000][k]*(1.46+.51*Math.sin(i*.91)+.22*Math.cos(i*3.4)));
+        const totalDownload=totals[k].down+=downloadSpeed,totalUpload=totals[k].up+=uploadSpeed;
+        return {name,downloadSpeed,uploadSpeed,totalDownload,totalUpload,recentDownload:totalDownload,recentUpload:totalUpload,
+          paths:[{tag:k===3?'corp-out-office0':'node-line0',downloadSpeed,uploadSpeed,totalDownload,totalUpload,active:3,matched:true}]};
+      });
+      const sum=key=>applications.reduce((n,a)=>n+a[key],0);
+      lastTraffic={applications,downloadSpeed:sum('downloadSpeed'),uploadSpeed:sum('uploadSpeed'),
+        totalDownload:sum('totalDownload'),totalUpload:sum('totalUpload'),uptime:1878+i,latency:38,applicationStatus:'ready',activeConnections:15};
+      page.send('core:traffic',lastTraffic);
+      await wait(3);
+    }
+    await js('Date.now=window.normalClock;void 0');
+    await ready('document.body.innerText.includes("Google Chrome")');
+    async function pointAt(name) {
+      const point=await js('(()=>{const b=document.querySelector("[data-nav='+name+']").getBoundingClientRect();return {x:Math.round(b.left+b.width/2),y:Math.round(b.top+b.height/2)}})()');
+      page.sendInputEvent({type:'mouseMove',...point});
+      await waitForHover(name,true);
+    }
+    function waitForHover(name,hover) {
+      // Input delivery and animation clocks can lag behind the test process.
+      // Compare final paint only after Chromium has finished the actual fade.
+      return ready(`(()=>{
+        const row=document.querySelector('[data-nav=${name}]');
+        return row.matches(':hover')===${hover} && !row.getAnimations().some(a=>
+          a instanceof CSSTransition && (a.pending||a.playState==='running'));
+      })()`);
+    }
+    const railPaint = () => js('Array.from(document.querySelectorAll(".bw-sidebar button"),b=>[b.dataset.nav,b.getAttribute("aria-current"),getComputedStyle(b).backgroundColor,getComputedStyle(b).borderRadius,getComputedStyle(b).boxShadow])');
+    async function checkMenuPreview(scene) {
+      const beforeHover=await geometry();
+      await pointAt('nodes');
+      const rows=await railPaint();
+      const hovered=rows.find(row=>row[0]==='nodes');
+      const idle=rows.find(row=>row[0]!=='nodes'&&!row[1]);
+      const paneRadius=await js('getComputedStyle(document.querySelector(".bw-nav-marker")).borderRadius');
+      assert.equal(rows[0][1],'page',scene+' home should stay selected');
+      assert.equal(hovered[3],paneRadius,scene+' preview shape');
+      assert.notEqual(hovered[2],idle[2],scene+' preview tint');
+      assert.notEqual(hovered[4],'none',scene+' preview edge');
+      assert.ok(await js(`['none','normal'].includes(getComputedStyle(document.querySelector('[data-nav=nodes]'),'::after').content)`),
+        scene+' preview should not add an arrow');
+      assert.deepEqual(await geometry(),beforeHover,scene+' preview should not shift the selection');
+      page.sendInputEvent({type:'mouseMove',x:550,y:34});
+      await waitForHover('nodes',false);
+      assert.equal((await railPaint()).find(row=>row[0]==='nodes')[2],idle[2],scene+' pointer exit');
+    }
+    await checkMenuPreview('initial');
+    console.log('PASS pointer preview and exit with stationary current page');
+    const exerciseIcons = () => js(`[...document.querySelectorAll(".bw-nav-list button")].map(button => {
+      button.dispatchEvent(new PointerEvent('pointerover', {bubbles:true, pointerType:'mouse'}));
+      const svg = button.querySelector('svg');
+      if (svg.getAnimations().some(a=>a instanceof CSSAnimation)) throw Error('Whole-icon animation on '+button.dataset.nav);
+      const strokes = [...svg.children].flatMap(part=>part.getAnimations());
+      return {name:button.dataset.nav, moving: strokes.some(a=>a.effect.getKeyframes().some(k=>
+        'd' in k || 'transform' in k || 'strokeDashoffset' in k))};
+    })`);
+    const iconCheck = await exerciseIcons();
+    assert.equal(iconCheck.length, 10);
+    assert.deepEqual(iconCheck.filter(i=>!i.moving), [], 'All ten menu icons should animate their own strokes');
+    await ready('!document.querySelector(".bw-nav-list [data-bw-motion]")');
+    assert.ok(await js(`(() => {
+      const button = document.querySelector('.bw-head-actions button');
+      button.dispatchEvent(new PointerEvent('pointerover', {bubbles:true,pointerType:'mouse'}));
+      return !!button.querySelector('svg[data-bw-motion]');
+    })()`));
+    assert.ok(await js(`(() => {
+      const button = document.querySelector('.bw-head-actions button');
+      button.dispatchEvent(new PointerEvent('pointerout',{bubbles:true,pointerType:'mouse',relatedTarget:document.body}));
+      const home = document.querySelector('[data-nav=dashboard]');
+      home.focus();
+      home.click();
+      return !document.querySelector('svg[data-bw-motion]') &&
+        ![...button.querySelectorAll('svg > *')].some(part=>part.getAnimations().length);
+    })()`), 'Mouse exit must stop motion, focus and click must not start it');
+    console.log('PASS hover stroke motion, exit, same-page click and keyboard focus');
+    if (process.env.BLUEWING_CHECK_ICONS === '1') {
+      await wait(2000); await capture('icons');
+      await ready('document.querySelectorAll(".bw-leaders img").length>=1');
+    }
+    await wait(250);
+    assert.ok(await js('![...document.querySelectorAll(".bw-leaders strong")].some(n=>/\\.exe$/i.test(n.textContent))'));
+    assert.ok(await js('!document.body.innerText.includes("换了电脑") && !document.body.innerText.includes("查看日志")'));
+    const sample=()=>js('document.querySelector(".bw-gateway canvas").toDataURL()');
+    const frame=await sample();
+    await capture('dashboard'); await wait(260);
+    assert.ok(frame !== await sample(),'Background did not advance');
+    await click('.bw-company-footer');
+    await ready('document.querySelector(".bw-company-filter input")?.checked');
+    assert.equal(await js('document.querySelectorAll(".bw-app-list button").length'), 1);
+    await tab('首页');
+    console.log('PASS header, app names, live scene and dashboard');
+    async function glide(label, index=1) {
+      const frames=await js(`new Promise(resolve=>{
+        const group=document.querySelector('[aria-label="'+${JSON.stringify(label)}+'"].bw-sliding');
+        const start=performance.now(), frames=[];
+        function frame(){
+          const style=getComputedStyle(group,"::before");
+          frames.push([parseFloat(style.left),parseFloat(style.width)]);
+          if(frames.length===1) group.querySelectorAll('button')[${index}].click();
+          if (performance.now()-start<520) requestAnimationFrame(frame); else resolve(frames);
+        }
+        frame();
+      })`);
+      const x0=frames[0][0], x1=frames.at(-1)[0];
+      assert.ok(Math.abs(x1-x0)>15 && frames.some(([x])=>x>Math.min(x0,x1)+1 && x<Math.max(x0,x1)-1),label+' did not slide');
+      console.log('PASS sliding',label,frames.length,'frames');
+    }
+    await glide('图表范围'); await glide('排行方向');
+    await click('.bw-rates button:first-child');
+    await ready('!!document.querySelector("[aria-label=统计时段]")');
+    await wait(270); await glide('统计时段');
+    await click('[aria-labelledby=traffic-title] [aria-label=关闭]');await wait(250);
+
+    await require('./desktop-motion-checks.cjs')({page,js,ready,click,press,tab,geometry,apps});
+    page.send('core:traffic',lastTraffic);
+    await tab('首页');
+    await ready('document.body.innerText.includes("Google Chrome")');
+
+    for(const label of ['节点','订阅','网站分流','应用分流','DNS','流量路径','测速','连接诊断','日志','备份','设置','系统代理','TUN','高级','关于','VPN 接入','主题']) {
+      const g=await tab(label); await capture(g.tab);
+      if (g.tab === 'routing') {
+        await glide('网站处理方式',2);
+        await ready('!!document.querySelector("[aria-label=指定出口节点]")');
+        await glide('网站处理方式',0);
+      }
+      if (g.tab === 'speedtest') await glide('测速类型');
+      if (g.tab === 'logs') {
+        const gap=await js(`(()=>{
+          const main=document.querySelector('main'), panel=main.querySelector('.bw-log-panel');
+          return main.getBoundingClientRect().bottom-parseFloat(getComputedStyle(main).paddingBottom)-panel.getBoundingClientRect().bottom;
+        })()`);
+        assert.ok(Math.abs(gap)<2 && g.scroll<2,'Log panel should use available height, gap '+gap);
+        await glide('记录类型');
+      }
+      if (g.tab === 'dns') {
+        await glide('解析模式');
+        assert.equal(values['dns:get'].mode,'fakeip');
+        await click('[aria-label="国内域名使用直连 DNS"]');
+        assert.equal(values['dns:get'].enableDnsRouting,false);
+        await fill('[aria-label="直连 DNS"]','udp://1.1.1.1:0');
+        await js('document.querySelector(\'[aria-label="直连 DNS"]\').dispatchEvent(new FocusEvent("focusout",{bubbles:true}))');
+        await ready('!!document.querySelector(".bw-dns [role=alert]")');
+        assert.equal(values['dns:get'].directDns,'192.0.2.1');
+        await fill('[aria-label="直连 DNS"]','local');
+        await js('document.querySelector(\'[aria-label="直连 DNS"]\').dispatchEvent(new FocusEvent("focusout",{bubbles:true}))');
+        await ready('!document.querySelector(".bw-dns [role=alert]")');
+        assert.equal(values['dns:get'].directDns,'local');
+        await fill('[aria-label=映射域名]','intranet.example');
+        await fill('[aria-label="映射 IP"]','192.0.2.111');
+        await click('.bw-dns .bw-dns-form .bw-primary');
+        assert.equal(values['dns:get'].hosts[0].domain,'intranet.example');
+        await fill('[aria-label=映射域名]','*.ExAmPlE.');
+        await fill('[aria-label="映射 IP"]','192.0.2.112');
+        await click('.bw-dns .bw-dns-form .bw-primary');
+        assert.equal(values['dns:get'].hosts[0].domain,'*.example');
+        await fill('[aria-label=测试域名]','intranet.example');
+        assert.match(await js('document.querySelector(".bw-dns-match").innerText'), /192\.0\.2\.111/);
+        await fill('[aria-label=测试域名]','test.dev.example');
+        assert.match(await js('document.querySelector(".bw-dns-match").innerText'), /\*\.example.+192\.0\.2\.112/);
+        await capture('dns-mapped');
+        await click('.bw-host [role=switch]');
+        assert.equal(await js('!!document.querySelector(".bw-dns-match")'), false);
+        await click('.bw-host .bw-rule-button');
+        await click('.bw-host [role=switch]');
+        assert.equal(values['dns:get'].hosts[0].enabled,false);
+        await click('.bw-host .bw-rule-button');
+        assert.equal(values['dns:get'].hosts.length,0);
+      }
+      if (g.tab === 'app-routing') {
+        const movement = await js(`new Promise(resolve=>{
+          const group=document.querySelector(".bw-app-policy .bw-policy"), frames=[];
+          const start=performance.now();
+          const frame=()=>{
+            const style=getComputedStyle(group,"::before");
+            frames.push([parseFloat(style.left),parseFloat(style.width)]);
+            if (frames.length===1) group.children[1].click();
+            if (performance.now()-start<550) requestAnimationFrame(frame); else resolve(frames);
+          }; frame();
+        })`);
+        const [origin, width] = movement[0];
+        const [target] = movement.at(-1);
+        assert.ok(target>origin+40 && movement.some(([x,w])=>x>origin && x<target && w>width+2),
+          'The policy pill did not glide and stretch: '+JSON.stringify(movement));
+        assert.ok(Math.abs(width-movement.at(-1)[1])<1);
+        console.log('PASS application policy slide', movement.length, 'frames');
+        assert.equal(values['routing:getAppRules'][0].action,'direct');
+        await press('添加应用');
+        await ready('!!document.querySelector(".bw-choose-list button")');
+        await wait(180); await capture('app-chooser');
+        await press('选择文件');
+        await ready('document.querySelector(".bw-choose-list button")?.innerText.includes("client.exe")');
+        await click('.bw-choose-list button');await wait(250);
+        assert.equal(values['routing:getAppRules'].at(-1).exePath,'client.exe');
+        await click('.bw-app-policy:last-child .bw-app-delete');
+        assert.equal(values['routing:getAppRules'].length,3);
+      }
+      if (g.tab==='tun') {
+        await click('[aria-label=协议栈]');
+        await ready('!!document.querySelector(".bw-select-list[data-open=true]")');
+        await capture('tun-select');
+        await js('document.querySelector(".bw-select").dispatchEvent(new KeyboardEvent("keydown",{key:"End",bubbles:true}))');
+        await wait(60);
+        await js('document.querySelector(".bw-select").dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",bubbles:true}))');
+        await wait(200);
+        assert.equal(settings.tunStack,'mixed');
+        assert.ok(await js('!document.querySelector(".bw-select-list")'));
+      }
+      if (g.tab === 'settings') {
+        assert.ok(!await js('document.querySelector("main").innerText.includes("保存设置")'));
+        await click('[role=switch][aria-label=启动时最小化]'); assert.equal(settings.startMinimized, true);
+        const h=await js('document.querySelector(".bw-pref-row").getBoundingClientRect().height');
+        assert.ok(h<68, 'Setting row is too tall');
+      }
+      if (g.tab === 'system-proxy') {
+        await fill('[aria-label=本地监听端口]', '65536');
+        await js('document.querySelector("[aria-label=本地监听端口]").dispatchEvent(new FocusEvent("focusout",{bubbles:true}))');
+        await ready('!!document.querySelector(".bw-pref-field [role=alert]")');
+        assert.equal(settings.mixedPort,2080);
+        await fill('[aria-label=本地监听端口]', '3080');
+        await js('document.querySelector("[aria-label=本地监听端口]").dispatchEvent(new FocusEvent("focusout",{bubbles:true}))');
+        await wait(100);assert.equal(settings.mixedPort,3080);
+      }
+      console.log('Layout',g.tab,g.scroll);
+    }
+    for (const [w,h] of [[1440,900],[980,680],[1200,780]]) {
+      win.setContentSize(w,h);
+      await ready('innerWidth==='+w+'&&innerHeight==='+h);
+      await wait(310);
+      const { over,scroll }=await geometry();
+      assert.equal(over,0);
+      assert.ok(scroll<2, 'Preset gallery should fit at '+w+'×'+h);
+      const tiles=await js(`[...document.querySelectorAll('.bw-presets [data-preset]')].map(tile=>{
+        const face=tile.querySelector('.bw-power-face');
+        const art=tile.querySelector('.bw-listener img')?.getBoundingClientRect();
+        const box=tile.querySelector('.bw-preview-thumb').getBoundingClientRect();
+        const icon=face.getBoundingClientRect(),x=icon.x+icon.width/2,y=icon.y+icon.height/2;
+        return {
+          id:tile.dataset.preset, symbol:face.dataset.symbol,
+          visible:icon.width>8 && x>box.left && x<box.right && y>box.top && y<box.bottom,
+          drift:art?Math.hypot(x-art.x-art.width*765/1254,y-art.y-art.height*471/1254):null,
+        };
+      })`);
+      assert.equal(tiles.length,12);
+      for(const tile of tiles) {
+        assert.ok(tile.symbol===tile.id && tile.visible,'Missing or mismatched connection symbol '+JSON.stringify(tile));
+        if(tile.id==='letter')assert.ok(tile.drift!==null && tile.drift<1,'Earpiece alignment '+JSON.stringify(tile));
+      }
+      assert.equal(await js(`[...document.querySelectorAll('.bw-swatch-name')].filter(label=>
+        label.scrollWidth>label.clientWidth+1 || label.getBoundingClientRect().bottom>innerHeight).length`),0);
+    }
+    // A theme may change the artwork, never the reading order or the
+    // location of the primary controls on the dashboard.
+    const sameLayout = () => js(`(() => {
+      const box = selector => document.querySelector(selector).getBoundingClientRect();
+      const proxy = box('.bw-gateway'), vpn = box('.bw-vpn-summary');
+      const chart = box('.bw-traffic'), apps = box('.bw-leaders');
+      const marker = document.querySelector('.bw-nav-marker');
+      const artwork = document.querySelector('.bw-rail-art');
+      const rail = box('.bw-sidebar');
+      const flat = matchMedia('(prefers-reduced-transparency: reduce), (prefers-contrast: more)').matches;
+      return {
+        artwork: document.documentElement.dataset.scene === 'minimal' ? !artwork :
+          !!artwork && artwork.querySelectorAll('svg:not(:empty)').length === 2 &&
+          Math.abs(artwork.getBoundingClientRect().right - rail.right) <= 1 &&
+          getComputedStyle(artwork).pointerEvents === 'none',
+        top: proxy.right < vpn.left && proxy.y === vpn.y,
+        bottom: chart.y > proxy.bottom && chart.x === proxy.x && apps.x === vpn.x && apps.y === chart.y,
+        switches: box('.bw-gateway-tools').y >= box('.bw-gateway-main').bottom - 1,
+        aperture: getComputedStyle(marker).backdropFilter === 'none' &&
+          getComputedStyle(marker).backgroundImage === 'none' &&
+          (flat || document.querySelector('.bw-wallpaper').dataset.wall === 'minimal' ||
+            getComputedStyle(marker).backgroundColor === 'rgba(0, 0, 0, 0)'),
+      };
+    })()`);
+    const targetBox=()=>js(`(()=>{
+      const b=document.querySelector('.bw-power'),r=b.getBoundingClientRect();
+      const icon=b.querySelector('.bw-emblem > svg');
+      const middle=new DOMPoint(16,16).matrixTransform(icon.getScreenCTM());
+      return [r.x+r.width/2,r.y+r.height/2,r.width,r.height,middle.x,middle.y];
+    })()`);
+    const targetBySize=new Map();
+    const checkTarget=async label=>{
+      const size=win.getContentSize().join('x');
+      const box=await targetBox();
+      const [x,y,width,height,ix,iy]=box;
+      assert.ok(Math.hypot(x-ix,y-iy)<.5 && Math.min(width,height)>=44,
+        label+' misaligned or too small at '+size+' '+JSON.stringify(box));
+      const reference=targetBySize.get(size)??box;
+      targetBySize.set(size,reference);
+      assert.ok(box.every((v,i)=>Math.abs(v-reference[i])<.5),
+        label+' moved the button at '+size+' '+JSON.stringify({expected:reference,actual:box}));
+    };
+    const checkReceiver=async()=>{
+      await ready('document.querySelector(".bw-listener img")?.naturalWidth>0');
+      const dial=await js(`(()=>{
+        const button=document.querySelector('.bw-control-layer[data-headset] .bw-control-point .bw-power');
+        const art=document.querySelector('.bw-listener img').getBoundingClientRect();
+        const ring=button.querySelector('.bw-power-face').getBoundingClientRect();
+        const x=art.x+art.width*765/1254, y=art.y+art.height*471/1254;
+        return {
+          drift:Math.hypot(x-ring.x-ring.width/2,y-ring.y-ring.height/2),
+          size:button.getBoundingClientRect().width,hit:document.elementFromPoint(x,y)?.closest('button')===button,
+          name:button.getAttribute('aria-label'),text:button.textContent.trim(),hint:button.title,
+        };
+      })()`);
+      assert.ok(dial.drift<1 && dial.size>=44 && dial.hit,JSON.stringify(dial));
+      assert.equal(dial.name,'断开代理');
+      assert.equal(dial.hint,dial.name);
+      assert.equal(dial.text,'');
+    };
+    for (const scene of catalog) {
+      await click('[data-preset='+scene.id+']');
+      await ready('document.querySelector(".bw-preview .bw-scene").dataset.art==='+JSON.stringify(scene.id));
+      await wait(210);
+      await capture('theme-'+scene.id);
+      assert.equal(settings.appearance.scene,scene.id);
+      await tab('首页'); await capture('home-'+scene.id);
+      assert.equal(await js('document.documentElement.dataset.scene'),scene.id);
+      assert.deepEqual(await sameLayout(),{artwork:true,top:true,bottom:true,switches:true,aperture:true},scene.id+' navigation and dashboard');
+      await checkMenuPreview(scene.id);
+      assert.equal(await js('document.querySelector(".bw-power-face").dataset.symbol'),scene.id);
+      assert.equal(await js('document.querySelector(".bw-power-face").dataset.shell'),scene.id);
+      await checkTarget(scene.id);
+      const action=await js(`(()=>{
+        const button=document.querySelector('.bw-power');
+        const {x,y,width,height}=button.getBoundingClientRect();
+        return {
+          hit:document.elementFromPoint(x+width/2,y+height/2)?.closest('button')===button,
+          accessible:Math.min(width,height)>=44 && button.getAttribute('aria-label')==='断开代理' &&
+            button.title==='断开代理' && !button.textContent.trim(),
+          rim:button.querySelector('.bw-emblem-rim')?.getAttribute('d')??null,
+        };
+      })()`);
+      assert.deepEqual(action,{hit:true,accessible:true,rim:scene.id==='minimal'?scene.button.frame:null},scene.id);
+      if(scene.id==='letter')await checkReceiver();
+      // An extra line in the node summary used to introduce a scrollbar,
+      // changing both axes of the control only in the compact layout.
+      win.setContentSize(960,660);await ready('innerWidth===960 && innerHeight===660');await wait(220);
+      await checkTarget(scene.id);
+      if(scene.id==='letter')await checkReceiver();
+      assert.ok(await js('(()=>{const m=document.querySelector("main");return m.scrollHeight<=m.clientHeight+1;})()'),
+        scene.id+' unexpected compact dashboard scrollbar');
+      win.setContentSize(1200,780);await ready('innerWidth===1200 && innerHeight===780');await wait(220);
+      assert.equal(await js('document.documentElement.dataset.effect'),scene.id);
+      assert.equal(await js('!!document.querySelector(".bw-gateway canvas")'),scene.id!=='minimal');
+      if (scene.id !== 'minimal') {
+        const activeFrame=await sample();
+        await wait(220);
+        assert.notEqual(activeFrame === await sample(),true,scene.id+' illustration should animate');
+      }
+      if (scene.id === 'vinyl') {
+        const mode=async (state,phase)=>{
+          page.send('core:stateChange',state);
+          await ready('document.querySelector(".bw-power").dataset.state==='+JSON.stringify(phase));
+        };
+        await mode('stopping','pending');
+        await checkTarget('stopping');
+        // Use the end event so we don't have to sample a particular frame.
+        await js(`(()=>{
+          const trace = document.querySelector('.bw-power .bw-rest-trace');
+          trace.addEventListener('transitionend', event => {
+            if (event.propertyName === 'stroke-dashoffset') trace.dataset.swept = 'true';
+          }, { once: true });
+        })()`);
+        await wait(270);await mode('stopped','offline');
+        await wait(2500);
+        await checkTarget('stopped');
+        const idleGlow=()=>js(`document.querySelector('.bw-power .bw-symbol-ink')
+          .getAnimations().some(a=>a.animationName==='bw-standby-light' && a.playState==='running')`);
+        assert.ok(await js('!!document.querySelector(".bw-power .bw-rest-trace[data-swept]")'),
+          'Disconnect completion must finish the icon highlight');
+        assert.ok(await idleGlow(), 'The disconnected icon should retain its gentle idle light');
+        // The exposed sleeve and grooves still catch light after the motor
+        // stops. Compare only the label and the cartridge, not the backdrop.
+        const mechanism=()=>js(`(()=>{
+          const canvas=document.querySelector('.bw-gateway canvas');
+          const {width:w,height:h}=canvas,unit=Math.min(w/642,h/236);
+          const pivot=w-Math.min(w*.15,h*.44);
+          const strip=document.createElement('canvas');strip.width=64;strip.height=44;
+          const g=strip.getContext('2d');
+          const patch=(x,y,r,left)=>{
+            g.drawImage(canvas,Math.round(pivot+(x-r)*unit),Math.round(h/2+(y-r)*unit),
+              Math.round(2*r*unit),Math.round(2*r*unit),left,0,2*r,2*r);
+          };
+          patch(-174,0,22,0);
+          patch(-62,83,10,44);
+          return strip.toDataURL();
+        })()`);
+        const stopped=await sample(),parked=await mechanism();
+        await wait(430);
+        assert.ok(stopped!==await sample(),'The deck lighting should continue at rest');
+        assert.ok(parked===await mechanism(),'The label and stylus must be still at rest');
+        await mode('starting','pending');
+        await wait(460);
+        await checkTarget('connecting');
+        assert.equal(await idleGlow(),false,'Connecting must stop the idle icon light');
+        assert.ok(parked!==await mechanism(),'A stopped record should resume on reconnect');
+        await mode('running','online');
+        await wait(1650);
+        await checkTarget('playing');
+        const playing=await mechanism();
+        await js(`document.querySelector('.bw-power').dispatchEvent(new PointerEvent('pointerover',{bubbles:true,pointerType:'mouse'}))`);
+        await wait(125);
+        await checkTarget('hover');
+        await js(`document.querySelector('.bw-power').dispatchEvent(new PointerEvent('pointerout',{bubbles:true,pointerType:'mouse',relatedTarget:document.body}))`);
+        await wait(335);
+        assert.ok(playing!==await mechanism(),'The record should keep turning after the arm settles');
+        console.log('PASS vinyl coast, parked stylus, ambient reflections, restart and continuous rotation');
+      }
+      if (scene.id === 'matrix') {
+        await tab('主题'); await press('浅色'); await tab('首页');
+        assert.equal(await js('document.documentElement.classList.contains("dark")'),false);
+        await capture('home-matrix-light');
+        await tab('主题'); await click('[aria-label="减少动态效果"]'); await tab('首页');
+        const idle=await sample();
+        await wait(220);
+        assert.equal(idle === await sample(),true,'Matrix must respect reduced motion');
+        await tab('主题'); await click('[aria-label="减少动态效果"]');
+      } else await tab('主题');
+    }
+    await click('[data-preset="letter"]');await press('连接按钮');
+    const dialStyle=()=>js(`(()=>{
+      const face=document.querySelector('.bw-preview .bw-control-layer[data-headset] .bw-control-point .bw-power-face');
+      return [face.dataset.shell,
+        getComputedStyle(face).getPropertyValue('--ring'),face.getBoundingClientRect().width];
+    })()`);
+    console.log('PASS fixed action and glyph centre across connection states and all themes');
+    const expected=await dialStyle();
+    const stillIcons=await js(`[...document.querySelectorAll(".bw-symbol-list [data-design]")].filter(button=>{
+      button.dispatchEvent(new PointerEvent('pointerover',{bubbles:true,pointerType:'mouse'}));
+      const animated=[...button.querySelectorAll('.bw-symbol-main,.bw-symbol-detail')].some(stroke=>
+        stroke.getAnimations().some(a=>a.effect.getKeyframes().some(k=>'d' in k||'transform' in k||'strokeDashoffset' in k)));
+      button.dispatchEvent(new PointerEvent('pointerout',{bubbles:true,pointerType:'mouse',relatedTarget:document.body}));
+      return !animated;
+    }).map(button=>button.dataset.design)`);
+    assert.deepEqual(stillIcons,[], 'All glyphs must move on hover');
+    for(const symbol of catalog){
+      await click('[data-design='+symbol.id+']');
+      assert.equal(await js('document.querySelector(".bw-preview .bw-control-layer[data-headset] .bw-control-point .bw-power-face").dataset.symbol'),symbol.id);
+      for (const selector of ['.bw-preview .bw-control-layer[data-headset] .bw-control-point', '[data-design='+symbol.id+']']) {
+        const target='document.querySelector('+JSON.stringify(selector)+')';
+        assert.equal(await js(target+'.querySelector(".bw-symbol-main").getAttribute("d")'),symbol.button.icon);
+        assert.ok(await js('!'+target+'.querySelector(".bw-emblem-plate,.bw-emblem-rim,.bw-power-check,.bw-satellite")'));
+      }
+      assert.deepEqual(await dialStyle(),expected);
+    }
+    await capture('listener-symbols');
+    await tab('首页');await checkReceiver();await tab('主题');
+    console.log('PASS original theme shapes and 12 unframed earpiece symbols, LED color and hit target');
+    await click('[data-preset="orbit"]');
+    await press('保存为我的主题');
+    assert.equal(await js('document.activeElement.getAttribute("aria-label")'),'主题名称');
+    assert.equal(settings.appearance.scene,'orbit');
+    assert.equal(settings.appearance.saved.length,0);
+    await fill('[aria-label="主题名称"]','办公');
+    await press('保存');
+    assert.equal(settings.appearance.saved[0].name,'办公');
+    await press('保存为我的主题');
+    await click('[aria-label=取消保存]');
+    assert.equal(settings.appearance.saved.length,1);
+    console.log('PASS dashboard consistency, transparent moving selection and custom theme creation');
+    const toggleMotionInPlace = () => js(`new Promise(resolve => {
+      const view = document.querySelector('.bw-theme-page'), main = document.querySelector('main');
+      const basic = document.querySelector('.bw-basic-look');
+      const panel = document.querySelector('.bw-content'), scene = view.querySelector('.bw-preview .bw-scene');
+      const canvas = scene.querySelector('canvas');
+      const origin = main.scrollTop;
+      document.querySelector('[aria-label="减少动态效果"]').click();
+      let still = true;
+      const start = performance.now();
+      function check(now) {
+        still &&= main === document.querySelector('main') && main.scrollTop === origin &&
+          view === document.querySelector('.bw-theme-page') && scene.querySelector('canvas') === canvas &&
+          [panel, view, basic, scene].every(el => parseFloat(getComputedStyle(el).opacity) > .99 &&
+            !el.getAnimations().some(a => a.animationName === 'bw-page-in' ||
+            a.transitionProperty === 'translate' || a.transitionProperty === 'opacity'));
+        if (now - start < 360) requestAnimationFrame(check); else resolve(still);
+      }
+      requestAnimationFrame(check);
+    })`);
+    await wait(300);
+    assert.ok(await toggleMotionInPlace(), 'Disabling motion should not remount or animate settings');
+    assert.ok((await exerciseIcons()).every(i=>!i.moving), 'Motion reduction must cover all icons');
+    await tab('首页');
+    const fixed=await sample(); await wait(270);
+    assert.ok((await sample()) === fixed,'Reduced motion still running');
+    await tab('主题');
+    assert.ok(await toggleMotionInPlace(), 'Re-enabling motion should not replay page or background entrances');
+    await click('.bw-presets button:first-child');
+    assert.deepEqual(await js('[...document.querySelectorAll("[data-preset]")].map(b=>b.dataset.preset)'),
+      catalog.map(s=>s.id));
+    for (const style of ['duo','soft','square','line']) {
+      await click('.bw-icon-samples button[data-icons='+style+']');
+      assert.equal(settings.appearance.details.iconStyle,style);
+      assert.equal(await js('document.documentElement.dataset.icons'),style);
+    }
+    // Each sample reflects its actual treatment even when the root has
+    // a different one. Changing frame size must not hide the last row.
+    const samples=await js(`[...document.querySelectorAll('.bw-icon-samples button')].map(button=>{
+      const shape=getComputedStyle(button.querySelector('.lucide-server rect'));
+      return [shape.strokeWidth,shape.strokeLinejoin,shape.fill,
+        getComputedStyle(button.querySelector('.lucide-server rect:nth-child(2)')).stroke].join(' ');
+    })`);
+    assert.equal(new Set(samples).size,4);
+    await click('.bw-icon-choices .bw-link');
+    assert.equal(settings.appearance.details.iconStyle,undefined);
+    console.log('PASS theme catalog, icon styles, gallery resizing, custom save and reduced motion');
+    await click('[data-preset="minimal"]');
+    await tab('主题');
+    await press('连接按钮');
+    await wait(250);
+    for (const symbol of catalog) {
+      const selector='[data-design='+symbol.id+'] .bw-emblem-rim';
+      assert.equal(await js('document.querySelector('+JSON.stringify(selector)+').getAttribute("d")'),symbol.button.frame);
+    }
+    await click('[data-preset="matrix"]');
+    await press('连接按钮');
+    await wait(240);
+    await capture('connection-studio');
+    await click('[aria-label="预览未连接"]');
+    assert.equal(await js('document.querySelector(".bw-preview .bw-power-face").dataset.phase'),'offline');
+    await click('[aria-label="预览连接中"]');
+    assert.equal(await js('document.querySelector(".bw-preview .bw-power-face").dataset.phase'),'pending');
+    await click('[aria-label="预览已连接"]');
+    await click('[data-design=abyss]');
+    assert.equal(settings.appearance.details.emblem,'abyss');
+    await press('跟随界面');
+    assert.equal(settings.appearance.details?.emblem,undefined);
+    assert.equal(await js('document.querySelector(".bw-preview .bw-power-face").dataset.symbol'),'matrix');
+    assert.equal(await js('document.querySelectorAll(".bw-symbol-list [aria-pressed=true]").length'),1);
+    await click('[data-design=abyss]');
+    await fill('[aria-label="已连接颜色"]','#ccb245');
+    await js('document.querySelector(\'[aria-label="已连接颜色"]\').dispatchEvent(new Event("change",{bubbles:true}))');
+    await wait(200);
+    assert.equal(settings.appearance.details.buttons.online,'#ccb245');
+    await click('[aria-label="按钮动效"]');
+    assert.equal(settings.appearance.details.pulse,false);
+    await tab('首页');
+    assert.equal(await js('document.querySelector(".bw-power-face").dataset.symbol'),'abyss');
+    assert.equal(await js('document.querySelector(".bw-power-face").dataset.shell'),'matrix');
+    assert.equal(await js('document.querySelector(".bw-power-face").dataset.animated'),'false');
+    await tab('主题');await press('恢复预设');
+    assert.equal(settings.appearance.details,undefined);
+    console.log('PASS independent emblem, isolated state previews, button color and motion');
+    await tab('主题');
+    await press('样式细节');
+    await require('./desktop-appearance-smoke.cjs')({js, ready, click, press, fill, tab, page, lastTraffic});
+    await click('[aria-label="图标动效"]');
+    await click('.bw-select-list [role=option]:last-child');
+    await wait(295);
+    assert.equal(settings.appearance.details.effect,'none');
+    assert.equal(await js('document.documentElement.dataset.effect'),'none');
+    assert.ok((await exerciseIcons()).every(i=>!i.moving), 'Static icons should override the theme');
+    await click('[aria-label="界面风格"]');
+    const optionIndex=catalog.findIndex(s=>s.id==='paper')+2;
+    await click('.bw-select-list [role=option]:nth-child('+optionIndex+')');
+    await wait(260);
+    assert.equal(settings.appearance.details.skin,'paper');
+    for (const [key,n] of [['卡片圆角',16],['边框粗细',2],['卡片阴影',50],['动效速度',125]]){
+      await fill('[aria-label="'+key+'"]', String(n));
+      await js('document.querySelector(\'[aria-label="'+key+'"]\').dispatchEvent(new Event("pointerup",{bubbles:true}))');
+      await wait(115);
+    }
+    await fill('[aria-label="边框颜色"]','#3c6699');
+    await js('document.querySelector(\'[aria-label="边框颜色"]\').dispatchEvent(new Event("change",{bubbles:true}))');
+    await wait(200);
+    await capture('custom-style');
+    assert.equal(settings.appearance.details.radius,16);
+    assert.equal(settings.appearance.details.thickness,2);
+    assert.equal(settings.appearance.details.speed,125);
+    assert.equal(settings.appearance.details.dark.border, '#3c6699');
+    await press('保存为我的主题');await fill('[aria-label="主题名称"]','极光实验室');await press('保存');
+    await click('.bw-presets button:first-child');
+    assert.equal(settings.appearance.details,undefined);
+    await press('极光实验室');await wait(260);
+    assert.equal(settings.appearance.details.thickness,2);
+    assert.equal(settings.appearance.details.dark.border,'#3c6699');
+    await tab('首页');
+    assert.equal(await js('getComputedStyle(document.querySelector(".bw-gateway")).borderTopWidth'),'2px');
+    await capture('customized');
+    await tab('主题');await click('[data-preset=paper]');await press('样式细节');
+    await press('恢复预设');
+    assert.equal(settings.appearance.details,undefined);
+    console.log('PASS customized theme, color, border, geometry, motion, saved scene and reset');
+    await click('[data-preset="alpine"]');
+    await tab('首页');
+    await js('window.menuTrack=[]; window.measureMarker=()=>{const n=document.querySelector(".bw-nav-marker").getBoundingClientRect(),sky=document.querySelector(".bw-wallpaper");window.menuTrack.push([n.y,n.width,n.height,sky.getBoundingClientRect().y]);if(window.menuTrack.length<36) requestAnimationFrame(window.measureMarker)};window.measureMarker();void 0');
+    await press('日志');
+    assert.deepEqual(await js('[...document.querySelectorAll("svg[data-bw-motion]")].map(s=>s.closest("button").dataset.nav)'),
+      ['logs'], 'Only the selected navigation icon should move on a page change');
+    await wait(120);await press('网站分流');await press('设置');await wait(800);
+    assert.equal(await js('document.querySelectorAll("[data-bw-motion]").length'),0);
+    const report=await geometry();
+    assert.equal(report.tab,'settings');
+    assert.ok(Math.abs(report.y-report.ty)<1);
+    const track = await js('window.menuTrack');
+    assert.ok(track.length>1 && track.some(([y])=>y>track[0][0]+10 && y<report.ty-10),'No intermediate frames across sections');
+    assert.ok(track.every(([,w,h])=>Math.abs(w-report.tw)<1 && Math.abs(h-track[0][2])<1), 'Marker resized while crossing a section title');
+    assert.ok(track.every(t=>Math.abs(t[3]-track[0][3])<1.5), 'Workspace backdrop moved with the selection');
+    console.log('PASS stationary panorama, full-width marker, cross-group and rapid re-targeting');
+    await tab('日志');
+    await press('HTTP 收发');
+    await ready('!!document.querySelector(".bw-http-raw")');
+    assert.equal(await js('document.querySelector(".bw-http-raw pre").textContent'),exchange.responseBody);
+    await capture('http');
+    await press('请求');
+    assert.ok(await js('document.querySelector(".bw-http-raw").innerText.includes("X-Request-Id: demo-request")'));
+    await press('响应头');
+    assert.ok(await js('document.querySelector(".bw-http-raw").innerText.includes("502 Bad Gateway")'));
+    await click('.bw-http [aria-label="关闭"]');await wait(280);
+    await tab('备份');await press('手动粘贴');
+    const link='https://import.example.org/config';
+    await fill('[aria-label="待导入内容"]',link);await click('.bw-import-text button');
+    assert.ok(calls.includes(link));
+    await tab('订阅');await press('添加订阅');
+    const sub='https://new.example.org/feed';
+    await fill('.bw-sub-edit [type=url]',sub);
+    await press('保存并更新');assert.ok(calls.includes(sub));
+    await tab('首页');await click('button.bw-select-outlet');
+    await click('.bw-outlet-list button:nth-child(3)');
+    await ready('document.querySelector(".bw-select-outlet").innerText.includes("新加坡")');
+    await press('切回');
+    await ready('document.querySelector(".bw-select-outlet").innerText.includes("东京")');
+    console.log('PASS precise menu landing, raw HTTP, quick import, subscriptions and switch undo');
+    win.setContentSize(960,660); await wait(250);
+    for (const label of ['首页','网站分流','测速','节点','VPN 接入','主题','设置','应用分流','日志','订阅','备份','DNS','连接诊断','流量路径']) {
+      const g=await tab(label);await capture(g.tab+'-compact');
+    }
+    assert.deepEqual(errors,[]);
+    console.log('PASS desktop navigation and compact layouts');
+    await require('./desktop-interactions.cjs')({ipcMain, page, js, ready, click, press, tab, fill, vpn:snapshot});
+
+    // Exercise actual serialized settings with a cold window and no renderer
+    // storage. All data is confined to this smoke run's temporary directory.
+    const {ThemeIcon,windowPalette}=require('../dist/main/tray/ThemeIcon');
+    const icons=new ThemeIcon();
+    const bitmaps=[];
+    const trays=[];
+    for (const scene of catalog) {
+      const p=windowPalette({theme:scene.mode,appearance:{scene:scene.id}},false);
+      const apply=(windowImage,trayImage)=>{
+        assert.equal(windowImage.getSize().height,64);
+        assert.equal(trayImage.getSize().width,16);
+        for(const scale of [1,1.25,1.5,1.75,2,2.5,3,4]){
+          assert.ok(trayImage.getScaleFactors().includes(scale));
+          const size=16*scale;
+          const data=trayImage.toBitmap({scaleFactor:scale});
+          assert.equal(data.length,size*size*4);
+          let coverage=0;
+          for(let i=3;i<data.length;i+=4)coverage+=data[i]/255;
+          assert.ok(coverage>size*size*.46,'Logo has too much empty padding');
+        }
+        assert.equal(windowImage.toBitmap()[3],0);
+        bitmaps.push(windowImage.toBitmap());trays.push(trayImage.toBitmap());
+      };
+      icons.update(p.icon,false,apply);
+      icons.update(p.icon,true,apply);
+      icons.update(p.icon,true,()=>assert.fail('identical tray should not be refreshed'));
+      assert.ok(!trays.at(-1).equals(trays.at(-2)));
+    }
+    assert.ok(!bitmaps[0].equals(bitmaps[2]));
+    console.log('PASS native window and tray icons, transparent corners and distinct connection states');
+    const {Database}=require('../dist/main/db/Database');
+    const dir=path.join(app.getPath('userData'),'theme-fixture');
+    let db=Database.getInstance(dir);
+    ipcMain.removeHandler('settings:get');
+    ipcMain.removeHandler('settings:save');
+    ipcMain.handle('settings:get',()=>db.getSettings());
+    ipcMain.handle('settings:save',(_,patch)=>{db.saveSettings(patch);return true;});
+    const fresh=async partition=>{
+      const testWindow=new BrowserWindow({show:false,width:1200,height:780,useContentSize:true,
+        webPreferences:{partition,preload:path.join(root,'dist/preload/index.js'),sandbox:true,
+          nodeIntegration:false,contextIsolation:true,offscreen:true,backgroundThrottling:false}});
+      const p=testWindow.webContents;
+      p.session.webRequest.onBeforeRequest((d,cb)=>cb({cancel:! /^(file:|data:|blob:)/.test(d.url)}));
+      p.on('console-message',e=>{if(e.level==='error'||e.level===3)errors.push(e.message);});
+      const exec=code=>p.executeJavaScript(code);
+      const until=async code=>{
+        for(let i=0;i<120;i++){if(await exec(code))return;await wait(50);}
+        throw Error('Cold-start condition failed '+code);
+      };
+      const choose=async s=>{
+        const ref='document.querySelector('+JSON.stringify(s)+')';
+        await until('!!'+ref);await exec(ref+'.click()');await wait(150);
+      };
+      await testWindow.loadFile(path.join(root,'dist/renderer/index.html'));
+      await until('document.body.innerText.includes("东京 · 01")');
+      return {exec,until,choose,close:()=>testWindow.destroy()};
+    };
+    assert.equal(db.getSettings().appearance.scene,'letter');
+    assert.equal(db.getSettings().theme,'system');
+    const first=await fresh('cold-start');
+    await first.until('document.querySelector(".bw-control-layer[data-headset] .bw-control-point .bw-power-face")?.dataset.symbol==="letter"');
+    assert.equal(await first.exec('document.documentElement.dataset.scene'),'letter');
+    assert.equal(await first.exec('document.querySelector(".bw-control-layer[data-headset] .bw-control-point .bw-power").innerText.trim()'),'');
+    assert.equal(await first.exec('!!document.querySelector(".bw-control-layer[data-headset] .bw-control-point .bw-emblem-plate")'),false);
+    await first.choose('[data-nav=settings]');
+    await first.choose('[data-target=appearance]');
+    await first.until('document.querySelector(".bw-presets button:first-child")?.dataset.preset==="letter"');
+    assert.equal(await first.exec('document.querySelector(".bw-presets button:last-child").dataset.preset'),'minimal');
+    await first.choose('[data-preset=warp]');
+    await first.choose('.bw-custom-head .bw-segment button:nth-child(3)');
+    await first.choose('[data-design=orbit]');
+    await first.choose('[aria-label="按钮动效"]');
+    await first.until('window.electronAPI.settings.get().then(s=>s.appearance.details?.pulse===false)');
+    first.close();
+    Database.resetInstance(); db=Database.getInstance(dir);
+    const second=await fresh('cold-restart');
+    await second.until('document.documentElement.dataset.scene==="warp" && document.querySelector(".bw-power-face")?.dataset.symbol==="orbit"');
+    assert.equal(await second.exec('document.documentElement.classList.contains("dark")'),true);
+    assert.equal(await second.exec('document.querySelector(".bw-power-face").dataset.animated'),'false');
+    assert.equal(db.getSettings().appearance.saved.length,0);
+    second.close();Database.resetInstance();
+    assert.deepEqual(errors,[]);
+    console.log('PASS first-run headset, preset order and cold restart with independently persisted skin, button, motion and mode');
+    app.exit(0);
+  }).catch(err=>{ console.error(err); app.exit(1); });
+}

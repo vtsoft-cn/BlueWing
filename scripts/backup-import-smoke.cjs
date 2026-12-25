@@ -88,7 +88,7 @@ if (!process.versions.electron) {
       await sleep(100);
     };
     const select = content => evaluate(value => {
-      const input = document.querySelector('input[type=file][accept*="bluewingbackup"]');
+      const input = document.querySelector('input[data-restore-file]');
       const transfer = new DataTransfer();
       transfer.items.add(new File([value], 'BlueWing-Transfer.bluewingbackup'));
       input.files = transfer.files;
@@ -106,7 +106,9 @@ if (!process.versions.electron) {
       fs.writeFileSync(path.join(work, name + '.png'), shot.toPNG());
     };
     await win.loadFile(page);
+    await click('设置');
     await click('备份');
+    await evaluate(() => document.querySelector('details[data-restore]').open = true);
     await wait('选择备份文件');
     await select(encrypted);
     await wait('解锁加密备份');

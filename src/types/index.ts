@@ -105,7 +105,7 @@ export interface RouteRule {
   id: string;
   name: string;
   enabled: boolean;
-  domains?: string[]; // full:xxx, domain:xxx, geosite:xxx
+  domains?: string[]; // example.com (精确), *.example.com (包括主域和子域), geosite:cn
   ip?: string[]; // cidr, geoip:xxx
   port?: string; // 80,443, 1000:2000
   sourcePort?: string;
@@ -148,7 +148,7 @@ export interface DnsServerItem {
 /** 应用内 Hosts 映射:域名 -> 指定 IP,由核心 DNS 直接返回,不修改系统 hosts 文件 */
 export interface HostsRecord {
   id: string;
-  domain: string; // e.g. example.com(精确匹配,与系统 hosts 语义一致)
+  domain: string; // example.com 精确匹配，*.example.com 匹配该域及任意层级子域
   ip: string; // IPv4 或 IPv6
   enabled: boolean;
   remark?: string;
@@ -179,6 +179,7 @@ export interface WebDAVConfig {
 export interface AppSettings {
   // General
   theme: 'system' | 'light' | 'dark';
+  appearance?: import('./appearance').Appearance;
   language: 'zh-CN' | 'en-US';
   startOnBoot: boolean;
   startMinimized: boolean;
@@ -193,7 +194,6 @@ export interface AppSettings {
   inboundPass?: string;
   systemProxyEnabled: boolean;
   systemProxyBypassLan: boolean;
-  customBypassList?: string;
   
   // TUN Mode
   tunEnabled: boolean;
@@ -243,7 +243,16 @@ interface TrafficCounters {
   totalDownload: number; // bytes
 }
 
+/** Local outlet selected by the core, aggregated without destination information. */
+export interface OutletTraffic extends TrafficCounters {
+  tag: string;
+  active: number;
+  matched: boolean;
+  final: boolean;
+}
+
 export interface ApplicationTraffic extends TrafficCounters {
+  paths?: OutletTraffic[];
   name: string;
   recentDownload: number; // bytes in the last minute
   recentUpload: number;
@@ -255,6 +264,12 @@ export interface TrafficStats extends TrafficCounters {
   activeConnections: number;
   applications?: ApplicationTraffic[];
   applicationStatus?: 'sampling' | 'ready' | 'disabled' | 'unavailable' | 'unsupported';
+}
+
+export const LOG_WINDOW = 1000;
+export interface LogBatch {
+  reset: boolean;
+  entries: LogEntry[];
 }
 
 export interface LogEntry {
@@ -294,6 +309,13 @@ export interface BackupData {
     theme: string;
   };
   webdav?: Partial<WebDAVConfig>;
+}
+
+export interface ApplicationIdentity {
+  process: string;
+  label: string;
+  paths: string[];
+  icon?: string;
 }
 
 export interface InstalledAppInfo {
@@ -482,3 +504,7 @@ export interface BackupImportResult {
   };
 }
 
+export type QuickImportResult =
+  | { state: 'error'; message: string }
+  | { state: 'done'; message: string; counts: BackupImportResult['importedCounts'];
+      duplicate: number; skipped: number; subscriptions: string[]; notes: string[] };

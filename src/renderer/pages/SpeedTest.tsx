@@ -1,3 +1,4 @@
+import { Segment } from '../components/Segment';
 import React, { useState, useEffect, useRef } from 'react';
 import {Zap,
   Play,
@@ -369,10 +370,10 @@ export const SpeedTest: React.FC<SpeedTestProps> = ({
           <div>
             <h3 className="font-bold text-sm text-slate-900 dark:text-slate-100 flex items-center space-x-2">
               <Zap className="w-4 h-4 text-blue-500" />
-              <span>网络测速中心 (Speed Test Engine)</span>
+              <span>节点测速</span>
             </h3>
             <p className="text-xs text-slate-400 mt-0.5">
-              测试节点的真实 TCP 握手延迟、HTTP URL 响应及带宽吞吐能力
+              对比连接延迟和下载速度，选择合适的出口。
             </p>
           </div>
 
@@ -395,45 +396,24 @@ export const SpeedTest: React.FC<SpeedTestProps> = ({
                 }`}
               >
                 <Play className="w-4 h-4 fill-current" />
-                <span>开始全面测试</span>
+                <span>开始测速</span>
               </button>
             )}
           </div>
         </div>
 
-        {/* Mode Selector */}
-        <div className="flex items-center space-x-2 pt-2 border-t border-slate-100 dark:border-slate-800">
-          <span className="text-xs font-medium text-slate-500 dark:text-slate-400 mr-2">
-            测试类型:
-          </span>
-          {[
-            { id: 'ping', label: 'TCP Ping 握手' },
-            { id: 'latency', label: 'HTTP 延迟' },
-            { id: 'download', label: '下载测速' },
-            { id: 'full', label: '综合完整基准测试' },
-          ].map((t) => (
-            <button
-              key={t.id}
-              onClick={() => setTestMode(t.id as any)}
-              disabled={coreOff && t.id !== 'ping'}
-              title={coreOff && t.id !== 'ping' ? '代理核心未运行,该测试类型需经核心代理链路' : undefined}
-              className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${
-                testMode === t.id
-                  ? 'bg-blue-600 text-white shadow-sm'
-                  : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
-              } ${coreOff && t.id !== 'ping' ? 'opacity-50 cursor-not-allowed' : ''}`}
-            >
-              {t.label}
-            </button>
-          ))}
-        </div>
+        <Segment value={testMode} aria-label="测速类型">
+          {([['ping','TCP 延迟'],['latency','HTTP 延迟'],['download','下载速度'],['full','综合测速']] as const)
+            .map(([id,label]) => <button key={id} aria-pressed={testMode===id} onClick={()=>setTestMode(id)}
+              disabled={isRunning || (coreOff && id!=='ping')}>{label}</button>)}
+        </Segment>
 
         {/* 核心未运行提示:HTTP/带宽测试依赖核心代理链路 */}
         {coreOff && (
           <div className="flex items-start space-x-2 p-3 rounded-xl bg-amber-500/10 border border-amber-500/25 text-[11px] text-amber-600 dark:text-amber-400 leading-relaxed">
             <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
             <span>
-              代理核心未运行:HTTP 延迟与带宽吞吐需经核心代理链路测得,当前仅「TCP Ping 握手」可测。请先在首页连接代理,再做完整测速。
+              当前可测 TCP 延迟。连接代理后可以测 HTTP 延迟和下载速度。
             </span>
           </div>
         )}
@@ -457,38 +437,18 @@ export const SpeedTest: React.FC<SpeedTestProps> = ({
             共 {filteredRows.length} 个节点
           </span>
 
-          <div className="flex items-center p-0.5 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs">
-            <button
-              onClick={() => handleToggleView('cards')}
-              className={`p-1.5 rounded-lg transition-colors flex items-center space-x-1 ${
-                viewMode === 'cards'
-                  ? 'bg-white dark:bg-slate-900 text-blue-600 dark:text-blue-400 shadow-sm'
-                  : 'text-slate-500 hover:text-slate-900 dark:hover:text-slate-200'
-              }`}
-              title="卡片视图"
-            >
-              <LayoutGrid className="w-3.5 h-3.5" />
-              <span className="text-[11px] font-medium hidden sm:inline">卡片</span>
-            </button>
-            <button
-              onClick={() => handleToggleView('table')}
-              className={`p-1.5 rounded-lg transition-colors flex items-center space-x-1 ${
-                viewMode === 'table'
-                  ? 'bg-white dark:bg-slate-900 text-blue-600 dark:text-blue-400 shadow-sm'
-                  : 'text-slate-500 hover:text-slate-900 dark:hover:text-slate-200'
-              }`}
-              title="表格视图"
-            >
-              <List className="w-3.5 h-3.5" />
-              <span className="text-[11px] font-medium hidden sm:inline">列表</span>
-            </button>
-          </div>
+          <Segment value={viewMode} aria-label="结果展示">
+            <button aria-pressed={viewMode==='cards'} onClick={()=>handleToggleView('cards')}>
+              <LayoutGrid size={14}/>卡片</button>
+            <button aria-pressed={viewMode==='table'} onClick={()=>handleToggleView('table')}>
+              <List size={14}/>列表</button>
+          </Segment>
         </div>
       </div>
 
       {/* 3. Results Container: Cards or Table */}
       {viewMode === 'cards' ? (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+        <div key="grid" className="bw-page-enter grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
           {filteredRows.map((row) => {
             const isSelected = row.node.id === activeNodeId;
             const region = detectRegion(row.node.name, row.node.server);
@@ -648,7 +608,7 @@ export const SpeedTest: React.FC<SpeedTestProps> = ({
         </div>
       ) : (
         /* Table View */
-        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800/80 shadow-sm overflow-hidden">
+        <div key="table" className="bw-page-enter bw-card overflow-hidden">
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
               <thead className="bg-slate-50/70 dark:bg-slate-800/50 border-b border-slate-200/80 dark:border-slate-800/80 text-slate-500 font-medium">

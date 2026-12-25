@@ -22,6 +22,11 @@ export function useVpnSnapshot() {
     return next;
   }, []);
   useEffect(() => {
+    if (!window.electronAPI?.corporateVpn) {
+      setError('无法读取 VPN 接入');
+      setLoading(false);
+      return;
+    }
     live.current = true;
     // Subscribe before reading the initial snapshot. Keep the aggregate and
     // per-profile states together so badges, counts and buttons agree.

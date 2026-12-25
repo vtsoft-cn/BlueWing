@@ -24,6 +24,9 @@ native/vpn/bluewing-vpn-core.exe
 # 测试临时数据库
 .temp_db_*
 temp_db_*
+/src/__tests__/temp_*config.json
+/src/__tests__/stab_test_config.json
+/src/__tests__/test-owned-proxy.json
 cache.db
 
 # 手动安装到仓库目录的测试残留(勿入库)

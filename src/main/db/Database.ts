@@ -1,3 +1,4 @@
+import { defaultAppearance } from '../../types/appearance';
 import path from 'path';
 import fs from 'fs';
 import { ProxyNode, Subscription, RouteRule, AppRule, DnsConfig, AppSettings, VpnProfile } from '../../types';
@@ -77,6 +78,7 @@ export class Database {
     // Default Settings
     this.settings = {
       theme: 'system',
+      appearance: defaultAppearance(),
       language: 'zh-CN',
       startOnBoot: false,
       startMinimized: false,
@@ -88,7 +90,6 @@ export class Database {
       inboundAuth: false,
       systemProxyEnabled: true,
       systemProxyBypassLan: true,
-      customBypassList: '',
 
       tunEnabled: false,
       tunMtu: 9000,
@@ -563,6 +564,7 @@ export class Database {
   public resetSettings(): AppSettings {
     this.settings = {
       theme: 'system',
+      appearance: defaultAppearance(),
       language: 'zh-CN',
       startOnBoot: false,
       startMinimized: false,
@@ -574,7 +576,6 @@ export class Database {
       inboundAuth: false,
       systemProxyEnabled: true,
       systemProxyBypassLan: true,
-      customBypassList: '',
 
       tunEnabled: false,
       tunMtu: 9000,

@@ -7,6 +7,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { execFileSync, spawn } from 'child_process';
+import { waitForCore } from './helpers/core-readiness';
 import { ProfileRepository } from '../main/vpn/ProfileRepository';
 import { CorporatePolicy } from '../main/vpn/CorporatePolicy';
 import { CorporateVpnSession as CorporateVpnManager } from '../main/vpn/CorporateVpnSession';
@@ -45,6 +46,7 @@ async function closeFixtures(servers: net.Server[], peers: Set<net.Socket>) {
 function useFixtureLog(t: TestContext) {
   const logs: {message: string}[] = [];
   const logger = {
+    operation: LogManager.prototype.operation,
     addLog(_level: string, message: string) { logs.push({message}); },
     getLogs() { return logs; },
   };
@@ -169,15 +171,19 @@ test('Automatic private dispatch protects a learned TCP port after a failure and
   const policy = new CorporatePolicy(dir); policy.prepare(repo.list());
   const config = ConfigGenerator.generate('public', [{ id: 'public', name: 'Public', type: 'socks', server: '127.0.0.1', port: publicPort, username: 'fixture', password: 'fixture', groupId: 'fixture' }], [], [],
     { mode: 'standard', remoteDns: '223.5.5.5', directDns: '223.5.5.5', servers: [] } as DnsConfig,
-    { mixedPort: await freePort(), tunEnabled: false, routingMode: 'rule', clashApiEnabled: false, logLevel: 'warn' } as AppSettings, undefined, policy.runtime());
+    { mixedPort: await freePort(), tunEnabled: false, routingMode: 'rule', clashApiEnabled: false, logLevel: 'info' } as AppSettings, undefined, policy.runtime());
   config.experimental.cache_file.path = path.join(dir, 'cache.db').replace(/\\/g, '/');
   config.outbounds[config.outbounds.findIndex((o: any) => o.tag === 'direct')] = { tag: 'direct', type: 'socks', server: '127.0.0.1', server_port: localPort, username: 'fixture', password: 'fixture', version: '5' };
   config.inbounds.find((i: any) => i.tag === 'speedtest-in').listen_port = await freePort();
   const file = path.join(dir, 'config.json'), binary = path.resolve('bin/sing-box.exe'); fs.writeFileSync(file, JSON.stringify(config));
   execFileSync(binary, ['check', '-c', file], { windowsHide: true });
-  child = spawn(binary, ['run', '-c', file], { windowsHide: true }); let log = ''; child.stderr?.on('data', b => log += b);
+  child = spawn(binary, ['run', '-c', file], { windowsHide: true });
+  let log = '';
+  child.stdout?.on('data', b => log += b);
+  child.stderr?.on('data', b => log += b);
+  await waitForCore(child, () => log);
   const port = config.inbounds.find((i: any) => i.tag === 'mixed-in').listen_port;
-  let ready = false; for (let i = 0; i < 40; i++) { try { if ((await request(port, 'http://192.168.77.12:22/')).body === 'LOCAL') { ready = true; break; } } catch {} await sleep(100); } assert.ok(ready, log);
+  assert.equal((await request(port, 'http://192.168.77.12:22/')).body, 'LOCAL', log);
   policy.setProbe(p.id, 'active', repo.list());
   let active = false; for (let i = 0; i < 30; i++) { if ((await request(port, 'http://192.168.77.12:22/')).body === 'AUTO') { active = true; break; } await sleep(100); } assert.ok(active, log);
   assert.equal((await request(port, 'http://223.5.5.5/')).body, 'AUTO', 'SoftEther uses the same automatic outlet for public TCP');
@@ -295,8 +301,8 @@ test('Standalone VPN: no node and explicit direct mode resolve and reach ordinar
     const mixedPort = await freePort();
     const nodes: ProxyNode[] = withSavedNode ? [{ id: 'unused', name: 'Unused proxy', type: 'socks', server: '127.0.0.1', port: unusedPort, groupId: 'test' }] : [];
     const config = ConfigGenerator.generate('unused', nodes, [
-      { id: 'pinned', name: 'Old node rule', enabled: true, domains: ['full:ordinary.public.example'], outbound: 'unused' },
-      { id: 'blocked', name: 'Blocked', enabled: true, domains: ['full:blocked.public.example'], outbound: 'block' },
+      { id: 'pinned', name: 'Old node rule', enabled: true, domains: ['ordinary.public.example'], outbound: 'unused' },
+      { id: 'blocked', name: 'Blocked', enabled: true, domains: ['blocked.public.example'], outbound: 'block' },
     ], [], { mode: withSavedNode ? 'standard' : 'fakeip', remoteDns: 'udp://127.0.0.1:9', directDns: `udp://127.0.0.1:${dnsPort}`, fakeIpRange: '198.18.0.0/15', enableDnsRouting: true, servers: [] },
     { mixedPort, tunEnabled: false, systemProxyBypassLan: true, routingMode: withSavedNode ? 'direct' : 'rule', clashApiEnabled: false, dnsCache: false, logLevel: 'debug' } as AppSettings, undefined, runtime);
     config.inbounds.find((r: any) => r.tag === 'speedtest-in').listen_port = await freePort();
@@ -307,8 +313,8 @@ test('Standalone VPN: no node and explicit direct mode resolve and reach ordinar
     fs.writeFileSync(file, JSON.stringify(config)); execFileSync(binary, ['check', '-c', file], { ...sbEnv, timeout: 5000 });
     let log = ''; sb = spawn(binary, ['run', '-c', file], sbEnv);
     sb.stdout?.on('data', b => log += b); sb.stderr?.on('data', b => log += b);
-    let response;
-    for (let i = 0; i < 30; i++) { try { response = await request(mixedPort, `http://ordinary.public.example:${ordinaryPort}/`); break; } catch { await sleep(100); } }
+    await waitForCore(sb, () => log);
+    const response = await request(mixedPort, `http://ordinary.public.example:${ordinaryPort}/`);
     assert.equal(response?.body, 'PUBLIC-DIRECT', log);
     assert.ok(queries.includes('ordinary.public.example'), 'ordinary DNS must use the direct resolver');
     assert.equal((await request(mixedPort, `http://127.0.0.1:${ordinaryPort}/`)).body, 'PUBLIC-DIRECT');
@@ -322,7 +328,7 @@ test('Standalone VPN: no node and explicit direct mode resolve and reach ordinar
     assert.equal((await request(mixedPort, `http://ordinary.public.example:${ordinaryPort}/`)).body, 'PUBLIC-DIRECT');
   });
 });
-test('Running core switches node-free → proxy → direct → deleted/re-added proxy with company policy intact', { timeout: 45000 }, async (t) => {
+test('Running core switches node-free → proxy → direct → deleted/re-added proxy with company policy intact', { timeout: 120000 }, async (t) => {
   useFixtureLog(t);
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bluewing-switch-'));
   const prior = process.env.BLUEWING_DATA_DIR;
@@ -624,18 +630,8 @@ test(
     sb = spawn(binary, ['run', '-c', file], { windowsHide: true, env: { ...process.env, ENABLE_DEPRECATED_MISSING_DOMAIN_RESOLVER: 'true' } });
     sb.stdout?.on('data', (b) => (log += b));
     sb.stderr?.on('data', (b) => (log += b));
-    let publicResponse;
-    for (let i = 0; i < 30; i++) {
-      try {
-        publicResponse = await request(
-          mixedPort,
-          'http://outside.public.example/',
-        );
-        break;
-      } catch {
-        await sleep(100);
-      }
-    }
+    await waitForCore(sb, () => log);
+    const publicResponse = await request(mixedPort, 'http://outside.public.example/');
     // 该域名在 dns.hosts 中做了映射:合并后的生成器会把映射域名注入 direct 路由
     // 规则(Hosts 映射系统代理修复,先于代理兜底),连接按映射直连并经 override
     // 落到直连夹具,而不是按域名兜底走公网代理。

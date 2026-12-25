@@ -1,4 +1,7 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState } from 'react';
+import { Select } from '../components/Select';
+import { useListMotion, useSelectionMotion } from '../hooks/motion';
+import { QuickImport } from '../components/QuickImport';
 import { ModalShell } from '../components/ModalShell';
 import { Portal } from '../components/Portal';
 import { toast } from '../components/Toast';
@@ -15,7 +18,6 @@ import {Plus,
   Download,
   Copy,
   RotateCcw,
-  ChevronDown,
   Filter,
   CheckCircle2,
   Activity,} from 'lucide-react';
@@ -113,29 +115,14 @@ export const Nodes: React.FC<NodesProps> = ({
     }
   };
 
-  const [showSortDropdown, setShowSortDropdown] = useState(false);
   const [editingNode, setEditingNode] = useState<ProxyNode | null>(null);
   const [isAdding, setIsAdding] = useState(false);
   const [showImportModal, setShowImportModal] = useState(false);
-  const [importText, setImportText] = useState('');
-  const requestClose = () => { setShowImportModal(false); setImportText(''); };
+  const requestClose = () => setShowImportModal(false);
   const [isPinging, setIsPinging] = useState(false);
   const [pingingNodeIds, setPingingNodeIds] = useState<Set<string>>(new Set());
   const [copiedNodeId, setCopiedNodeId] = useState<string | null>(null);
   const [speedTestingNode, setSpeedTestingNode] = useState<ProxyNode | null>(null);
-
-  const sortDropdownRef = useRef<HTMLDivElement | null>(null);
-
-  // Close dropdown when clicking outside
-  useEffect(() => {
-    const handleClickOutside = (e: MouseEvent) => {
-      if (sortDropdownRef.current && !sortDropdownRef.current.contains(e.target as Node)) {
-        setShowSortDropdown(false);
-      }
-    };
-    document.addEventListener('mousedown', handleClickOutside);
-    return () => document.removeEventListener('mousedown', handleClickOutside);
-  }, []);
 
   // 1. Subscription Groups mapping
   // Map internal groupId to human-readable subscription names
@@ -329,31 +316,22 @@ export const Nodes: React.FC<NodesProps> = ({
     }
   };
 
-  const handleImportLinks = async () => {
-    if (!importText.trim() || !window.electronAPI) return;
-    const imported = await window.electronAPI.backup.importLinks(importText);
-    if (imported && imported.length > 0) {
-      toast.success(`成功导入 ${imported.length} 个节点`);
-      setImportText('');
-      setShowImportModal(false);
-      // 节点列表由主进程广播 nodes:changed 统一刷新
-    } else {
-      toast.error('未识别到有效的节点链接');
-    }
-  };
-
+  const cards = useListMotion<HTMLDivElement>(JSON.stringify(filteredNodes.map(n => n.id)));
+  const groups = useSelectionMotion(selectedGroup);
+  const regions = useSelectionMotion(selectedGroup + '|' + selectedRegion);
   const sortLabels = {
-    'default': '原始顺序',
-    'ping-asc': '以延迟 (升序)',
-    'ping-desc': '以延迟 (降序)',
-    'name-asc': '以名称 (A-Z)',
-    'type': '以协议排序',
-    'starred': '以收藏优先',
-    'speed-desc': '以下载速度 (快到慢)',
+    'default': '默认顺序',
+    'ping-asc': '延迟从低到高',
+    'ping-desc': '延迟从高到低',
+    'name-asc': '名称 A – Z',
+    'type': '按协议排序',
+    'starred': '收藏优先',
+    'speed-desc': '下载速度优先',
   };
 
   return (
     <div className="space-y-4">
+      <div className="bw-titlebar"><h2>节点</h2><span className="bw-node-count">{filteredNodes.length} 个节点</span></div>
       {/* 1. Header Toolbar */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white dark:bg-slate-900 p-4 rounded-2xl border border-slate-200/80 dark:border-slate-800/80 shadow-sm">
         {/* Search Input */}
@@ -363,59 +341,16 @@ export const Nodes: React.FC<NodesProps> = ({
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="搜索节点名称、服务器或协议..."
+            aria-label="搜索节点" placeholder="搜索名称、地址或协议"
             className="w-full pl-9 pr-4 py-2 rounded-xl text-xs bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:outline-none focus:border-blue-500"
           />
         </div>
 
         {/* Action Buttons */}
         <div className="flex flex-wrap items-center gap-2">
-          {/* Sort Dropdown Window */}
-          <div className="relative" ref={sortDropdownRef}>
-            <button
-              onClick={() => setShowSortDropdown(!showSortDropdown)}
-              className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-medium flex items-center space-x-1.5 hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors shadow-sm"
-              title="选择排序方式"
-            >
-              <ArrowUpDown className="w-3.5 h-3.5 text-blue-500" />
-              <span>排序: {sortLabels[sortBy]}</span>
-              <ChevronDown className={`w-3.5 h-3.5 text-slate-400 transition-transform ${showSortDropdown ? 'rotate-180' : ''}`} />
-            </button>
-
-            {/* Dropdown Menu Window */}
-            {showSortDropdown && (
-              <div className="absolute right-0 mt-2 w-48 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-xl py-1.5 z-40 text-xs space-y-0.5 fade-enter">
-                <div className="px-3 py-1.5 text-[10px] font-semibold text-slate-400 uppercase tracking-wider">
-                  选择排序方式
-                </div>
-                {[
-                  { id: 'default', label: '默认原始顺序' },
-                  { id: 'ping-asc', label: '以延迟排序 (低到高)' },
-                  { id: 'ping-desc', label: '以延迟排序 (高到低)' },
-                  { id: 'name-asc', label: '以名称排序 (A - Z)' },
-                  { id: 'type', label: '以协议类型排序' },
-                  { id: 'starred', label: '以星标收藏置顶' },
-                  { id: 'speed-desc', label: '以下载速度排序 (快到慢)' },
-                ].map((item) => (
-                  <button
-                    key={item.id}
-                    onClick={() => {
-                      setSortBy(item.id as any);
-                      setShowSortDropdown(false);
-                    }}
-                    className={`w-full text-left px-3 py-2 flex items-center justify-between hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors ${
-                      sortBy === item.id ? 'text-blue-600 dark:text-blue-400 font-semibold' : 'text-slate-700 dark:text-slate-300'
-                    }`}
-                  >
-                    <span>{item.label}</span>
-                    {sortBy === item.id && <Check className="w-3.5 h-3.5" />}
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-
-          {/* Batch Ping Button */}
+          <Select ariaLabel="选择排序方式" prefix={<ArrowUpDown size={15}/>} value={sortBy}
+            options={Object.entries(sortLabels).map(([value,label])=>({value,label}))}
+            onChange={v=>setSortBy(v as typeof sortBy)}/>
           <button
             onClick={handleBatchPing}
             disabled={isPinging}
@@ -443,7 +378,7 @@ export const Nodes: React.FC<NodesProps> = ({
             className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-medium flex items-center space-x-1.5 hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors"
           >
             <Download className="w-3.5 h-3.5 text-slate-400" />
-            <span>导入链接</span>
+            <span>导入</span>
           </button>
 
           {/* Add Node */}
@@ -469,14 +404,14 @@ export const Nodes: React.FC<NodesProps> = ({
       {/* 2. Dual-Level Filter Navigation Bar */}
       <div className="space-y-2">
         {/* Level 1: Subscription Groups Bar */}
-        <div className="flex items-center space-x-1.5 overflow-x-auto pb-1 scrollbar-none">
+        <div ref={groups} className="bw-sliding bw-filter-strip flex items-center overflow-x-auto pb-1 scrollbar-none">
           <span className="text-[11px] font-medium text-slate-400 px-1 shrink-0 flex items-center space-x-1">
             <Server className="w-3 h-3" />
-            <span>订阅分组:</span>
+            <span>订阅分组</span>
           </span>
           {subGroups.map((g) => (
             <button
-              key={g.id}
+              key={g.id} aria-pressed={selectedGroup === g.id}
               onClick={() => {
                 setSelectedGroup(g.id);
                 setSelectedRegion('all'); // reset region on group switch
@@ -499,14 +434,14 @@ export const Nodes: React.FC<NodesProps> = ({
 
         {/* Level 2: Geographic Region Filter Bar */}
         {regionTabs.length > 1 && (
-          <div className="flex items-center space-x-1.5 overflow-x-auto pb-1 scrollbar-none">
+          <div ref={regions} className="bw-sliding bw-filter-strip flex items-center overflow-x-auto pb-1 scrollbar-none">
             <span className="text-[11px] font-medium text-slate-400 px-1 shrink-0 flex items-center space-x-1">
               <Filter className="w-3 h-3" />
-              <span>地域筛选:</span>
+              <span>地域筛选</span>
             </span>
             {regionTabs.map((r) => (
               <button
-                key={r.id}
+                key={r.id} aria-pressed={selectedRegion === r.id}
                 onClick={() => setSelectedRegion(r.id)}
                 className={`px-2.5 py-1 rounded-lg text-xs font-medium whitespace-nowrap transition-all shrink-0 flex items-center space-x-1.5 ${
                   selectedRegion === r.id
@@ -525,7 +460,7 @@ export const Nodes: React.FC<NodesProps> = ({
 
       {/* 3. Node Cards Grid */}
       {filteredNodes.length > 0 ? (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+        <div ref={cards} className="relative grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
           {filteredNodes.map((node) => {
             const isSelected = !directSelected && node.id === activeNodeId;
             const hasPing = node.ping !== undefined && node.ping > 0;
@@ -709,7 +644,7 @@ export const Nodes: React.FC<NodesProps> = ({
           </h4>
           <p className="text-xs text-slate-400 max-w-sm mx-auto">
             {nodes.length === 0
-              ? '当前尚未导入任何节点，您可以前往“订阅管理”导入机场订阅，或点击下方按钮手动添加。'
+              ? '粘贴链接、选择文件或手动添加第一个节点。'
               : '当前筛选条件下没有找到节点，请尝试切换地域分组或清空搜索关键词。'}
           </p>
           <div className="pt-2 flex justify-center space-x-3">
@@ -723,7 +658,7 @@ export const Nodes: React.FC<NodesProps> = ({
               onClick={() => setShowImportModal(true)}
               className="px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-300 text-xs font-medium hover:bg-slate-100"
             >
-              从剪贴板导入链接
+              导入节点或订阅
             </button>
           </div>
         </div>
@@ -752,42 +687,13 @@ export const Nodes: React.FC<NodesProps> = ({
         />
       )}
 
-      {/* Import Links Modal */}
-      {showImportModal && (
-        <Portal>
-        <ModalShell overlayClassName="bg-black/60 z-[200]" onClose={requestClose}>
-      <div className="bg-white dark:bg-slate-900 rounded-2xl max-w-lg w-full p-5 border border-slate-200 dark:border-slate-800 shadow-2xl space-y-4">
-            <h3 className="font-bold text-sm text-slate-900 dark:text-slate-100">
-              批量导入节点链接
-            </h3>
-            <p className="text-xs text-slate-400">
-              支持直接粘贴 vless://, vmess://, trojan://, ss://, hy2://, tuic:// 等格式，一行一个。
-            </p>
-            <textarea
-              rows={6}
-              value={importText}
-              onChange={(e) => setImportText(e.target.value)}
-              placeholder="vless://...&#10;vmess://...&#10;hysteria2://..."
-              className="w-full p-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-800 dark:text-slate-100 text-xs font-mono focus:outline-none focus:border-blue-500"
-            />
-            <div className="flex items-center justify-end space-x-3 pt-2">
-              <button
-                onClick={requestClose}
-                className="px-4 py-2 rounded-lg text-xs font-medium text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
-              >
-                取消
-              </button>
-              <button
-                onClick={handleImportLinks}
-                className="px-5 py-2 rounded-lg text-xs font-medium bg-blue-600 text-white hover:bg-blue-700"
-              >
-                开始解析并导入
-              </button>
-            </div>
+      {showImportModal && <Portal>
+        <ModalShell overlayClassName="bg-black/50 z-[200]" onClose={requestClose}>{dismiss => (
+          <div className="bw-import-modal" role="dialog" aria-label="导入节点或订阅">
+            <QuickImport onClose={dismiss}/>
           </div>
-    </ModalShell>
-        </Portal>
-      )}
+        )}</ModalShell>
+      </Portal>}
 
       {/* Single Node Speed Modal */}
       {speedTestingNode && (

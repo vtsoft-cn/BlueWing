@@ -1,8 +1,8 @@
 {
   "name": "bluewing-connect",
   "productName": "BlueWing Connect",
-  "version": "1.0.0",
-  "description": "基于 sing-box 维护核心的 Windows 网络代理与 VPN 客户端",
+  "version": "1.1.0",
+  "description": "BlueWing Connect · 青翼连接，支持多 VPN 接入、代理订阅和智能分流的 Windows 客户端",
   "main": "dist/main/index.js",
   "author": {
     "name": "Garden"
@@ -11,11 +11,12 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build && tsc -p tsconfig.node.json",
-    "test": "npx tsx --import ./src/__tests__/helpers/encryption.ts --test src/__tests__/backup.test.ts src/__tests__/core.test.ts src/__tests__/storage.test.ts src/__tests__/routing.test.ts src/__tests__/protocol.test.ts src/__tests__/ui_log.test.ts src/__tests__/datadir.test.ts src/__tests__/corporate-vpn.test.ts src/__tests__/corporate-vpn-multi.test.ts src/__tests__/proxy-lifecycle.test.ts src/__tests__/vpn-edge-cases.test.ts src/__tests__/vpn.test.ts src/__tests__/network-lifecycle.test.ts src/__tests__/public-release-security.test.ts",
+    "test": "npx tsx --import ./src/__tests__/helpers/encryption.ts --test src/__tests__/appearance.test.ts src/__tests__/quick-import.test.ts src/__tests__/backup.test.ts src/__tests__/core.test.ts src/__tests__/storage.test.ts src/__tests__/routing.test.ts src/__tests__/protocol.test.ts src/__tests__/ui_log.test.ts src/__tests__/datadir.test.ts src/__tests__/corporate-vpn.test.ts src/__tests__/corporate-vpn-multi.test.ts src/__tests__/proxy-lifecycle.test.ts src/__tests__/vpn-edge-cases.test.ts src/__tests__/vpn.test.ts src/__tests__/network-lifecycle.test.ts src/__tests__/public-release-security.test.ts",
     "test:vpn": "npx tsx --import ./src/__tests__/helpers/encryption.ts --test src/__tests__/corporate-vpn.test.ts src/__tests__/corporate-vpn-multi.test.ts",
     "test:vpn:integration": "npx tsx --import ./src/__tests__/helpers/encryption.ts --test src/__tests__/corporate-vpn.integration.test.ts src/__tests__/corporate-vpn-multi.integration.test.ts src/__tests__/corporate-vpn-dns.integration.test.ts",
     "test:vpn:watch": "node scripts/vpn-watch-lab.cjs",
     "test:vpn:ui": "node scripts/vpn-access-ui-smoke.cjs",
+    "test:desktop:ui": "node scripts/desktop-ui-smoke.cjs",
     "test:routing:ui": "node scripts/routing-ui-smoke.cjs",
     "test:routing:recovery": "node scripts/pool-recovery-smoke.cjs",
     "test:vpn:state-ui": "node scripts/vpn-state-ui-smoke.cjs",

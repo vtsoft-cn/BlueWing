@@ -12,7 +12,7 @@ const page=path.join(root,'dist/renderer/index.html'),preload=path.join(root,'di
 let win;const ipc=guardedIpc(ipcMain,()=>win,()=>pathToFileURL(page).href);
 const values={'nodes:getAll':[],'nodes:getActiveId':'','subs:getAll':[],'routing:getRules':[],'routing:getAppRules':[],
   'dns:get':{mode:'standard',servers:[],hosts:[]},'settings:get':{theme:'dark',mixedPort:2080,routingMode:'direct',webdav:{},tunEnabled:false},
-  'core:getState':'stopped','core:getVersion':'fixture','evpn:getProfiles':[],'evpn:getState':null,
+  'core:getState':'stopped','core:getRuleHealth':[],'core:getVersion':'fixture','evpn:getProfiles':[],'evpn:getState':null,
   'settings:credentialStatus':{mode:'normal',lockedRecords:0,lockedSettings:[],pendingChanges:false,message:''},
   'vpn:snapshot':{profiles:[],state:{state:'idle',generation:0},states:{},encryptionAvailable:true,passwordSaved:{}}};
 for(const [channel,value]of Object.entries(values))ipc.handle(channel,()=>value);
@@ -31,7 +31,7 @@ app.whenReady().then(async()=>{
   const errors=[];win.webContents.on('console-message',event=>{if(event.level==='error')errors.push(event.message);});
   const js=code=>win.webContents.executeJavaScript(code);
   await win.loadFile(page);
-  let loaded=false;for(let i=0;i<100;i++){loaded=await js('document.body.innerText.includes("启动直连分流")');if(loaded)break;await sleep(40);}
+  let loaded=false;for(let i=0;i<100;i++){loaded=await js('document.querySelector(".bw-power")?.getAttribute("aria-label")==="启动直连分流"');if(loaded)break;await sleep(40);}
   assert.ok(loaded,'Production renderer failed to load: '+errors.join(' | '));
   assert.deepEqual(errors,[]);
   assert.equal(await js('typeof window.require'),'undefined');

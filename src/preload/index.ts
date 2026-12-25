@@ -1,6 +1,6 @@
 import { contextBridge, ipcRenderer } from 'electron';
-import type { RuleHealth } from '../types';
-import { ProxyNode, Subscription, RouteRule, AppRule, DnsConfig, AppSettings, LogEntry, LatencyResult, TrafficStats, VpnProfile as EngineVpnProfile, VpnRuntimeInfo } from '../types';
+import type { RuleHealth, QuickImportResult, ApplicationIdentity } from '../types';
+import { ProxyNode, Subscription, RouteRule, AppRule, DnsConfig, AppSettings, LogBatch, LatencyResult, TrafficStats, VpnProfile as EngineVpnProfile, VpnRuntimeInfo } from '../types';
 import { CorporateVpnAPI, VpnProfile, VpnState } from '../types/corporateVpn';
 
 export const api = {
@@ -16,6 +16,8 @@ export const api = {
     clearCredentials: (id: string) => ipcRenderer.invoke('vpn:clearCredentials', id),
     savePassword: (id: string, password: string, remember: boolean) => ipcRenderer.invoke('vpn:savePassword', id, password, remember),
     apply: () => ipcRenderer.invoke('vpn:apply'),
+    listHttp: (id: string) => ipcRenderer.invoke('vpn:listHttp', id),
+    readHttp: (id: string, name: string) => ipcRenderer.invoke('vpn:readHttp', id, name),
     openDiagnostics: (id: string) => ipcRenderer.invoke('vpn:openDiagnostics', id),
     clearDiagnostics: (id: string) => ipcRenderer.invoke('vpn:clearDiagnostics', id),
     clearDiscoveredTargets: (id: string) => ipcRenderer.invoke('vpn:clearDiscoveredTargets', id),
@@ -53,11 +55,6 @@ export const api = {
       const sub = (_: any, state: string) => callback(state);
       ipcRenderer.on('core:stateChange', sub);
       return () => ipcRenderer.removeListener('core:stateChange', sub);
-    },
-    onLog: (callback: (log: LogEntry) => void) => {
-      const sub = (_: any, log: any) => callback(log);
-      ipcRenderer.on('log:added', sub);
-      return () => ipcRenderer.removeListener('log:added', sub);
     },
     onTraffic: (callback: (traffic: TrafficStats) => void) => {
       const sub = (_: unknown, t: TrafficStats) => callback(t);
@@ -102,7 +99,8 @@ export const api = {
   // Subscriptions
   subscriptions: {
     getAll: (): Promise<Subscription[]> => ipcRenderer.invoke('subs:getAll'),
-    save: (subs: Subscription[]) => ipcRenderer.invoke('subs:save', subs),
+    upsert: (sub: Pick<Subscription, 'name'|'url'|'autoUpdate'|'updateIntervalHours'> & { id?: string }):
+      Promise<{id: string; refresh: boolean}> => ipcRenderer.invoke('subs:upsert', sub),
     delete: (id: string) => ipcRenderer.invoke('subs:delete', id),
     update: (id: string) => ipcRenderer.invoke('subs:update', id),
     // 订阅更新(含后台自动更新)状态变化后刷新 UI
@@ -119,7 +117,9 @@ export const api = {
     saveRules: (rules: RouteRule[]) => ipcRenderer.invoke('routing:saveRules', rules),
     getAppRules: (): Promise<AppRule[]> => ipcRenderer.invoke('routing:getAppRules'),
     saveAppRules: (rules: AppRule[]) => ipcRenderer.invoke('routing:saveAppRules', rules),
+    chooseApp: (): Promise<string | undefined> => ipcRenderer.invoke('routing:chooseApp'),
     getRunningApps: () => ipcRenderer.invoke('routing:getRunningApps'),
+    identifyApps: (names: string[]): Promise<ApplicationIdentity[]> => ipcRenderer.invoke('routing:identifyApps', names),
     /** 更新分流规则集数据(.srs)到用户数据目录,返回成功/失败清单与核心连接状态 */
     updateRuleSets: (): Promise<{ updated: string[]; failed: string[]; coreRunning: boolean }> =>
       ipcRenderer.invoke('rules:updateRuleSets'),
@@ -154,15 +154,10 @@ export const api = {
 
   // Logs
   logs: {
-    getAll: (): Promise<LogEntry[]> => ipcRenderer.invoke('log:getAll'),
+    read: (after?: string): Promise<LogBatch> => ipcRenderer.invoke('log:read', after),
     clear: (): Promise<void> => ipcRenderer.invoke('log:clear'),
-    exportLogs: (): Promise<{ success: boolean; filePath?: string; error?: string }> =>
-      ipcRenderer.invoke('log:export'),
-    onLogAdded: (callback: (log: LogEntry) => void) => {
-      const sub = (_: any, log: any) => callback(log);
-      ipcRenderer.on('log:added', sub);
-      return () => ipcRenderer.removeListener('log:added', sub);
-    },
+    exportLogs: (ids?: string[]): Promise<{ success: boolean; filePath?: string; error?: string }> =>
+      ipcRenderer.invoke('log:export', ids),
   },
 
   // Speed test
@@ -184,6 +179,9 @@ export const api = {
 
   // Backup & Restore
   backup: {
+    quickImport: (text: string): Promise<QuickImportResult> =>
+      ipcRenderer.invoke('backup:quickImport', text),
+    saveFile: (kind: 'transfer' | 'local'): Promise<boolean> => ipcRenderer.invoke('backup:saveFile', kind),
     exportData: (categories?: any, passphrase?: string): Promise<string> => ipcRenderer.invoke('backup:export', categories, passphrase),
     exportAndroid: (categories?: any): Promise<string> => ipcRenderer.invoke('backup:exportAndroid', categories),
     previewImport: (content: string, categories?: any, passphrase?: string): Promise<any> =>

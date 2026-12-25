@@ -1,0 +1,26 @@
+.bw-http { height:min(740px,90vh); width:min(1040px,94vw); display:grid; grid-template-rows:auto minmax(0,1fr) auto; overflow:hidden; color:var(--bw-ink); font-size:13px; box-shadow:0 24px 80px #040b2740; }
+.bw-http header,.bw-http-actions,.bw-http aside button span { display:flex; align-items:center; justify-content:space-between; gap:12px; }
+.bw-http header { padding:14px 20px; border-bottom:1px solid var(--bw-line); }
+.bw-http header select { margin-right:auto; max-width:300px; padding:7px; background:var(--bw-base); border-radius:8px; }
+.bw-http-grid { min-height:0; display:grid; grid-template-columns:clamp(210px,26%,280px) minmax(0,1fr); }
+.bw-http aside { padding:10px; overflow:auto; border-right:1px solid var(--bw-line); }
+.bw-http aside .bw-search { width:100%; margin-bottom:8px; padding-block:8px; }
+.bw-http aside button { width:100%; display:grid; gap:5px; text-align:left; padding:12px; border-radius:10px; overflow-wrap:anywhere; font-size:12px; }
+.bw-http aside button[aria-pressed=true],.bw-http aside button:hover { background:var(--bw-tint); color:var(--bw-accent); }
+.bw-http small,.bw-http p,.bw-http footer { font-size:12px; color:var(--bw-muted); }
+.bw-http footer { padding:12px 18px; border-top:1px solid var(--bw-line); }
+.bw-http-content { display:flex; flex-direction:column; min-width:0; padding:18px 20px; min-height:0; gap:12px; }
+.bw-http-url { font-family:Consolas,monospace; user-select:text; overflow-wrap:anywhere; max-height:65px; overflow:auto; }
+.bw-http-url b { color:var(--bw-accent); }
+.bw-http-raw { flex:1; border:1px solid var(--bw-line); background:var(--bw-base); border-radius:10px; padding:14px; font-size:13px; overflow:auto; user-select:text; }
+.bw-http-raw pre { white-space:pre-wrap; overflow-wrap:anywhere; line-height:1.65; user-select:text; tab-size:2; font-family:Consolas,monospace; }
+.bw-http-raw pre + b { display:block; margin-top:20px; }
+.bw-http-raw b { color:var(--bw-muted); }
+
+.bw-http-pages {
+  position: sticky; top: -14px; background: var(--bw-base); display: flex; flex-wrap: wrap;
+  align-items: center; gap: 10px; padding: 9px 0; color: var(--bw-muted); font-size: 12px; user-select: none;
+}
+.bw-http-pages span:first-child { margin-right: auto; }
+.bw-http-pages button { color: var(--bw-accent); }
+.bw-http-pages button:disabled { opacity: .5; }

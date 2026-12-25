@@ -38,7 +38,7 @@ export function BackupUnlockDialog({ filename, onUnlock, onCancel }: BackupUnloc
   };
 
   return <Portal>
-    <ModalShell onClose={close} overlayClassName="bg-slate-950/45">
+    <ModalShell busy={busy} onClose={close} overlayClassName="bg-slate-950/45">
       <form onSubmit={submit} role="dialog" aria-modal="true" aria-labelledby="unlock-title"
         onKeyDown={e => { if (e.key === 'Escape') { e.preventDefault(); close(); } }}
         className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl dark:border-slate-700 dark:bg-slate-900">

@@ -29,11 +29,11 @@ function patchTemplates() {
   const contents = new Map();
   const patches = [
     {
-      name: '在干净模板中安装目录页 PRE/SHOW/LEAVE 钩子',
+      name: '安装目录页 PRE/SHOW/LEAVE 钩子',
       file: 'assistedInstaller.nsh',
-      find:
-        '    !insertmacro skipPageIfUpdated\n' +
-        '    !insertmacro MUI_PAGE_DIRECTORY',
+      // A cached installation may already contain just the LEAVE hook.
+      // Replace the entire known block so all three callbacks run exactly once.
+      find: /^    !insertmacro skipPageIfUpdated\n(?:    !define MUI_PAGE_CUSTOMFUNCTION_LEAVE bbRejectRootDir\n)?    !insertmacro MUI_PAGE_DIRECTORY$/m,
       replace:
         '    !define MUI_PAGE_CUSTOMFUNCTION_PRE bbDirPre\n' +
         '    !define MUI_PAGE_CUSTOMFUNCTION_SHOW bbDirShow\n' +
@@ -70,7 +70,7 @@ function patchTemplates() {
       console.log(`[dist-wrapper] 模板补丁已就位:${p.name}`);
       continue;
     }
-    if (!src.includes(p.find)) {
+    if (typeof p.find === 'string' ? !src.includes(p.find) : !p.find.test(src)) {
       throw new Error(`[dist-wrapper] 模板补丁锚点未找到(electron-builder 版本可能已更新,请复核):${p.name}`);
     }
     src = src.replace(p.find, p.replace);

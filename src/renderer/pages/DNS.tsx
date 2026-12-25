@@ -1,370 +1,136 @@
 import React, { useState } from 'react';
-import {Check, Zap, Save, Plus, Trash2, FileCode2} from 'lucide-react';
-import { DnsConfig, HostsRecord } from '../../types';
-import { isValidDomain, isValidIpLiteral } from '../../utils/ip';
-import { FieldLabel } from '../components/ui';
+import { ArrowRight, Globe2, Plus, Search, Trash2 } from 'lucide-react';
+import type { DnsConfig, HostsRecord } from '../../types';
+import { hostName, isHostName, matchingRecords, validateRecord } from '../../utils/hostMappings';
+import { addressPattern } from '../../utils/sitePatterns';
+import { parseDnsAddress } from '../../utils/dnsAddress';
+import { Row, SettingField, Toggle } from '../components/Preferences';
+import { Segment } from '../components/Segment';
+import { useListMotion } from '../hooks/motion';
+import './dns.css';
 
-const DNS_PRESETS = [
-  { name: '阿里', primary: '223.5.5.5', secondary: '223.6.6.6' },
-  { name: '腾讯', primary: '119.29.29.29', secondary: '119.28.28.28' },
-  { name: 'Google', primary: '8.8.8.8', secondary: '8.8.4.4' },
-  { name: 'Cloudflare', primary: '1.1.1.1', secondary: '1.0.0.1' },
-];
-
-interface DNSProps {
-  dns: DnsConfig;
-  onSaveDns: (dns: DnsConfig) => void;
+type Props = { dns:DnsConfig; onSaveDns:(value:DnsConfig)=>Promise<boolean> };
+function validateServer(input:string) {
+  try { parseDnsAddress(input); } catch (error) { return (error as Error).message; }
+}
+function validateRange(input:string) {
+  try {
+    const result=addressPattern(input);
+    if (result.kind==='network' && !input.includes(':') && input.includes('/') &&
+        Number(input.split('/')[1])>0 && Number(input.split('/')[1])<=30) return;
+  } catch { /* Inline feedback below. */ }
+  return '请填写 IPv4 网段，例如 198.18.0.0/15';
+}
+function Lookup({rows}:{rows:HostsRecord[]}) {
+  const [name,setName]=useState('');
+  const [result,setResult]=useState('');
+  const [busy,setBusy]=useState(false);
+  const matches=matchingRecords(rows,name);
+  async function lookup(event:React.FormEvent) {
+    event.preventDefault();
+    if (busy || matches.length) return;
+    const host=hostName(name);
+    if (!isHostName(name)) { setResult('请填写具体域名'); return; }
+    setBusy(true);
+    setResult('');
+    try {
+      const res=await window.electronAPI.dns.testResolve(host);
+      const addresses=res.allIps?.join('、') || res.ip;
+      setResult(res.success ? host + ' → ' + addresses + ' · ' + res.latency + ' ms' : res.error || '未返回解析结果');
+    } catch (e) { setResult((e as Error).message); }
+    finally { setBusy(false); }
+  }
+  return <section className="bw-card">
+    <h3>解析测试</h3>
+    <p>输入完整域名即可预览映射。未匹配时，可查询本机 DNS。企业 VPN 下发的解析规则优先。</p>
+    <form className="bw-dns-form" onSubmit={lookup}>
+      <label className="bw-search"><Globe2 size={16}/>
+        <input aria-label="测试域名" spellCheck={false} placeholder="api.example.com" value={name} disabled={busy}
+          onChange={e=>{setName(e.target.value);setResult('');}}/>
+      </label>
+      {!matches.length && <button className="bw-button" disabled={!name.trim() || busy}><Search size={15}/>{busy?'正在查询':'查询本机'}</button>}
+    </form>
+    {matches.length ? <p className="bw-dns-match" role="status">
+      <strong>匹配 {matches[0].domain}</strong> → {matches.map(r=>r.ip).join('、')}
+    </p> : result && <p role="status">{result}</p>}
+  </section>;
 }
 
-export const DNS: React.FC<DNSProps> = ({ dns, onSaveDns }) => {
-  const [formData, setFormData] = useState<DnsConfig>({ ...dns, hosts: Array.isArray(dns.hosts) ? dns.hosts : [] });
-  const [testDomain, setTestDomain] = useState('www.google.com');
-  const [testResult, setTestResult] = useState<string | null>(null);
-  const [isTesting, setIsTesting] = useState(false);
-  const [savedSuccess, setSavedSuccess] = useState(false);
-  const [hostsError, setHostsError] = useState<string | null>(null);
-  // hosts 为可选字段,统一收敛为确定性数组供渲染与编辑使用
-  const hostsList = formData.hosts || [];
-
-  const handleSave = (e: React.FormEvent) => {
+export function DNS({dns,onSaveDns}:Props) {
+  const [domain,setDomain]=useState('');
+  const [ip,setIp]=useState('');
+  const [error,setError]=useState('');
+  const [adding,setAdding]=useState(false);
+  const rows=dns.hosts ?? [];
+  const list=useListMotion<HTMLDivElement>(JSON.stringify(rows.map(r=>r.id)));
+  const apply=(change:Partial<DnsConfig>)=>onSaveDns({...dns,...change});
+  const replace=(next:HostsRecord)=>{
+    const issue=validateRecord(next,rows);
+    setError(issue || '');
+    if (!issue || !next.enabled) void apply({hosts:rows.map(r=>r.id===next.id?
+      {...next,domain:hostName(next.domain),ip:next.ip.trim()}:r)});
+  };
+  async function add(e:React.FormEvent) {
     e.preventDefault();
-    // Hosts 行校验:启用的行必须有合法域名与 IP,且同域名同记录类型不允许重复
-    const seen = new Set<string>();
-    for (const h of hostsList) {
-      if (!h.enabled) continue;
-      const domain = h.domain.trim().toLowerCase().replace(/\.$/, '');
-      const ip = h.ip.trim();
-      if (!domain && !ip) continue; // 两格都空的启用行视为未填写,忽略
-      if (!domain || !isValidDomain(domain)) {
-        setHostsError(`域名格式无效: "${domain || '(空)'}"`);
-        return;
-      }
-      if (!isValidIpLiteral(ip)) {
-        setHostsError(`IP 格式无效: "${ip || '(空)'}" (域名 ${domain})`);
-        return;
-      }
-      const key = `${domain}|${ip.includes(':') ? 'AAAA' : 'A'}`;
-      if (seen.has(key)) {
-        setHostsError(`重复映射: ${domain} -> ${ip}`);
-        return;
-      }
-      seen.add(key);
-    }
-    setHostsError(null);
-    onSaveDns(formData);
-    setSavedSuccess(true);
-    setTimeout(() => setSavedSuccess(false), 2000);
-  };
-
-  // ---- 应用内 Hosts 映射 ----
-  const addHostsRow = () => {
-    const record: HostsRecord = {
-      id: `hosts-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-      domain: '',
-      ip: '',
-      enabled: true,
-    };
-    setFormData({ ...formData, hosts: [...hostsList, record] });
-  };
-
-  const updateHostsRow = (id: string, patch: Partial<HostsRecord>) => {
-    setFormData({
-      ...formData,
-      hosts: hostsList.map((h) => (h.id === id ? { ...h, ...patch } : h)),
-    });
-  };
-
-  const removeHostsRow = (id: string) => {
-    setFormData({ ...formData, hosts: hostsList.filter((h) => h.id !== id) });
-  };
-
-  const handleTestDns = async () => {
-    if (!testDomain || !testDomain.trim()) return;
-    setIsTesting(true);
-    setTestResult(null);
+    if (adding) return;
+    const next={id:crypto.randomUUID(),domain,ip:ip.trim(),enabled:true};
+    const issue=validateRecord(next,rows);
+    if (issue) { setError(issue); return; }
+    setAdding(true); setError('');
     try {
-      if (window.electronAPI?.dns?.testResolve) {
-        const res = await window.electronAPI.dns.testResolve(testDomain.trim());
-        if (res.success) {
-          setTestResult(`解析成功: ${testDomain} -> ${res.ip} (延迟: ${res.latency}ms)`);
-        } else {
-          setTestResult(`解析失败: ${res.error || '无法解析该域名'}`);
-        }
-      } else {
-        setTestResult('DNS 测试接口未就绪');
-      }
-    } catch (e: any) {
-      setTestResult(`解析失败: ${e.message || '网络异常'}`);
-    } finally {
-      setIsTesting(false);
-    }
-  };
-
-  return (
-    <div className="space-y-4">
-      <form onSubmit={handleSave} className="space-y-4">
-        {/* 1. Header & DNS Mode */}
-        <div className="bg-white dark:bg-slate-900 p-5 rounded-2xl border border-slate-200/80 dark:border-slate-800/80 shadow-sm space-y-4">
-          <div>
-            <h3 className="font-bold text-sm text-slate-900 dark:text-slate-100">
-              DNS 服务架构配置
-            </h3>
-            <p className="text-xs text-slate-400">
-              配置安全防污染 DNS 解析服务，支持 DoH、DoT 及 FakeIP 虚拟池
-            </p>
-          </div>
-
-          <div className="grid grid-cols-2 gap-4">
-            <div
-              onClick={() => setFormData({ ...formData, mode: 'standard' })}
-              className={`p-4 rounded-xl border cursor-pointer transition-all ${
-                formData.mode === 'standard'
-                  ? 'border-blue-600 bg-blue-50/50 dark:bg-blue-900/20 text-blue-600 dark:text-blue-400 shadow-sm'
-                  : 'border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800/60 text-slate-600 dark:text-slate-400'
-              }`}
-            >
-              <div className="font-bold text-xs">标准真实 IP 模式 (Standard)</div>
-              <div className="text-[11px] opacity-80 mt-1">
-                远程安全 DNS 解析出真实 IP，连接时无需虚拟映射
-              </div>
-            </div>
-
-            <div
-              onClick={() => setFormData({ ...formData, mode: 'fakeip' })}
-              className={`p-4 rounded-xl border cursor-pointer transition-all ${
-                formData.mode === 'fakeip'
-                  ? 'border-blue-600 bg-blue-50/50 dark:bg-blue-900/20 text-blue-600 dark:text-blue-400 shadow-sm'
-                  : 'border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800/60 text-slate-600 dark:text-slate-400'
-              }`}
-            >
-              <div className="font-bold text-xs">FakeIP 增强模式 (推荐)</div>
-              <div className="text-[11px] opacity-80 mt-1">
-                为域名瞬时分配 FakeIP，省去本地 DNS 往返延迟，极速首包建连
-              </div>
-            </div>
-          </div>
+      if (await apply({hosts:[{...next,domain:hostName(domain)},...rows]})) { setDomain(''); setIp(''); }
+    } finally { setAdding(false); }
+  }
+  return <div className="bw-dns">
+    <div className="bw-titlebar"><div><h2>DNS</h2><p>管理域名解析方式和本机地址映射。企业域名优先使用 VPN 下发的解析规则。</p></div></div>
+    <div className="bw-preferences">
+      <section className="bw-card">
+        <Row name="解析模式" help={dns.mode==='fakeip'?'用虚拟 IP 保留请求的域名信息':'返回域名对应的真实 IP 地址'}>
+          <Segment value={dns.mode} aria-label="解析模式">
+            {([['standard','标准'],['fakeip','FakeIP']] as const).map(([mode,label])=>
+              <button key={mode} aria-pressed={dns.mode===mode} onClick={()=>mode!==dns.mode && apply({mode})}>{label}</button>)}
+          </Segment>
+        </Row>
+        {dns.mode==='fakeip' && <Row name="虚拟地址池" help="避免与本地网段和公司网段重叠">
+          <SettingField name="虚拟地址池" value={dns.fakeIpRange} validate={validateRange} commit={fakeIpRange=>apply({fakeIpRange})}/>
+        </Row>}
+        <Row name="代理 DNS" help="通过所选代理节点发送请求">
+          <SettingField name="代理 DNS" value={dns.remoteDns} validate={validateServer} commit={remoteDns=>apply({remoteDns})}/>
+        </Row>
+        <Row name="直连 DNS" help="支持 IP、DoH、DoT、DoQ 或 local">
+          <SettingField name="直连 DNS" value={dns.directDns} validate={validateServer} commit={directDns=>apply({directDns})}/>
+        </Row>
+        <Toggle name="国内域名使用直连 DNS" help="在规则分流模式下，国内常用域名优先在本地解析"
+          checked={dns.enableDnsRouting!==false} update={enableDnsRouting=>apply({enableDnsRouting})}/>
+      </section>
+      <section className="bw-card">
+        <h3>地址映射 <span>Hosts</span></h3>
+        <p><strong>*.example.com</strong> 匹配主域及所有子域。精确域名优先，其次匹配最具体的通配符。</p>
+        <form className="bw-dns-form" onSubmit={add}>
+          <label className="bw-search"><input aria-label="映射域名" required placeholder="*.example.com 或具体域名" spellCheck={false}
+            value={domain} onChange={e=>{setDomain(e.target.value); setError('');}}/></label>
+          <ArrowRight size={15}/>
+          <label className="bw-search"><input aria-label="映射 IP" required placeholder="IPv4 或 IPv6 地址" spellCheck={false}
+            value={ip} onChange={e=>{setIp(e.target.value); setError('');}}/></label>
+          <button className="bw-primary" disabled={adding || !ip.trim() || !domain.trim()}><Plus size={15}/>添加</button>
+        </form>
+        {error && <p role="alert">{error}</p>}
+        <div className="bw-hosts" ref={list}>
+          {rows.map(row=><div key={row.id} className="bw-host">
+            <button role="switch" type="button" aria-label={'启用映射 '+row.domain} aria-checked={row.enabled}
+              onClick={()=>replace({...row,enabled:!row.enabled})}><i className="bw-switch"/></button>
+            <SettingField name={'域名 '+row.domain} value={row.domain}
+              validate={value=>validateRecord({...row,domain:value},rows)}
+              commit={value=>replace({...row,domain:value})}/>
+            <ArrowRight size={15}/>
+            <SettingField name={'IP '+row.domain} value={row.ip}
+              validate={ip=>validateRecord({...row,ip},rows)} commit={ip=>replace({...row,ip})}/>
+            <button className="bw-rule-button" aria-label={'删除映射 '+row.domain}
+              onClick={()=>{setError('');void apply({hosts:rows.filter(r=>r!==row)});}}><Trash2 size={15}/></button>
+          </div>)}
         </div>
-
-        {/* 2. DNS Servers */}
-        <div className="bg-white dark:bg-slate-900 p-5 rounded-2xl border border-slate-200/80 dark:border-slate-800/80 shadow-sm space-y-4 text-xs">
-          <h4 className="font-bold text-sm text-slate-900 dark:text-slate-100">
-            上游 DNS 服务器
-          </h4>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <FieldLabel>
-                远程代理 DNS (Remote DNS - 走节点代理)
-              </FieldLabel>
-              <input
-                type="text"
-                required
-                value={formData.remoteDns}
-                onChange={(e) => setFormData({ ...formData, remoteDns: e.target.value })}
-                placeholder="https://1.1.1.1/dns-query"
-                className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 font-mono focus:outline-none focus:border-blue-500"
-              />
-              <span className="text-[10px] text-slate-400 mt-1 block">
-                常用: https://1.1.1.1/dns-query, https://dns.google/dns-query
-              </span>
-            </div>
-
-            <div>
-              <FieldLabel>
-                国内直连 DNS (Direct DNS - 直连国内)
-              </FieldLabel>
-              <input
-                type="text"
-                required
-                value={formData.directDns}
-                onChange={(e) => setFormData({ ...formData, directDns: e.target.value })}
-                placeholder="223.5.5.5"
-                className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 font-mono focus:outline-none focus:border-blue-500"
-              />
-              <span className="text-[10px] text-slate-400 mt-1 block">
-                常用: 223.5.5.5 (阿里), 119.29.29.29 (腾讯)
-              </span>
-            </div>
-          </div>
-
-          {formData.mode === 'fakeip' && (
-            <div className="pt-2">
-              <FieldLabel>
-                FakeIP 虚拟网段 (IPv4 CIDR)
-              </FieldLabel>
-              <input
-                type="text"
-                value={formData.fakeIpRange}
-                onChange={(e) => setFormData({ ...formData, fakeIpRange: e.target.value })}
-                placeholder="198.18.0.0/15"
-                className="w-full sm:w-1/2 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 font-mono focus:outline-none"
-              />
-            </div>
-          )}
-
-          <div className="flex items-center justify-between pt-2">
-            <div>
-              <div className="font-semibold text-slate-800 dark:text-slate-200">
-                开启智能 DNS 分流
-              </div>
-              <div className="text-[11px] text-slate-400">
-                自动匹配国内常用域名直连国内 DNS，防止 CDN 识别减速
-              </div>
-            </div>
-            <input
-              type="checkbox"
-              checked={formData.enableDnsRouting}
-              onChange={(e) =>
-                setFormData({ ...formData, enableDnsRouting: e.target.checked })
-              }
-              className="w-4 h-4 rounded text-blue-600 focus:ring-0"
-            />
-          </div>
-        </div>
-
-        {/* 2.5 应用内 Hosts 映射 */}
-        <div className="bg-white dark:bg-slate-900 p-5 rounded-2xl border border-slate-200/80 dark:border-slate-800/80 shadow-sm space-y-4 text-xs">
-          <div>
-            <h4 className="font-bold text-sm text-slate-900 dark:text-slate-100 flex items-center space-x-1.5">
-              <FileCode2 className="w-4 h-4 text-blue-500" />
-              <span>自定义域名解析 (应用内 Hosts)</span>
-            </h4>
-            <p className="text-xs text-slate-400 mt-1">
-              指定域名直接解析到指定 IP,仅在本应用内核心生效,
-              <span className="text-slate-500 dark:text-slate-300">完全不修改系统 hosts 文件</span>;
-              域名为精确匹配(与系统 hosts 语义一致),保存后核心运行期间立即生效。
-            </p>
-          </div>
-
-          {hostsList.length === 0 ? (
-            <div className="p-4 rounded-xl border border-dashed border-slate-200 dark:border-slate-700 text-[11px] text-slate-400 text-center">
-              暂无映射记录,点击下方按钮添加一条域名 → IP 映射
-            </div>
-          ) : (
-            <div className="space-y-2">
-              <div className="hidden sm:grid grid-cols-[auto_1fr_1fr_auto] gap-2 px-1 text-[10px] font-medium text-slate-400 uppercase tracking-wide">
-                <span className="w-8 text-center">启用</span>
-                <span>域名 (精确匹配)</span>
-                <span>目标 IP (IPv4 / IPv6)</span>
-                <span className="w-8 text-center">操作</span>
-              </div>
-              {hostsList.map((h) => (
-                <div
-                  key={h.id}
-                  className="grid grid-cols-[auto_1fr_auto] sm:grid-cols-[auto_1fr_1fr_auto] gap-2 items-center"
-                >
-                  <input
-                    type="checkbox"
-                    checked={h.enabled}
-                    onChange={(e) => updateHostsRow(h.id, { enabled: e.target.checked })}
-                    className="w-4 h-4 mx-auto rounded text-blue-600 focus:ring-0"
-                  />
-                  <input
-                    type="text"
-                    value={h.domain}
-                    onChange={(e) => updateHostsRow(h.id, { domain: e.target.value })}
-                    placeholder="example.com"
-                    spellCheck={false}
-                    className={`w-full px-3 py-2 rounded-xl border bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 font-mono focus:outline-none focus:border-blue-500 ${
-                      h.enabled && h.domain && !isValidDomain(h.domain)
-                        ? 'border-red-400 dark:border-red-500/60'
-                        : 'border-slate-200 dark:border-slate-700'
-                    }`}
-                  />
-                  <input
-                    type="text"
-                    value={h.ip}
-                    onChange={(e) => updateHostsRow(h.id, { ip: e.target.value })}
-                    placeholder="10.0.0.5 或 fd00::5"
-                    spellCheck={false}
-                    className={`w-full px-3 py-2 rounded-xl border bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 font-mono focus:outline-none focus:border-blue-500 ${
-                      h.enabled && h.ip && !isValidIpLiteral(h.ip)
-                        ? 'border-red-400 dark:border-red-500/60'
-                        : 'border-slate-200 dark:border-slate-700'
-                    }`}
-                  />
-                  <button
-                    type="button"
-                    onClick={() => removeHostsRow(h.id)}
-                    className="w-8 h-8 mx-auto rounded-lg flex items-center justify-center text-slate-400 hover:text-red-500 hover:bg-red-500/10 transition-colors"
-                    title="删除此映射"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
-                </div>
-              ))}
-            </div>
-          )}
-
-          {hostsError && (
-            <div className="p-3 rounded-xl bg-red-500/10 border border-red-500/30 text-red-600 dark:text-red-400 text-[11px]">
-              {hostsError}
-            </div>
-          )}
-
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <button
-              type="button"
-              onClick={addHostsRow}
-              className="px-4 py-2 rounded-xl border border-dashed border-slate-300 dark:border-slate-600 hover:border-blue-500 hover:text-blue-600 dark:hover:text-blue-400 text-slate-600 dark:text-slate-400 font-medium flex items-center space-x-1.5 transition-colors"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              <span>添加映射</span>
-            </button>
-            <p className="text-[10px] text-slate-400 max-w-md">
-              生效范围: 经核心解析的域名(直连流量、TUN 劫持与系统代理下的本机解析);
-              走代理节点出流的域名由远端节点解析,不经过本地映射。
-            </p>
-          </div>
-        </div>
-
-        {/* 保存栏 */}
-        <div className="bg-white dark:bg-slate-900 p-4 px-5 rounded-2xl border border-slate-200/80 dark:border-slate-800/80 shadow-sm flex flex-wrap items-center justify-end gap-3">
-          {savedSuccess && (
-            <span className="text-xs text-emerald-500 font-medium flex items-center space-x-1">
-              <Check className="w-3.5 h-3.5" />
-              <span>保存成功</span>
-            </span>
-          )}
-          <button
-            type="submit"
-            className="px-5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 dark:bg-blue-500 dark:hover:bg-blue-400 text-white text-xs font-medium flex items-center space-x-1.5 shadow-sm shadow-blue-500/25 whitespace-nowrap"
-          >
-            <Save className="w-4 h-4" />
-            <span>保存 DNS 配置</span>
-          </button>
-        </div>
-      </form>
-
-      {/* 3. DNS Lookup Test Tool */}
-      <div className="bg-white dark:bg-slate-900 p-5 rounded-2xl border border-slate-200/80 dark:border-slate-800/80 shadow-sm space-y-3">
-        <h4 className="font-bold text-sm text-slate-900 dark:text-slate-100">
-          DNS 解析与连通性测试工具
-        </h4>
-        <div className="flex space-x-2">
-          <input
-            type="text"
-            value={testDomain}
-            onChange={(e) => setTestDomain(e.target.value)}
-            placeholder="输入域名，例如: www.google.com"
-            className="flex-1 min-w-0 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 text-xs font-mono focus:outline-none"
-          />
-          <button
-            onClick={handleTestDns}
-            disabled={isTesting}
-            className="px-5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 text-xs font-medium flex items-center space-x-1.5 transition-colors whitespace-nowrap flex-shrink-0"
-          >
-            <Zap className={`w-3.5 h-3.5 ${isTesting ? 'animate-spin' : ''}`} />
-            <span>{isTesting ? '测试中...' : '测试解析'}</span>
-          </button>
-        </div>
-
-        {testResult && (
-          <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 text-xs font-mono text-slate-700 dark:text-slate-300">
-            {testResult}
-          </div>
-        )}
-      </div>
+      </section>
+      <Lookup rows={rows}/>
     </div>
-  );
-};
+  </div>;
+}

@@ -78,12 +78,14 @@ const ev = async (expr) => (await send('Runtime.evaluate', { expression: expr, r
   })()`);
   console.log('X 坐标与 elementFromPoint:', JSON.stringify(rect));
   if (rect) {
-    // 策略:蒙版点击禁止关闭 → 点击蒙版后弹窗必须仍在
+    // 点击蒙版取消，重新打开后再验证关闭按钮
     await send('Input.dispatchMouseEvent', { type: 'mousePressed', x: 30, y: 400, button: 'left', clickCount: 1 });
     await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: 30, y: 400, button: 'left', clickCount: 1 });
     await sleep(500);
     const afterMask = await ev(`!![...document.querySelectorAll('h3')].find(h=>h.textContent.includes('手动添加代理节点'))`);
-    console.log('坐标点击蒙版后弹窗仍在(策略要求 true):', afterMask);
+    if (afterMask) throw new Error('点击蒙版后弹窗未关闭');
+    await ev(`[...document.querySelectorAll('button')].find(b=>b.textContent.includes('添加节点')||b.textContent.includes('手动添加'))?.click()`);
+    await sleep(600);
     // 坐标级真实点击 X → 必须关闭
     await send('Input.dispatchMouseEvent', { type: 'mousePressed', x: Math.round(rect.x), y: Math.round(rect.y), button: 'left', clickCount: 1 });
     await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: Math.round(rect.x), y: Math.round(rect.y), button: 'left', clickCount: 1 });

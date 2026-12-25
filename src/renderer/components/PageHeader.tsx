@@ -5,12 +5,13 @@ interface PageHeaderProps {
   coreState: string;
   activeNodeName?: string;
   latency?: number;
+  notice?: React.ReactNode;
 }
 
 /** 页头:左侧连接状态(原侧边栏底部状态卡),右侧窗口最小化/关闭。
  *  拖动窗口:Chromium 缺陷使 app-region 在内容区滚动后失效(electron#40610),
  *  故页头为 no-drag + pointer 事件走主进程 IPC 拖动,滚动后依然可靠。 */
-export const PageHeader: React.FC<PageHeaderProps> = ({ coreState, activeNodeName, latency }) => {
+export const PageHeader: React.FC<PageHeaderProps> = ({ coreState, activeNodeName, latency, notice }) => {
   const isConnected = coreState === 'running';
   // 发起拖动的指针 id:多指场景下只有发起那只抬起才结束拖动;null 表示未在拖动
   const dragPointerRef = useRef<number | null>(null);
@@ -43,11 +44,11 @@ export const PageHeader: React.FC<PageHeaderProps> = ({ coreState, activeNodeNam
       onPointerUp={endDrag}
       onPointerCancel={endDrag}
       onLostPointerCapture={endDrag}
-      className="no-drag h-9 w-full flex items-center justify-between pl-3 pr-1.5 border-b border-slate-200/80 dark:border-slate-800/80 bg-white/85 dark:bg-slate-900/85 select-none z-50 flex-shrink-0"
+      className="bw-window no-drag w-full flex items-center justify-between pr-1.5 select-none z-50 flex-shrink-0"
     >
-      {/* 连接状态 */}
-      <div className="flex items-center gap-2 text-xs min-w-0">
+      {notice ?? <div className="flex items-center gap-2 text-xs min-w-0">
         <span
+          data-core-status={coreState}
           className={`w-2 h-2 rounded-full flex-shrink-0 ${
             isConnected
               ? 'bg-emerald-500 shadow-sm shadow-emerald-500/50'
@@ -55,7 +56,7 @@ export const PageHeader: React.FC<PageHeaderProps> = ({ coreState, activeNodeNam
           }`}
         />
         <span className="font-medium text-slate-700 dark:text-slate-300 flex-shrink-0">
-          {isConnected ? '已连接' : '已断开'}
+          {isConnected ? '已连接' : coreState === 'starting' ? '正在连接' : coreState === 'stopping' ? '正在断开' : '已断开'}
         </span>
         <span className="text-slate-500 dark:text-slate-400 truncate">
           {activeNodeName || '未选择节点'}
@@ -65,7 +66,7 @@ export const PageHeader: React.FC<PageHeaderProps> = ({ coreState, activeNodeNam
             {latency} ms
           </span>
         )}
-      </div>
+      </div>}
 
       {/* 窗口控制 */}
       <div className="flex items-center gap-0.5 flex-shrink-0">

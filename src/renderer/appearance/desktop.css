@@ -1,0 +1,195 @@
+/* Desktop illustrations are drawn at the size of their actual viewport. */
+.bw-scene[data-fluid]:not([data-art=matrix]) .bw-landscape {
+  inset:0; height:100%; width:100%; aspect-ratio:auto; transform:none;
+}
+:is(.bw-gateway-main,.bw-preview) .bw-scene[data-fluid]:not([data-art=matrix]) {
+  mask-image:linear-gradient(90deg,transparent 7%,#0001 30%,#000 51%);
+}
+.bw-preview .bw-scene[data-fluid]:not([data-art=matrix]) {
+  mask-image:linear-gradient(90deg,transparent 17%,#0001 36%,#000 55%);
+}
+.bw-gateway-main .bw-connection-details {gap:6px 8px;}
+.bw-gateway-main .bw-connection-details span:last-child {flex-basis:100%;}
+.bw-gateway-main .bw-connection-details span:nth-last-child(2)::after {display:none;}
+.bw-preview {border:1px solid var(--bw-line);isolation:isolate;}
+.bw-sample-rail {
+  z-index:1;position:relative;display:grid;height:100%;align-content:center;gap:7px;justify-items:center;
+  width:11%;max-width:62px;min-width:40px;border-right:1px solid var(--bw-line);background:var(--bw-card);
+}
+.bw-sample-rail svg {width:15px;height:15px;color:var(--bw-muted);}
+.bw-sample-rail svg:first-child {
+  box-sizing:content-box;padding:5px 7px;color:var(--bw-accent);
+  background:var(--bw-tint);border-radius:min(var(--bw-control),8px);
+}
+.bw-peek {margin:0 auto 0 15px;}
+.bw-preview .bw-power-face {margin-right:7%;height:clamp(54px,5.3vw,72px);}
+.bw-peek small {font-size:11px;}
+.bw-presets-heading {display:flex;align-items:center;justify-content:space-between;gap:6px;margin-block:15px 12px;}
+.bw-collection .bw-presets-heading h3 {margin:0;gap:8px;}
+.bw-presets-heading > span {color:var(--bw-muted);font-size:12px;}
+.bw-collection {min-width:0;}
+.bw-presets {transition:opacity .2s, translate .24s var(--bw-glide);}
+@starting-style { .bw-presets {opacity:.55;translate:0 5px;} }
+.bw-presets button {min-width:0;position:relative;}
+.bw-workspace main:has(.bw-theme-page) {padding-bottom:10px;}
+.bw-studio .bw-preview-thumb {width:100%;aspect-ratio:1.5;max-height:clamp(66px,calc(26vh - 128px),135px);}
+.bw-studio .bw-preview-thumb i {inset:4px auto auto 4px;box-shadow:0 1px 5px #101d3530;}
+.bw-studio .bw-swatch-name {
+  justify-content:space-between;gap:2px;padding:1px 6px 0;height:29px;font-size:clamp(12px,1.02vw,14px);
+}
+.bw-swatch-pair {display:flex;align-items:center;}
+.bw-swatch-pair i {display:block;flex:none;width:10px;height:10px;box-shadow:0 0 0 1px var(--bw-card);}
+.bw-swatch-pair i+i {margin-left:-2px;}
+.bw-preset-stage {
+  position:absolute;inset:0;display:block;pointer-events:none;isolation:isolate;
+}
+.bw-preset-stage .bw-control-layer {
+  --bust:min(90cqw,128cqh);
+  --diameter:min(28cqw,47cqh);
+}
+.bw-preset-stage .bw-control-layer:not([data-headset]) .bw-control-point .bw-power-face[data-embedded] {
+  width:calc(var(--unit) * var(--print,68));
+}
+.bw-preset-stage .bw-landmark {width:calc(var(--unit) * 80);}
+.bw-preset-stage .bw-control-layer:is([data-setting=minimal],:not([data-setting])) .bw-control-point {
+  right:50%;width:min(42cqw,72cqh);
+}
+.bw-save-note {color:var(--bw-muted);font-size:12px;margin-top:12px;}
+.bw-theme-tools {min-width:0;}
+/* Keep the preview and save action in view while a long control pane scrolls.
+   Narrow windows stack both sections and use the single page scrollbar. */
+@media(min-width:941px) {
+  .bw-workspace main[data-page=appearance] .bw-content {
+    height:100%;display:grid;grid-template-rows:auto minmax(0,1fr);
+  }
+  .bw-studio {height:100%;grid-template-rows:minmax(0,1fr);}
+  .bw-studio .bw-collection {max-height:100%;overflow:auto;overscroll-behavior:contain;}
+  .bw-studio .bw-theme-tools {max-height:100%;display:flex;flex-direction:column;}
+  .bw-theme-tools > :is(.bw-custom-head,.bw-save-note,.bw-primary,.bw-save-theme) {flex-shrink:0;}
+  .bw-theme-tools > :is(.bw-basic-look,.bw-theme-details) {
+    min-height:0;overflow:auto;overscroll-behavior:contain;scroll-padding:6px;
+    margin-inline:-5px -10px;padding-inline:5px 10px;
+  }
+}
+.bw-theme-tools .bw-custom-head {margin-bottom:3px;}
+.bw-theme-tools .bw-basic-look .bw-option {min-height:63px;padding-block:11px;}
+.bw-icon-choices {border-bottom:1px solid var(--bw-line);padding:5px 0 14px;}
+.bw-icon-samples {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:7px;margin-top:3px;}
+.bw-icon-samples button {
+  display:grid;gap:5px;place-items:center;padding:9px 2px 7px;font-size:12px;
+  color:var(--bw-muted);border:1px solid var(--bw-line);border-radius:var(--bw-control);
+}
+.bw-icon-samples button span {display:flex;gap:8px;align-items:center;color:var(--bw-icon);}
+.bw-icon-samples button:hover {background:var(--bw-base);color:var(--bw-ink);}
+.bw-icon-samples button[aria-pressed=true] {color:var(--bw-accent);background:var(--bw-tint);border-color:currentColor;}
+.bw-symbol-list button {padding:4px 0;}
+.bw-symbol-list .bw-power-face[data-mini=true] {height:38px;}
+@media(min-width:941px) and (max-height:840px) {
+  .bw-studio .bw-collection {padding:15px;}
+  .bw-studio .bw-preview {height:clamp(128px,20vh,165px);}
+  .bw-studio .bw-preview-thumb {max-height:clamp(54px,calc(26vh - 118px),98px);}
+  .bw-studio .bw-presets {gap:8px;}
+  .bw-studio .bw-swatch-name {height:26px;}
+  .bw-presets-heading {margin-block:11px 10px;}
+}
+@media(min-width:941px) and (max-height:790px) {
+  .bw-studio .bw-theme-tools {padding:14px;}
+  .bw-connection-studio .bw-design-label {min-height:30px;}
+  .bw-connection-studio .bw-symbol-list button {padding-block:3px;}
+  .bw-connection-studio .bw-option {padding:6px 0;min-height:46px;}
+}
+@media(min-width:941px) and (max-height:740px) {
+  .bw-studio .bw-collection,.bw-studio .bw-theme-tools {padding:12px;}
+  .bw-studio .bw-preview {height:clamp(108px,19.5vh,138px);}
+  .bw-studio .bw-presets {gap:7px;}
+  .bw-presets-heading {margin-block:9px;}
+  .bw-studio .bw-swatch-name {height:23px;}
+  .bw-theme-tools .bw-basic-look .bw-option {min-height:49px;padding-block:6px;}
+  .bw-theme-tools .bw-basic-look .bw-intensity {min-height:42px;}
+  .bw-theme-tools .bw-basic-look .bw-icon-samples button {padding-block:6px;gap:3px;}
+  .bw-theme-tools .bw-basic-look .bw-colors > :is(button,label) {height:36px;}
+  .bw-theme-tools .bw-basic-look .bw-option small {margin-top:1px;}
+  .bw-theme-tools .bw-icon-choices {padding-block:3px 10px;}
+  .bw-connection-studio .bw-symbol-list button {padding-block:2px;gap:0;}
+  .bw-connection-studio .bw-symbol-list .bw-power-face[data-mini=true] {height:27px;}
+  .bw-connection-studio .bw-emblem-states button {padding-block:3px;}
+  .bw-connection-studio .bw-emblem-states button .bw-power-face {height:42px;}
+  .bw-connection-studio .bw-symbol-list + .bw-design-label {margin-top:3px;}
+  .bw-theme-tools .bw-theme-details .bw-option {min-height:42px;padding-block:5px;}
+  .bw-theme-tools .bw-wells {padding-block:7px;gap:3px;}
+  .bw-theme-tools .bw-wells label {min-height:30px;}
+  .bw-connection-studio .bw-design-label {min-height:27px;}
+  .bw-theme-tools .bw-symbol-list {row-gap:2px;}
+  .bw-theme-tools .bw-save-note {margin-top:7px;}
+  .bw-theme-tools > .bw-primary {margin-top:8px;}
+}
+@media(max-width:1180px) {
+  .bw-studio .bw-swatch-name {justify-content:center;}
+  .bw-swatch-pair {display:none;}
+  .bw-peek strong {font-size:19px;}
+}
+@media(max-width:940px) {
+  .bw-studio .bw-preview-thumb {max-height:none;}
+}
+
+/* A preset or an independent choice changes the stroke treatment, never
+   application logos, spinner state, charts or the connection emblem. */
+[data-icons=line] {--bw-stroke:1.65;--bw-cap:round;--bw-join:round;--bw-ink-fill:none;--bw-pair:currentColor;}
+[data-icons=duo] {--bw-stroke:2;--bw-cap:round;--bw-join:round;--bw-ink-fill:none;--bw-pair:var(--bw-highlight);}
+[data-icons=soft] {
+  --bw-stroke:2.05;--bw-cap:round;--bw-join:round;
+  --bw-ink-fill:color-mix(in srgb,currentColor 27%,transparent);--bw-pair:currentColor;
+}
+[data-icons=square] {--bw-stroke:2.2;--bw-cap:square;--bw-join:miter;--bw-ink-fill:none;--bw-pair:currentColor;}
+html[data-icons] svg.lucide:not(.animate-spin,.bw-power-face svg) {
+  stroke-linecap:var(--bw-cap);stroke-linejoin:var(--bw-join);
+}
+html[data-icons] :is(.bw-nav-list,.bw-tool-tile,.bw-icon-samples,.bw-sample-rail,.bw-head-actions,.bw-button,.bw-about-links,.bw-kind,.bw-company-footer,.bw-segment,.bw-link,.bw-modal-title,.bw-node-row,.bw-search,.bw-rule-button) svg.lucide:not(.animate-spin) {
+  stroke-width:var(--bw-stroke);
+}
+html[data-icons] .bw-nav-list button[aria-current] > svg.lucide {stroke-width:calc(var(--bw-stroke) + .22);}
+html[data-icons] svg.lucide:not(.animate-spin,.bw-power-face svg) > :is(circle,rect,polygon,path[d$=z],path[d$=Z]):not([fill]) { fill:var(--bw-ink-fill); }
+html[data-icons][data-scene] :is(.bw-nav-list button,.bw-icon-samples button,.bw-sample-rail,.bw-tool-tile,.bw-kind,.bw-head-actions button,.bw-about-links button,.bw-button,.bw-search,.bw-link) svg.lucide:not(.animate-spin) > :nth-child(even) {stroke:var(--bw-pair);}
+/* The sample buttons can override the page's current icon style. */
+:is(html[data-icons=square] :is(.bw-nav-list,.bw-tool-tile,.bw-sample-rail,.bw-kind),.bw-icon-samples [data-icons=square]) svg.lucide rect {rx:0;ry:0;}
+:is(html[data-icons=soft] :is(.bw-nav-list,.bw-tool-tile,.bw-sample-rail,.bw-kind),.bw-icon-samples [data-icons=soft]) svg.lucide rect {rx:3;ry:3;}
+:is(html[data-icons=square] :is(.bw-nav-list,.bw-sample-rail),.bw-icon-samples [data-icons=square]) svg.lucide-house path:first-child {d:path("M9 21V12H15V21");}
+:is(html[data-icons=square] :is(.bw-nav-list,.bw-sample-rail),.bw-icon-samples [data-icons=square]) svg.lucide-house path:last-child {d:path("M3 10L12 2L21 10V21H3Z");}
+html[data-icons=duo] .bw-nav-list button > svg {color:color-mix(in srgb,var(--bw-icon) 80%,var(--bw-muted));}
+html[data-icons=duo] .bw-nav-list button:is([aria-current],:hover) > svg {color:var(--bw-icon);}
+html[data-icons=soft] .bw-tool-tile {background:color-mix(in srgb,currentColor 12%,var(--bw-card));}
+html[data-icons] .bw-sidebar button svg {width:18px;height:18px;flex:none;}
+html[data-icons] .bw-icon-samples svg {width:20px;height:20px;}
+
+/* Echo the artwork in the rail, surfaces, selection and plotted data. */
+html[data-scene=aero] {
+  --rail:linear-gradient(170deg,var(--bw-card) 32%,color-mix(in srgb,var(--bw-edge) 14%,var(--bw-card)));
+  --canvas:linear-gradient(155deg,var(--wash),transparent 46%),radial-gradient(ellipse at 98% 110%,var(--wash2),transparent 60%);
+  --sheet:linear-gradient(152deg,var(--wash),transparent 33%);
+  --art:radial-gradient(ellipse at 100% 100%,var(--wash2),transparent 80%),linear-gradient(156deg,transparent 58%,var(--detail) 58.5%,transparent 59%);
+  --grid-dash:5 4;
+}
+html[data-scene=aero] .bw-nav-marker::after {clip-path:polygon(0 0,100% 50%,0 100%,27% 50%);width:9px;height:9px;border-radius:0;}
+html[data-scene=aero] .bw-primary {box-shadow:0 3px 9px color-mix(in srgb,var(--bw-accent) 17%,transparent);}
+html[data-scene=aero] .bw-tool-tile {border-radius:50%;}
+html[data-scene=abyss] {
+  --sheet:radial-gradient(ellipse at 84% -45%,color-mix(in srgb,var(--bw-icon) 11%,transparent),transparent 65%);
+  --canvas:radial-gradient(ellipse at 40% 0,var(--wash),transparent 59%),radial-gradient(ellipse at 88% 100%,var(--wash2),transparent 46%);
+  --rail:linear-gradient(var(--bw-card),color-mix(in srgb,var(--bw-card) 54%,var(--bw-base)));
+  --art:repeating-radial-gradient(ellipse 110% 51% at 0 110%,transparent 0 12px,var(--detail) 13px,transparent 14px 20px);
+  --rail-radius:25px;--tag-radius:18px;
+}
+html[data-scene=abyss] .bw-nav-marker::after {box-shadow:0 0 0 4px var(--wash),0 0 9px currentColor;}
+html[data-scene=abyss] :is(.bw-primary,.bw-button,.bw-tool-tile){border-radius:23px;}
+html[data-scene=abyss] .bw-chart-plot path[fill=none] {filter:drop-shadow(0 2px 4px var(--detail));}
+html[data-scene=vinyl] {
+  --canvas:radial-gradient(ellipse at 11% 0,var(--wash),transparent 70%);
+  --rail:linear-gradient(164deg,var(--bw-card) 10%,var(--bw-base));
+  --sheet:linear-gradient(139deg,var(--wash),transparent 48%);
+  --art:repeating-radial-gradient(circle at 6% 52%,transparent 0 4px,var(--bw-line) 4.5px,transparent 5.5px 8px);
+  --grid-dash:3 6;
+}
+html[data-scene=vinyl] .bw-nav-marker::after {box-shadow:0 0 0 2px var(--bw-card),0 0 0 3px var(--bw-icon);}
+html[data-scene=vinyl] .bw-tool-tile {border-radius:50%;box-shadow:inset 0 0 0 1px var(--detail);}
+html[data-scene=vinyl] .bw-titlebar h2 {letter-spacing:.05em;}
+html[data-scene=vinyl] .bw-leaders li button i {height:4px;}

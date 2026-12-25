@@ -1,0 +1,70 @@
+/* Matrix adds an instrument-style treatment to the standard workspace.
+ * All controls keep their positions, focus indicators and hit areas. */
+.bw-scene[data-art=matrix] { --scene-image:#050c20; }
+.bw-scene[data-art=matrix] .bw-landscape,
+.bw-gateway-main .bw-scene[data-art=matrix] .bw-landscape {
+  inset:0; height:100%; width:100%; aspect-ratio:auto; transform:none;
+}
+.bw-gateway-main .bw-scene[data-art=matrix], .bw-preview .bw-scene[data-art=matrix] {
+  mask-image:linear-gradient(90deg,transparent,#0001 33%,#000 49%);
+}
+html[data-scene=matrix] {
+  --bw-radius:12px;
+  --trace:color-mix(in srgb,var(--bw-accent) 36%,var(--bw-line));
+  --tech-glow:color-mix(in srgb,var(--bw-accent) 16%,transparent);
+}
+html[data-scene=matrix].dark .bw-workspace {
+  background:
+    radial-gradient(ellipse at 52% 0,#17398738,transparent 52%),
+    radial-gradient(ellipse at 100% 68%,#4b2a9529,transparent 52%),
+    radial-gradient(circle,#609eff16 .75px,transparent .95px) 0 0/18px 18px,
+    var(--bw-base);
+}
+html[data-scene=matrix].dark .bw-sidebar {
+  background:linear-gradient(170deg,#0e213f 0%,#0a152b 35%,#090f22 88%,#151835);
+  border-right-color:#2b4264;
+}
+html[data-scene=matrix] .bw-nav-marker::after {
+  width:6px;height:6px; border-radius:1px; box-shadow:0 0 8px var(--bw-accent);
+}
+html[data-scene=matrix] .bw-brand h1 span { letter-spacing:2.4px; font-size:10px; text-transform:uppercase; color:var(--bw-accent); }
+html[data-scene=matrix] .bw-titlebar h2 { letter-spacing:.045em; }
+html[data-scene=matrix] .bw-titlebar h2::after {
+  content:''; display:inline-block; width:18px; height:12px; margin-inline-start:12px; transform:skew(-22deg);
+  background:linear-gradient(90deg,var(--bw-accent) 0 18%,transparent 18% 35%,var(--trace) 35% 53%,transparent 53% 70%,var(--bw-line) 70% 88%,transparent 88%);
+}
+html[data-scene=matrix].dark .bw-card {
+  background:linear-gradient(126deg,#102443a8,transparent 48%,#28246522),var(--bw-card);
+  box-shadow:inset 0 1px 0 #a0dfff0c,0 10px 28px #000d2b26;
+}
+html[data-scene=matrix].dark .bw-card.bw-gateway {
+  border-color:var(--trace);
+  box-shadow:0 0 24px #0067d01c;
+}
+html[data-scene=matrix].dark .bw-gateway-main { background:linear-gradient(104deg,#0c2444,#09142a 41%,#101943); }
+html[data-scene=matrix].dark .bw-gateway-tools { background:linear-gradient(94deg,#091936,#151a3e); }
+html[data-scene=matrix].dark .bw-gateway .bw-outlet-details { text-shadow:0 1px 4px #030c22,0 0 8px #030c22; }
+html[data-scene=matrix] .bw-connection-details span:last-child { letter-spacing:.06em; }
+html[data-scene=matrix] .bw-connection-details span:last-child svg { color:var(--bw-accent); }
+html[data-scene=matrix] .bw-connection-details span:not(:last-child)::after { margin-left:3px; }
+html[data-scene=matrix] .bw-tool-tile { border:1px solid color-mix(in srgb,currentColor 21%,transparent); border-radius:8px; }
+html[data-scene=matrix] :is(.bw-button,.bw-primary,.bw-segment,.bw-section-tabs) { border-radius:7px; }
+html[data-scene=matrix] .bw-primary { background:linear-gradient(105deg,var(--bw-accent),color-mix(in srgb,var(--bw-accent) 72%,var(--bw-upload))); }
+html[data-scene=matrix] .bw-rates strong { font-family:'Bahnschrift','Segoe UI',sans-serif; font-weight:600; letter-spacing:.015em; }
+html[data-scene=matrix] .bw-rates button:first-child strong { color:var(--bw-accent); }
+html[data-scene=matrix] .bw-rates button:nth-child(2) strong { color:var(--bw-upload); }
+html[data-scene=matrix] .bw-chart-plot {
+  background:linear-gradient(90deg, color-mix(in srgb,var(--bw-accent) 8%,transparent) 1px, transparent 1px) 0 0/8.333% 100%;
+}
+html[data-scene=matrix].dark .bw-chart-plot svg path[stroke] { filter:drop-shadow(0 0 3px var(--tech-glow)); }
+html[data-scene=matrix] .bw-leaders li button i {
+  background-image:linear-gradient(90deg,transparent 0 75%,var(--bw-card) 76% 100%) !important;
+  background-size:6px 100% !important;
+  border-radius:1px; height:4px;
+}
+html[data-scene=matrix] .bw-quick-actions .bw-card:hover { border-color:var(--trace); box-shadow:0 0 16px var(--tech-glow); }
+html[data-scene=matrix] .bw-segment [aria-pressed=true] { text-shadow:0 0 10px var(--tech-glow); }
+html[data-scene=matrix]:not(.dark) :is(.bw-gateway-main, .bw-preview) .bw-scene {
+  mask-image:linear-gradient(90deg,transparent 20%,#000 48%);
+}
+html[data-scene=matrix]:not(.dark) .bw-gateway-main { background:linear-gradient(104deg, #f7fcff, #eafbff 38%, #ccdbf9); }

@@ -1,372 +1,115 @@
-import React, { useRef, useState } from 'react';
+import React, { useState } from 'react';
+import { AlertCircle, ChevronDown, Clock3, Pencil, Plus, RefreshCw, Rss, Trash2 } from 'lucide-react';
+import type { Subscription } from '../../types';
 import { ModalCloseX, ModalShell } from '../components/ModalShell';
 import { Portal } from '../components/Portal';
-import {Plus,
-  RefreshCw,
-  Edit2,
-  Trash2,
-  Rss,
-  Clock,
-  CheckCircle,
-  AlertCircle,
-  X,} from 'lucide-react';
-import { Subscription } from '../../types';
-import { toast } from '../components/Toast';
+import { formatBytes } from '../components/TrafficRanking';
+import { QuickImport } from '../components/QuickImport';
 import { confirmDialog } from '../components/ConfirmDialog';
-import { FieldLabel, Input } from '../components/ui';
+import { toast } from '../components/Toast';
+import './subscriptions.css';
 
-interface SubscriptionsProps {
-  subscriptions: Subscription[];
-  onSaveSubscriptions: (subs: Subscription[]) => void;
-  onRefreshNodes: () => void;
+type Draft = Pick<Subscription,'name'|'url'|'autoUpdate'|'updateIntervalHours'> & { id?:string };
+function host(url: string) {
+  try { return new URL(url).hostname; } catch { return '待填写地址'; }
+}
+const date = (time: number) => new Date(time).toLocaleDateString('zh-CN',{year:'numeric',month:'short',day:'numeric'});
+function Usage({ sub }: { sub: Subscription }) {
+  const info = sub.userInfo;
+  if (!info) return null;
+  const used = (info.upload || 0) + (info.download || 0);
+  const pct = info.total ? Math.min(100, Math.round(100 * used / info.total)) : 0;
+  const expiry = info.expire * 1000;
+  return <div className="bw-usage">
+    <div><span>已用 {formatBytes(used)}{info.total > 0 ? ' / ' + formatBytes(info.total) : ''}</span>
+      {expiry > 0 && <span className={expiry < Date.now() ? 'issue' : ''}>{date(expiry)} {expiry < Date.now() ? '已到期' : '到期'}</span>}</div>
+    {info.total > 0 && <progress value={pct} max={100} aria-label="订阅流量使用比例"/>}
+  </div>;
 }
 
-export const Subscriptions: React.FC<SubscriptionsProps> = ({
-  subscriptions,
-  onSaveSubscriptions,
-  onRefreshNodes,
-}) => {
-  const [isAdding, setIsAdding] = useState(false);
-  const requestClose = () => { setIsAdding(false); };
-  const [editingSub, setEditingSub] = useState<Subscription | null>(null);
-  const [updatingId, setUpdatingId] = useState<string | null>(null);
-  // 按钮 disabled 依赖重渲染生效,快速双击仍会并发触发两次更新并弹重复 toast,用 ref 同步挡住
-  const updatingIdRef = useRef<string | null>(null);
-
-  const [formData, setFormData] = useState({
-    name: '',
-    url: '',
-    autoUpdate: true,
-    updateIntervalHours: 24,
-  });
-
-  const handleUpdate = async (id: string) => {
-    if (!window.electronAPI) return;
-    if (updatingIdRef.current === id) return;
-    updatingIdRef.current = id;
-    setUpdatingId(id);
+export function Subscriptions({subscriptions}: {subscriptions:Subscription[]}) {
+  const [draft, edit] = useState<Draft>();
+  const [pending, setPending] = useState<string[]>([]);
+  const [saving, save] = useState(false);
+  const [error, setError] = useState('');
+  const api = window.electronAPI.subscriptions;
+  const close = () => { if (!saving) { edit(undefined); setError(''); } };
+  async function update(ids: string[]) {
+    const todo = ids.filter(id => !pending.includes(id));
+    setPending(p => p.concat(todo));
+    let count = 0;
+    for (const id of todo) {
+      try { if (await api.update(id)) count++; }
+      catch { /* The last good set of nodes stays available. */ }
+      finally { setPending(p => p.filter(i => i !== id)); }
+    }
+    if (count === todo.length) toast.success(todo.length === 1 ? '订阅已更新' : '已更新 ' + count + ' 个订阅');
+    else toast.error('部分订阅未能更新，原有节点已保留');
+  }
+  async function remove(sub:Subscription) {
+    if (await confirmDialog({ title:'删除订阅',message:'删除「' + sub.name + '」及其 ' + sub.nodeCount + ' 个节点？', danger:true })) {
+      try { if (!await api.delete(sub.id)) throw Error(); } catch { toast.error('删除失败，请重试'); }
+    }
+  }
+  async function submit(event:React.FormEvent) {
+    event.preventDefault();
+    if (saving || !draft) return;
+    let url;
     try {
-      const success = await window.electronAPI.subscriptions.update(id);
-      const all = await window.electronAPI.subscriptions.getAll();
-      onSaveSubscriptions(all);
-      if (success) {
-        onRefreshNodes();
-      } else {
-        const failedSub = all.find((s) => s.id === id);
-        toast.error(failedSub?.errorMessage ? `订阅更新失败: ${failedSub.errorMessage}` : '更新订阅失败，请检查链接是否有效');
-      }
-    } catch (e: any) {
-      toast.error(`更新订阅出错: ${e.message}`);
-    } finally {
-      updatingIdRef.current = null;
-      setUpdatingId(null);
-    }
-  };
-
-  const handleDelete = async (id: string) => {
-    if (!(await confirmDialog({ title: '删除订阅源', message: '确定要删除此订阅源吗？删除后其节点列表将被一并移除。', danger: true }))) return;
-    if (!window.electronAPI) return;
+      url = new URL(draft.url);
+      if (!['http:','https:'].includes(url.protocol) || url.username || url.password) throw Error();
+    } catch { setError('请粘贴完整的 HTTP 或 HTTPS 订阅地址。'); return; }
+    if (subscriptions.some(s => s.id !== draft.id && s.url === url.href)) { setError('此地址已添加，可直接更新。'); return; }
+    save(true);
     try {
-      await window.electronAPI.subscriptions.delete(id);
-      onSaveSubscriptions(await window.electronAPI.subscriptions.getAll());
-      // 级联删除了订阅的节点,刷新节点列表与活跃节点
-      onRefreshNodes();
-    } catch (e: any) {
-      toast.error(`删除订阅出错: ${e.message}`);
-    }
-  };
+      const res = await api.upsert({ ...draft, url:url.href });
+      setError(''); edit(undefined);
+      if (res.refresh) void update([res.id]);
+    } catch { setError('无法保存，请检查订阅是否重复。'); }
+    finally { save(false); }
+  }
 
-  const handleSaveSub = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!formData.name || !formData.url) return;
-
-    if (editingSub) {
-      const updated = subscriptions.map((s) =>
-        s.id === editingSub.id ? { ...s, ...formData } : s
-      );
-      onSaveSubscriptions(updated);
-    } else {
-      const newSub: Subscription = {
-        id: Math.random().toString(36).substring(2),
-        name: formData.name,
-        url: formData.url,
-        nodeCount: 0,
-        lastUpdate: 0,
-        autoUpdate: formData.autoUpdate,
-        updateIntervalHours: formData.updateIntervalHours,
-        status: 'idle',
-      };
-      onSaveSubscriptions([...subscriptions, newSub]);
-      setTimeout(() => {
-        handleUpdate(newSub.id);
-      }, 150);
-    }
-
-    setIsAdding(false);
-    setEditingSub(null);
-    setFormData({ name: '', url: '', autoUpdate: true, updateIntervalHours: 24 });
-  };
-
-  return (
-    <div className="space-y-4">
-      {/* Top Header */}
-      <div className="flex items-center justify-between bg-white dark:bg-slate-900 p-4 rounded-2xl border border-slate-200/80 dark:border-slate-800/80 shadow-sm">
-        <div>
-          <h3 className="font-bold text-sm text-slate-900 dark:text-slate-100">
-            订阅源管理
-          </h3>
-          <p className="text-xs text-slate-400">
-            自动获取并更新机场节点、Base64 订阅与 Sing-box 远程规则
-          </p>
-        </div>
-
-        <button
-          onClick={() => {
-            setEditingSub(null);
-            setFormData({ name: '', url: '', autoUpdate: true, updateIntervalHours: 24 });
-            setIsAdding(true);
-          }}
-          className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 dark:bg-blue-500 dark:hover:bg-blue-400 text-white text-xs font-medium flex items-center space-x-1.5 shadow-sm shadow-blue-500/25 transition-colors"
-        >
-          <Plus className="w-4 h-4" />
-          <span>添加订阅</span>
-        </button>
-      </div>
-
-      {/* Subscriptions List */}
-      {subscriptions.length > 0 ? (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {subscriptions.map((sub) => {
-            const isUpdating = updatingId === sub.id;
-            const requestClose = () => {
-    // 关闭动画经 ModalShell(useModalExit)后执行以下真实关闭
-  };
-  return (
-              <div
-                key={sub.id}
-                className="p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800/80 shadow-sm flex flex-col justify-between space-y-4"
-              >
-                <div>
-                  <div className="flex items-start justify-between">
-                    <div className="flex items-center space-x-2.5">
-                      <div className="w-9 h-9 rounded-xl bg-blue-500/10 text-blue-600 dark:text-blue-400 flex items-center justify-center font-bold">
-                        <Rss className="w-4 h-4" />
-                      </div>
-                      <div>
-                        <h4 className="font-semibold text-xs text-slate-900 dark:text-slate-100">
-                          {sub.name}
-                        </h4>
-                        <div className="flex items-center space-x-2 text-[11px] text-slate-400 mt-0.5">
-                          <span>包含 {sub.nodeCount || 0} 个节点</span>
-                          <span>·</span>
-                          <span>
-                            {sub.lastUpdate
-                              ? new Date(sub.lastUpdate).toLocaleDateString()
-                              : '从未更新'}
-                          </span>
-                        </div>
-                      </div>
-                    </div>
-
-                    {/* Status Badge */}
-                    <span
-                      className={`text-[10px] font-medium px-2 py-0.5 rounded-full flex items-center space-x-1 ${
-                        sub.status === 'success'
-                          ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
-                          : sub.status === 'error'
-                          ? 'bg-red-500/10 text-red-600'
-                          : 'bg-slate-100 dark:bg-slate-800 text-slate-500'
-                      }`}
-                    >
-                      {sub.status === 'success' ? (
-                        <>
-                          <CheckCircle className="w-2.5 h-2.5" />
-                          <span>正常</span>
-                        </>
-                      ) : sub.status === 'error' ? (
-                        <>
-                          <AlertCircle className="w-2.5 h-2.5" />
-                          <span>异常</span>
-                        </>
-                      ) : (
-                        <span>就绪</span>
-                      )}
-                    </span>
-                  </div>
-
-                  {/* URL */}
-                  <p className="text-[11px] font-mono text-slate-400 bg-slate-50 dark:bg-slate-800/40 p-2 rounded-lg mt-3 truncate">
-                    {sub.url}
-                  </p>
-
-                  {sub.status === 'error' && sub.errorMessage && (
-                    <p className="text-[11px] text-red-500 bg-red-500/10 p-2 rounded-lg mt-2 flex items-center space-x-1.5">
-                      <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-                      <span className="truncate">{sub.errorMessage}</span>
-                    </p>
-                  )}
-                </div>
-
-                {/* Footer Controls */}
-                <div className="flex items-center justify-between pt-3 border-t border-slate-100 dark:border-slate-800/60">
-                  <div className="flex items-center space-x-2 text-[11px] text-slate-400">
-                    <Clock className="w-3 h-3" />
-                    <span>
-                      {sub.autoUpdate ? `每 ${sub.updateIntervalHours} 小时自动更新` : '手动更新'}
-                    </span>
-                  </div>
-
-                  <div className="flex items-center space-x-1">
-                    <button
-                      onClick={() => handleUpdate(sub.id)}
-                      disabled={isUpdating}
-                      className={`p-1.5 rounded-lg text-slate-500 hover:text-blue-600 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors ${
-                        isUpdating ? 'opacity-50' : ''
-                      }`}
-                      title="立即更新订阅"
-                    >
-                      <RefreshCw className={`w-3.5 h-3.5 ${isUpdating ? 'animate-spin' : ''}`} />
-                    </button>
-                    <button
-                      onClick={() => {
-                        setEditingSub(sub);
-                        setFormData({
-                          name: sub.name,
-                          url: sub.url,
-                          autoUpdate: sub.autoUpdate,
-                          updateIntervalHours: sub.updateIntervalHours || 24,
-                        });
-                        setIsAdding(true);
-                      }}
-                      className="p-1.5 rounded-lg text-slate-500 hover:text-blue-600 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
-                      title="编辑订阅"
-                    >
-                      <Edit2 className="w-3.5 h-3.5" />
-                    </button>
-                    <button
-                      onClick={() => handleDelete(sub.id)}
-                      className="p-1.5 rounded-lg text-slate-500 hover:text-red-600 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
-                      title="删除订阅"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      ) : (
-        <div className="p-12 text-center rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800/80 space-y-3">
-          <div className="w-12 h-12 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-400 mx-auto flex items-center justify-center">
-            <Rss className="w-6 h-6" />
-          </div>
-          <h4 className="font-bold text-sm text-slate-800 dark:text-slate-200">
-            暂无订阅链接
-          </h4>
-          <p className="text-xs text-slate-400 max-w-sm mx-auto">
-            添加机场或服务商提供的订阅链接，青翼连接 将自动下载所有节点并定期保持最新。
-          </p>
-          <div className="pt-2">
-            <button
-              onClick={() => setIsAdding(true)}
-              className="px-4 py-2 rounded-xl bg-blue-600 text-white text-xs font-medium hover:bg-blue-700"
-            >
-              添加第一个订阅
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* Add / Edit Subscription Modal */}
-      {isAdding && (
-        <Portal>
-        <ModalShell overlayClassName="bg-black/60 z-[200]" onClose={requestClose}>
-      <div className="bg-white dark:bg-slate-900 rounded-2xl max-w-md w-full p-5 border border-slate-200 dark:border-slate-800 shadow-2xl space-y-4">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-200 dark:border-slate-800">
-              <h3 className="font-bold text-sm text-slate-900 dark:text-slate-100">
-                {editingSub ? '编辑订阅' : '添加新订阅'}
-              </h3>
-              <ModalCloseX onClick={requestClose} />
-            </div>
-
-            <form onSubmit={handleSaveSub} className="space-y-3 text-xs">
-              <div>
-                <FieldLabel>
-                  订阅名称
-                </FieldLabel>
-                <Input
-                  type="text"
-                  required
-                  value={formData.name}
-                  onChange={(e) => setFormData({ ...formData, name: e.target.value })}
-                  placeholder="例如: 主力机场订阅"
-                />
-              </div>
-
-              <div>
-                <FieldLabel>
-                  订阅链接 (URL)
-                </FieldLabel>
-                <Input
-                  type="url"
-                  required
-                  value={formData.url}
-                  onChange={(e) => setFormData({ ...formData, url: e.target.value })}
-                  placeholder="https://..."
-className="font-mono"
-                />
-              </div>
-
-              <div className="flex items-center justify-between pt-2">
-                <span className="font-medium text-slate-700 dark:text-slate-300">
-                  开启自动更新
-                </span>
-                <input
-                  type="checkbox"
-                  checked={formData.autoUpdate}
-                  onChange={(e) => setFormData({ ...formData, autoUpdate: e.target.checked })}
-                  className="w-4 h-4 rounded text-blue-600"
-                />
-              </div>
-
-              {formData.autoUpdate && (
-                <div>
-                  <FieldLabel>
-                    更新周期 (小时)
-                  </FieldLabel>
-                  <Input
-                    type="number"
-                    min={1}
-                    max={168}
-                    value={formData.updateIntervalHours}
-                    onChange={(e) =>
-                      setFormData({ ...formData, updateIntervalHours: Number(e.target.value) })
-                    }
-                  />
-                </div>
-              )}
-
-              <div className="flex items-center justify-end space-x-3 pt-3 border-t border-slate-200 dark:border-slate-800">
-                <button
-                  type="button"
-                  onClick={requestClose}
-                  className="px-4 py-2 rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
-                >
-                  取消
-                </button>
-                <button
-                  type="submit"
-                  className="px-5 py-2 rounded-lg bg-blue-600 text-white hover:bg-blue-700"
-                >
-                  保存
-                </button>
-              </div>
-            </form>
-          </div>
-    </ModalShell>
-        </Portal>
-      )}
+  return <div className="bw-subscriptions">
+    <div className="bw-sources-head">
+      <div><strong>{subscriptions.length} 个订阅</strong><span>共 {subscriptions.reduce((a,s)=>a + (s.nodeCount || 0),0)} 个节点</span></div>
+      {!!subscriptions.length && <button className="bw-button" disabled={!!pending.length}
+        onClick={() => update(subscriptions.map(s=>s.id))}><RefreshCw size={14}/>全部更新</button>}
+      <button className="bw-primary" onClick={() => edit({name:'',url:'',autoUpdate:true,updateIntervalHours:24})}><Plus size={16}/>添加订阅</button>
     </div>
-  );
-};
+    <div className="bw-source-grid">
+      {subscriptions.map(s => {
+        const updating = pending.includes(s.id) || s.status === 'updating';
+        return <article className="bw-card bw-source" key={s.id}>
+          <div className="bw-source-title">
+            <span className="bw-import-glyph"><Rss size={19}/></span>
+            <div><h3>{s.name}</h3><small>{host(s.url)} · {s.nodeCount || 0} 个节点</small></div>
+            <span data-status={s.status}>{updating ? '更新中' : s.status === 'success' ? '已同步' : s.status === 'error' ? '更新失败' : '待更新'}</span>
+          </div>
+          <Usage sub={s}/>
+          {s.status === 'error' && <p className="issue"><AlertCircle size={14}/>{s.errorMessage || '请检查订阅链接。'}</p>}
+          <div className="bw-source-bottom">
+            <div><Clock3 size={14}/><span>{s.autoUpdate ? '每 ' + s.updateIntervalHours + ' 小时' : '手动更新'}
+              <small>{s.lastUpdate ? date(s.lastUpdate) + ' 更新' : '尚未更新'}</small></span></div>
+            <button disabled={updating} aria-label="立即更新订阅" title="立即更新订阅" onClick={() => update([s.id])}><RefreshCw className={updating ? 'animate-spin' : ''} size={16}/></button>
+            <button disabled={updating} aria-label="编辑订阅" title="编辑订阅" onClick={() => edit({ id:s.id,name:s.name,url:s.url,autoUpdate:s.autoUpdate,updateIntervalHours:s.updateIntervalHours })}><Pencil size={16}/></button>
+            <button aria-label="删除订阅" title="删除订阅" onClick={() => remove(s)}><Trash2 size={16}/></button>
+          </div>
+        </article>;
+      })}
+    </div>
+    {!subscriptions.length ? <QuickImport/> : <details className="bw-card"><summary>从文件或剪贴板导入<ChevronDown size={15}/></summary><QuickImport/></details>}
+    {draft && <Portal><ModalShell busy={saving} onClose={close} overlayClassName="bg-slate-950/45">{dismiss => (
+      <form className="bw-restore bw-card bw-sub-edit" role="dialog" onSubmit={submit}>
+        <h3>{draft.id ? '编辑订阅' : '添加订阅'}<ModalCloseX onClick={dismiss}/></h3>
+        <label>订阅链接<input type="url" required spellCheck={false} autoComplete="off" autoFocus placeholder="https://"
+          value={draft.url} onChange={e=>edit({...draft,url:e.target.value})}/></label>
+        <label>名称（可选）<input placeholder="默认使用服务商域名" maxLength={128} value={draft.name} onChange={e=>edit({...draft,name:e.target.value})}/></label>
+        <label><input type="checkbox" checked={draft.autoUpdate} onChange={e=>edit({...draft,autoUpdate:e.target.checked})}/>自动更新</label>
+        {draft.autoUpdate && <label>更新间隔（小时）<input type="number" min={1} max={168} required value={draft.updateIntervalHours || ''} onChange={e=>edit({...draft,updateIntervalHours:Number(e.target.value)})}/></label>}
+        {error && <p className="error" role="alert">{error}</p>}
+        <div className="bw-import-actions"><button type="button" className="bw-button" disabled={saving} onClick={dismiss}>取消</button>
+          <button className="bw-primary" disabled={saving}>{draft.id ? '保存' : '保存并更新'}</button></div>
+      </form>
+    )}</ModalShell></Portal>}
+  </div>;
+}

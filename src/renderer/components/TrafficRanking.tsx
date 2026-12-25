@@ -1,3 +1,6 @@
+import { useListMotion } from '../hooks/motion';
+import { Segment } from './Segment';
+import { AppMark, useAppDirectory } from './AppIdentity';
 import React, { useEffect, useRef, useState } from 'react';
 import { Activity, ArrowDown, ArrowUp, ChevronRight, ListOrdered } from 'lucide-react';
 import type { ApplicationTraffic, TrafficStats } from '../../types';
@@ -10,7 +13,7 @@ type Period = 'live' | 'recent' | 'session';
 const periods = { live: '实时速度', recent: '近 1 分钟', session: '本次连接' } as const;
 const metrics = { download: '下行', upload: '上行', total: '合计' } as const;
 
-function formatBytes(bytes: number) {
+export function formatBytes(bytes: number) {
   if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
   const units = ['B', 'KB', 'MB', 'GB', 'TB', 'PB'];
   const index = Math.min(units.length - 1, Math.floor(Math.log(bytes) / Math.log(1024)));
@@ -62,7 +65,7 @@ export function TrafficCards({ traffic, connected }: Props) {
   </>;
 }
 
-function RankingDialog({ traffic, connected, initial }: Props & { initial: Direction }) {
+export function RankingDialog({ traffic, connected, initial }: Props & { initial: Direction }) {
   const close = useModalClose();
   const [metric, setMetric] = useState<Metric>(initial);
   const [period, setPeriod] = useState<Period>('live');
@@ -71,6 +74,8 @@ function RankingDialog({ traffic, connected, initial }: Props & { initial: Direc
   const rows = (traffic.applications ?? []).map(app => periodTraffic(app, period))
     .filter(row => row.total > 0)
     .sort((a, b) => b[metric] - a[metric] || b.total - a.total || a.name.localeCompare(b.name));
+  const appInfo = useAppDirectory((traffic.applications || []).map(row => row.name));
+  const ranking=useListMotion<HTMLTableSectionElement>(JSON.stringify(rows.map(a=>a.name)), 'viewport', list);
   const sum = rows.reduce((total, row) => total + row[metric], 0);
   const format = period === 'live' ? formatSpeed : formatBytes;
   const status = traffic.applicationStatus;
@@ -98,21 +103,16 @@ function RankingDialog({ traffic, connected, initial }: Props & { initial: Direc
       <ModalCloseX autoFocus onClick={close} />
     </div>
     <div className="flex items-center justify-between gap-3 px-5 py-4">
-      <div role="group" aria-label="统计时段" className="flex gap-1 rounded-lg bg-slate-100 dark:bg-slate-950/70 p-1">
+      <Segment value={period} aria-label="统计时段">
         {(Object.keys(periods) as Period[]).map(key => <button key={key} type="button"
-          aria-pressed={key === period} onClick={() => setPeriod(key)}
-          className={`rounded-md px-3 py-1.5 text-xs font-medium ${key === period
-            ? 'bg-white text-blue-600 shadow-sm dark:bg-slate-800 dark:text-blue-400'
-            : 'text-slate-500 hover:text-blue-600 dark:text-slate-400 dark:hover:text-blue-400'}`}>
-          {periods[key]}
-        </button>)}
-      </div>
+          aria-pressed={key === period} onClick={() => setPeriod(key)}>{periods[key]}</button>)}
+      </Segment>
       {!message && <div className="flex items-baseline gap-2 text-xs text-slate-500 dark:text-slate-400">
         {metrics[metric]}<strong className="text-sm tabular-nums text-slate-900 dark:text-slate-100">{format(sum)}</strong>
       </div>}
     </div>
     <div ref={list} className="min-h-0 flex-1 overflow-y-auto border-y border-slate-200 dark:border-slate-800">
-      <table className="w-full table-fixed text-xs tabular-nums">
+      <table className="bw-rank-table relative w-full table-fixed text-xs tabular-nums">
         <thead className="sticky top-0 z-10 bg-slate-50 dark:bg-slate-950 text-slate-500 dark:text-slate-400">
           <tr>
             <th className="w-[40%] pl-5 text-left font-medium">应用进程</th>
@@ -125,15 +125,16 @@ function RankingDialog({ traffic, connected, initial }: Props & { initial: Direc
             </th>)}
           </tr>
         </thead>
-        {!message && <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+        {!message && <tbody ref={ranking} className="divide-y divide-slate-100 dark:divide-slate-800">
           {rows.map((row, index) => <tr key={row.name} className="hover:bg-slate-50 dark:hover:bg-slate-800/50">
             <td className="py-3 pl-5">
               <div className="flex items-center gap-2">
                 <span className="w-5 shrink-0 text-slate-500 dark:text-slate-400">{index + 1}</span>
+                <AppMark identity={appInfo(row.name)}/>
                 <div className="min-w-0 flex-1">
-                  <div className="truncate font-medium" title={row.name || '核心未能确定来源进程'}>{row.name || '未识别应用'}</div>
+                  <div className="truncate font-medium" title={appInfo(row.name).detail}>{appInfo(row.name).label}</div>
                   <div className="mt-1.5 h-1 overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
-                    <div className={`h-full rounded-full ${metric === 'download' ? 'bg-emerald-500' : 'bg-blue-500'}`}
+                    <div className={`bw-rank-fill h-full rounded-full ${metric === 'download' ? 'bg-emerald-500' : 'bg-blue-500'}`}
                       style={{ width: `${sum ? row[metric] / sum * 100 : 0}%` }} />
                   </div>
                 </div>

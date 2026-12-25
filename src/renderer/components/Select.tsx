@@ -1,11 +1,11 @@
-import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import React, { useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Check, ChevronDown } from 'lucide-react';
+import { reduceMotion } from '../hooks/motion';
 
 export interface SelectOption {
   value: string;
   label: string;
-  /** 置灰不可选(如网关暂不支持该认证方式) */
   disabled?: boolean;
 }
 
@@ -13,111 +13,124 @@ interface SelectProps {
   value: string;
   options: SelectOption[];
   onChange: (value: string) => void;
-  /** 传给触发按钮的额外类名(沿用各页面原 select 的样式即可) */
   className?: string;
   placeholder?: string;
-  /** 触发按钮的无障碍名(替代原生 select 的 aria-label) */
   ariaLabel?: string;
+  prefix?: React.ReactNode;
 }
 
-interface PanelState {
-  rect: DOMRect;
-}
+type Position = {left:number; width:number; maxHeight:number; top?:number; bottom?:number};
 
-/**
- * 自定义下拉选择:替代原生 <select>(原生下拉面板由系统渲染,无法定制样式)。
- * 面板通过 Portal 挂到 body,按触发按钮矩形绝对定位,不会被弹窗/滚动容器裁剪。
- */
-export const Select: React.FC<SelectProps> = ({ value, options, onChange, className = '', placeholder, ariaLabel }) => {
+export function Select({ value, options, onChange, className = '', placeholder, ariaLabel, prefix }: SelectProps) {
   const [open, setOpen] = useState(false);
-  const [panel, setPanel] = useState<PanelState | null>(null);
-  const btnRef = useRef<HTMLButtonElement | null>(null);
-  const panelRef = useRef<HTMLDivElement | null>(null);
-
-  const current = options.find((o) => o.value === value);
+  const [position, setPosition] = useState<Position>();
+  const [cursor, setCursor] = useState(-1);
+  const button = useRef<HTMLButtonElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
+  const id = useId();
+  const index = options.findIndex(o => o.value === value);
+  const current = options[index];
+  const expand = () => {
+    setCursor(index >= 0 && !current.disabled ? index : options.findIndex(o=>!o.disabled));
+    setOpen(true);
+  };
+  const close = () => setOpen(false);
+  const choose = (i: number) => {
+    if (!open || !options[i] || options[i].disabled) return;
+    close();
+    button.current?.focus({preventScroll:true});
+    if (options[i].value !== value) onChange(options[i].value);
+  };
+  useLayoutEffect(() => {
+    if (!open) {
+      if (!position) return;
+      if (reduceMotion()) { setPosition(undefined); return; }
+      const timer = window.setTimeout(()=>setPosition(undefined), 125);
+      return () => window.clearTimeout(timer);
+    }
+    const place = () => {
+      if (!button.current) return;
+      const r = button.current.getBoundingClientRect();
+      const width = Math.min(Math.max(180, r.width), window.innerWidth - 20, 450);
+      const alignRight = r.left + width > window.innerWidth - 12;
+      const left = Math.max(10, Math.min(window.innerWidth - width - 10, alignRight ? r.right - width : r.left));
+      const below = window.innerHeight - r.bottom - 14;
+      const above = r.top - 14;
+      const up = below < Math.min(248,options.length * 36 + 10) && above > below;
+      setPosition({ left, width, maxHeight: Math.max(42,Math.min(248,up?above:below)),
+        ...(up ? {bottom:window.innerHeight - r.top + 5} : {top:r.bottom + 5}) });
+    };
+    place();
+    const outside = (e: Event) => {
+      if (e.target instanceof Node && !button.current?.contains(e.target) && !panel.current?.contains(e.target)) close();
+    };
+    const escape = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      e.preventDefault(); e.stopPropagation(); close();
+    };
+    document.addEventListener('pointerdown', outside, true);
+    document.addEventListener('scroll', outside, true);
+    window.addEventListener('keydown', escape, true);
+    window.addEventListener('resize',place);
+    window.addEventListener('blur',close);
+    return () => {
+      document.removeEventListener('pointerdown', outside, true);
+      document.removeEventListener('scroll', outside, true);
+      window.removeEventListener('keydown', escape, true);
+      window.removeEventListener('resize',place);
+      window.removeEventListener('blur',close);
+    };
+  }, [open,options.length]);
 
   useLayoutEffect(() => {
-    if (open && btnRef.current) {
-      setPanel({ rect: btnRef.current.getBoundingClientRect() });
+    const container = panel.current;
+    const option = container?.children[cursor] as HTMLElement | undefined;
+    if (!open || !container) return;
+    if (!option) { container.removeAttribute('data-placed'); return; }
+    const {offsetTop:top, offsetHeight:height} = option;
+    const {scrollTop,clientHeight} = container;
+    container.style.setProperty('--item-y', top + 'px');
+    container.style.setProperty('--item-height', height + 'px');
+    container.toggleAttribute('data-placed', true);
+    if (top < scrollTop) container.scrollTop = top - 4;
+    else if (top + height > scrollTop + clientHeight) {
+      container.scrollTop = top + height - clientHeight + 4;
     }
-  }, [open]);
+  },[open,position,cursor]);
 
-  useEffect(() => {
-    if (!open) return;
-    const onDown = (e: MouseEvent) => {
-      const t = e.target as Node;
-      if (btnRef.current?.contains(t) || panelRef.current?.contains(t)) return;
-      setOpen(false);
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOpen(false);
-    };
-    document.addEventListener('mousedown', onDown);
-    document.addEventListener('keydown', onKey);
-    return () => {
-      document.removeEventListener('mousedown', onDown);
-      document.removeEventListener('keydown', onKey);
-    };
-  }, [open]);
+  const handleKey = (e:React.KeyboardEvent) => {
+    if (e.key === 'Tab') { close(); return; }
+    if (!['ArrowDown','ArrowUp','Home','End','Enter',' '].includes(e.key)) return;
+    e.preventDefault(); e.stopPropagation();
+    if (!open) { expand(); return; }
+    if (e.key === 'Enter' || e.key === ' ') { choose(cursor); return; }
+    const step = e.key === 'ArrowUp' || e.key === 'End' ? -1 : 1;
+    let i = e.key === 'Home' ? -1 : e.key === 'End' ? options.length : cursor;
+    for (let n = 0; n < options.length; n++) {
+      i = (i + step + options.length) % options.length;
+      if (!options[i].disabled) { setCursor(i); break; }
+    }
+  };
 
-  const r = panel?.rect;
-  const panelStyle: React.CSSProperties = r
-    ? {
-        position: 'fixed',
-        left: r.left,
-        top: r.bottom + 4,
-        width: Math.min(Math.max(r.width, 180), 420),
-        maxHeight: Math.min(232, window.innerHeight - r.bottom - 12),
-      }
-    : { display: 'none' };
-
-  return (
-    <>
-      <button
-        ref={btnRef}
-        type="button"
-        aria-label={ariaLabel}
-        aria-haspopup="listbox"
-        aria-expanded={open}
-        onClick={() => setOpen((v) => !v)}
-        className={`flex items-center justify-between gap-2 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 text-left focus:outline-none focus:border-blue-500 focus:ring-[3px] focus:ring-blue-500/10 transition-colors ${className}`}
-      >
-        <span className={`text-xs truncate ${current ? '' : 'text-slate-400'}`}>
-          {current?.label || placeholder || value}
-        </span>
-        <ChevronDown className={`w-4 h-4 shrink-0 text-slate-400 transition-transform ${open ? 'rotate-180' : ''}`} />
-      </button>
-      {open &&
-        createPortal(
-          <div
-            ref={panelRef}
-            style={panelStyle}
-            className="no-drag fixed z-[240] rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-xl shadow-slate-900/10 dark:shadow-black/40 py-1 overflow-y-auto"
-          >
-            {options.map((o, i) => (
-              <button
-                key={`${o.value}-${i}`}
-                type="button"
-                disabled={o.disabled}
-                onClick={() => {
-                  onChange(o.value);
-                  setOpen(false);
-                }}
-                className={`w-full text-left px-3 py-2 text-xs flex items-center justify-between gap-2 transition-colors ${
-                  o.disabled
-                    ? 'opacity-40 cursor-not-allowed text-slate-400 dark:text-slate-600'
-                    : o.value === value
-                      ? 'bg-blue-50 dark:bg-blue-900/30 text-blue-600 dark:text-blue-400 font-medium'
-                      : 'text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
-                }`}
-              >
-                <span className="truncate">{o.label}</span>
-                {o.value === value && <Check className="w-3.5 h-3.5 shrink-0" />}
-              </button>
-            ))}
-          </div>,
-          document.body
-        )}
-    </>
-  );
-};
+  return <>
+    <button ref={button} type="button" role="combobox" aria-label={ariaLabel}
+      aria-controls={open ? id : undefined} aria-haspopup="listbox" aria-expanded={open}
+      aria-activedescendant={open && cursor>=0 ? id+'-'+cursor : undefined}
+      onKeyDown={handleKey} onClick={() => open ? close() : expand()}
+      className={'bw-select ' + className}>
+      {prefix}<span>{current?.label || placeholder || value}</span><ChevronDown size={15}/>
+    </button>
+    {position && createPortal(
+      <div id={id} ref={panel} role="listbox" aria-label={ariaLabel} aria-hidden={!open}
+        style={position} className="bw-select-list no-drag" data-open={open} data-up={!!position.bottom}
+        onMouseDown={e=>e.preventDefault()}>
+        {options.map((o,i) => <button key={o.value + i} role="option" type="button" tabIndex={-1}
+          id={id+'-'+i} disabled={o.disabled || !open} aria-selected={o.value === value}
+          data-focus={cursor===i} onPointerMove={()=>{if (open && !o.disabled) setCursor(i);}}
+          onClick={()=>choose(i)}>
+          <span>{o.label}</span>{o.value === value && <Check size={15}/>}
+        </button>)}
+        {!options.length && <span>暂无可选项</span>}
+      </div>, document.body)}
+  </>;
+}

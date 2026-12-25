@@ -223,29 +223,20 @@
   }
 }
 .vpn-surface {
-  --vpn-bg: #fff;
-  --vpn-soft: #f8fafc;
-  --vpn-border: #e2e8f0;
-  --vpn-text: #0f172a;
-  --vpn-muted: #64748b;
-  --vpn-accent: #2563eb;
-  --vpn-accent-soft: #eff6ff;
-  --vpn-green: #047857;
+  --vpn-bg: var(--bw-card);
+  --vpn-soft: var(--bw-base);
+  --vpn-border: var(--bw-line);
+  --vpn-text: var(--bw-ink);
+  --vpn-muted: var(--bw-muted);
+  --vpn-accent: var(--bw-accent);
+  --vpn-accent-soft: var(--bw-tint);
+  --vpn-green: var(--bw-positive);
   color: var(--vpn-text);
   /* 对齐全应用字号体系(其它页面正文以 text-xs=12px 为主) */
   font-size: 12px;
   line-height: 1.6;
 }
-.dark .vpn-surface {
-  --vpn-bg: #0f172a;
-  --vpn-soft: #111d32;
-  --vpn-border: #253249;
-  --vpn-text: #e2e8f0;
-  --vpn-muted: #94a3b8;
-  --vpn-accent: #60a5fa;
-  --vpn-accent-soft: #172b4c;
-  --vpn-green: #6ee7b7;
-}
+
 .vpn-surface button {
   cursor: pointer;
 }
@@ -343,14 +334,12 @@
   border-color: #94a3b8;
 }
 .vpn-button.primary {
-  background: #2563eb;
-  border-color: #2563eb;
-  color: #fff;
-  box-shadow: 0 3px 8px #2563eb18;
+  background: var(--vpn-accent); border-color: var(--vpn-accent);
+  color: var(--bw-on); font-weight: 600;
 }
 .vpn-button.primary:hover:not(:disabled) {
-  background: #1d4ed8;
-  border-color: #1d4ed8;
+  background: color-mix(in srgb,var(--vpn-accent) 90%,var(--bw-ink));
+  border-color: transparent; color: var(--bw-on);
 }
 .vpn-button.compact {
   min-height: 30px;
@@ -909,7 +898,7 @@ textarea.vpn-input {
 .vpn-remember-option input {
   width: 14px;
   height: 14px;
-  accent-color: #2563eb;
+  accent-color: var(--vpn-accent);
 }
 .vpn-credential-summary {
   display: flex;
@@ -1464,7 +1453,7 @@ textarea.vpn-input {
 .vpn-storage-settings input[type='checkbox'] {
   width: 15px;
   height: 15px;
-  accent-color: #2563eb;
+  accent-color: var(--vpn-accent);
 }
 .vpn-storage-settings p {
   grid-column: 1 / -1;
@@ -1589,7 +1578,7 @@ textarea.vpn-input {
   background: var(--vpn-soft);
 }
 .vpn-auto-discovery label { display: flex; align-items: center; gap: 9px; cursor: pointer; }
-.vpn-auto-discovery input { accent-color: #2563eb; }
+.vpn-auto-discovery input { accent-color: var(--vpn-accent); }
 .vpn-auto-discovery p { color: var(--vpn-muted); font-size: 12px; margin-top: 8px; }
 .vpn-learned-summary { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 14px; color: var(--vpn-muted); font-size: 12px; flex-wrap: wrap; }
 .dark .vpn-warning-text {

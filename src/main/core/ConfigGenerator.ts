@@ -3,7 +3,10 @@ import { localRuleFile, ruleUrls, STATIC_RULES } from './RuleSources';
 import { attachProtocolPairs } from './ProtocolPair';
 import { coreApiSecret } from '../security/CoreApiAuth';
 import { ProxyNode, RouteRule, AppRule, DnsConfig, AppSettings, VpnSplitConfig } from '../../types';
-import { isValidDomain, isValidIpLiteral } from '../../utils/ip';
+import { addressPattern, isSiteOnly, validSiteRule } from '../../utils/sitePatterns';
+import { parseDnsAddress } from '../../utils/dnsAddress';
+import { isValidIpLiteral } from '../../utils/ip';
+import { activeHostMappings, mappingBase } from '../../utils/hostMappings';
 import { VpnRuntime } from '../../types/corporateVpn';
 import { ADAPTIVE_PUBLIC_OUTBOUND, applyCorporateConfig } from '../vpn/CorporateConfig';
 import { canBackUpUpload, smuxOptions, supportsIndependentConnection } from '../../utils/routingPools';
@@ -202,11 +205,9 @@ export class ConfigGenerator {
 
     const dnsRules: any[] = [];
 
-    // 应用内 Hosts 映射:生成 predefined DNS 规则直接返回固定记录(不修改系统 hosts)。
-    // 必须排在 fakeip 规则之前,否则 fakeip 模式会先接管全部查询导致映射永不生效。
-    for (const rule of this.buildHostsDnsRules(dns)) {
-      dnsRules.push(rule);
-    }
+    // 企业固定记录、企业 DNS、用户映射、网站分流、FakeIP 依次匹配。
+    dnsRules.push(...ConfigGenerator.buildPredefinedHostsRules(vpn?.hosts));
+    const mappings = activeHostMappings(dns.hosts);
 
     // VPN 内网域名走企业 DNS:必须排在 fakeip 接管规则之前——fakeip 的 inbound
     // 通配会吞掉后续所有规则;内网域名拿到真实 IP 后由 ip_cidr 规则送进 vpn-corp。
@@ -221,12 +222,10 @@ export class ConfigGenerator {
       }
     }
 
-    // 引擎 VPN 固定域名解析:predefined 直接返回固定记录(与 corporate/应用内
-    // Hosts 同语义);不依赖 vpnDnsReady——固定记录无需查询任何 DNS 服务器
-    for (const rule of ConfigGenerator.buildPredefinedHostsRules(vpn?.hosts)) {
-      dnsRules.push(rule);
-    }
+    dnsRules.push(...ConfigGenerator.buildPredefinedRecords(mappings));
 
+    const siteDnsOffset = dnsRules.length;
+    const siteDns: any[] = [];
     if (dns.mode === 'fakeip') {
       dnsRules.push({
         inbound: useTun ? ['tun-in', 'mixed-in'] : ['mixed-in'],
@@ -234,8 +233,9 @@ export class ConfigGenerator {
       });
     }
 
-    // Direct resolution rules for domestic domains
-    dnsRules.push(
+    // This switch controls public split DNS only. Company and explicit
+    // website rules keep their own resolution path in either mode.
+    if (dns.enableDnsRouting !== false && settings.routingMode !== 'global') dnsRules.push(
       {
         rule_set: ['geosite-cn'],
         server: 'direct-dns',
@@ -255,7 +255,9 @@ export class ConfigGenerator {
           'weibo.com',
         ],
         server: 'direct-dns',
-      },
+      }
+    );
+    dnsRules.push(
       {
         clash_mode: 'direct',
         server: 'direct-dns',
@@ -309,10 +311,6 @@ export class ConfigGenerator {
       {
         port: [53],
         action: 'hijack-dns',
-      },
-      {
-        rule_set: ['geosite-category-ads-all'],
-        action: 'reject',
       },
     ];
 
@@ -377,31 +375,10 @@ export class ConfigGenerator {
       }
     }
 
-    // Hosts 映射域名固定直连:带域名的连接在规则评估时不会先解析,ip_is_private/
-    // 自定义 IP 规则不生效,兜底会进代理出站——域名被发往远端节点解析,本地映射
-    // (predefined)与"公网无记录的内网域名"随之全部落空。直连出站经规则管道解析,
-    // 映射 IP 才能真正落到连接上(与系统 hosts 的语义一致)。
-    const hostsRuleDomains = ConfigGenerator.validHostsRecords(dns).map((h) => h.domain);
-    if (hostsRuleDomains.length > 0) {
-      routeRules.push({
-        domain: hostsRuleDomains,
-        outbound: 'direct',
-      });
-    }
-
-    // LAN & Private IP bypass
-    if (settings.systemProxyBypassLan !== false) {
-      routeRules.push(
-        {
-          ip_is_private: true,
-          outbound: 'direct',
-        },
-        {
-          rule_set: ['geoip-private'],
-          outbound: 'direct',
-        }
-      );
-    }
+    const addLan = () => routeRules.push(
+      { ip_is_private: true, outbound: 'direct' },
+      { rule_set: ['geoip-private'], outbound: 'direct' }
+    );
 
     // App rules (Windows process routing)——block 保持最前:进程"阻止"不可被任何直连规则绕过
     for (const app of appRules) {
@@ -410,12 +387,27 @@ export class ConfigGenerator {
       if (ruleItem) routeRules.push(ruleItem);
     }
 
+    // A proxy would resolve these names remotely. Use the local rule-aware
+    // dialer after company destinations and blocked applications are handled.
+    if (mappings.length) {
+      const patterns = [...new Set(mappings.map(h => h.domain))];
+      const exact = patterns.filter(d => !d.startsWith('*.'));
+      const suffix = patterns.filter(d => d.startsWith('*.')).map(mappingBase);
+      routeRules.push({
+        ...(exact.length && { domain: exact }),
+        ...(suffix.length && { domain_suffix: suffix }),
+        outbound: 'direct',
+      });
+    }
+
     // Private outbounds are purposefully absent from both user selectors.
     // Each enabled rule gets its own transport, even for the same node.
     let poolIndex = 0;
     const rulePaths = new Map<string, { ruleId: string; nodeId: string }>();
     for (const r of rules) {
-      if (!r.enabled) continue;
+      if (!r.enabled || !validSiteRule(r)) continue;
+      if (r.id === 'rule-lan') { addLan(); continue; }
+      if (settings.routingMode !== 'rule' && (r.id === 'rule-cn-domains' || r.id === 'rule-cn-ips')) continue;
       const ruleObj: any = {};
       if (r.outbound === 'block') {
         ruleObj.action = 'reject';
@@ -467,23 +459,37 @@ export class ConfigGenerator {
       }
 
       if (r.domains && r.domains.length > 0) {
-        const full: string[] = [];
-        const domain: string[] = [];
+        const exact: string[] = [];
+        const suffix: string[] = [];
         const keyword: string[] = [];
         const regex: string[] = [];
         const geosite: string[] = [];
 
         for (const d of r.domains) {
-          if (d.startsWith('full:')) full.push(d.slice(5));
-          else if (d.startsWith('domain:')) domain.push(d.slice(7));
+          if (d.startsWith('*.')) suffix.push(d.slice(2).toLowerCase());
           else if (d.startsWith('keyword:')) keyword.push(d.slice(8));
           else if (d.startsWith('regexp:')) regex.push(d.slice(7));
           else if (d.startsWith('geosite:')) geosite.push(d.slice(8));
-          else domain.push(d);
+          else exact.push(d.toLowerCase());
         }
 
-        if (full.length > 0) ruleObj.domain = full;
-        if (domain.length > 0) ruleObj.domain_suffix = domain;
+        if (exact.length) ruleObj.domain = exact;
+        if (suffix.length) ruleObj.domain_suffix = suffix;
+        // Only unconditional website rules can be applied to DNS queries.
+        // Keep user order so a narrower proxy exception never uses local DNS.
+        if (isSiteOnly(r)) {
+          const exclude = r.outbound === 'direct';
+          if (exclude) {
+            if (!outbounds.some(o => o.tag === 'site-direct')) {
+              outbounds.push({ type: 'direct', tag: 'site-direct', domain_resolver: 'dns-local' });
+            }
+            ruleObj.outbound = 'site-direct';
+          }
+          const match = { ...(exact.length && { domain: exact }), ...(suffix.length && { domain_suffix: suffix }) };
+          if (exclude) siteDns.push({ ...match, server: 'dns-local' });
+          else if (r.outbound === 'block') siteDns.push({ ...match, action: 'reject' });
+          else if (!directOnly) siteDns.push({ ...match, server: dns.mode === 'fakeip' ? 'fakeip-dns' : 'remote-dns' });
+        }
         if (keyword.length > 0) ruleObj.domain_keyword = keyword;
         if (regex.length > 0) ruleObj.domain_regex = regex;
         if (geosite.length > 0) {
@@ -509,7 +515,7 @@ export class ConfigGenerator {
         const geoip: string[] = [];
         for (const ip of r.ip) {
           if (ip.startsWith('geoip:')) geoip.push(ip.slice(6));
-          else cidrs.push(ip);
+          else cidrs.push(addressPattern(ip).value);
         }
         if (cidrs.length > 0) ruleObj.ip_cidr = cidrs;
         if (geoip.length > 0) {
@@ -550,6 +556,11 @@ export class ConfigGenerator {
       routeRules.push(ruleObj);
     }
 
+    if (!rules.some(r => r.id === 'rule-lan') && settings.systemProxyBypassLan !== false) addLan();
+    if (!rules.some(r => r.id === 'rule-adblock')) {
+      routeRules.push({ rule_set: ['geosite-category-ads-all'], action: 'reject' });
+    }
+
     // Older imports may lack either built-in. A saved entry (even disabled)
     // owns its position and state, so never append a second copy of it.
     if (settings.routingMode === 'rule') {
@@ -569,6 +580,7 @@ export class ConfigGenerator {
       if (ruleItem) routeRules.push(ruleItem);
     }
 
+    if (siteDns.length) dnsRules.splice(siteDnsOffset, 0, ...siteDns);
     const finalOutbound = directOnly ? 'direct' : 'proxy';
 
     // 域名解析器:出站(含系统代理模式 direct 出站)的域名解析入口。
@@ -579,7 +591,7 @@ export class ConfigGenerator {
     // 的行为(需子进程环境变量 ENABLE_DEPRECATED_MISSING_DOMAIN_RESOLVER=true,
     // 由 SingBoxManager 拉起核心时统一注入;本机 1.14.3 实测无该字段+env 时
     // check 即 FATAL,故两处必须成对存在)。
-    const hostsEnabled = ConfigGenerator.validHostsRecords(dns).length > 0;
+    const hostsEnabled = mappings.length > 0;
     const routeConfig: any = {
       default_domain_resolver: hostsEnabled || vpn ? undefined : 'direct-dns',
       default_http_client: 'default',
@@ -641,18 +653,6 @@ export class ConfigGenerator {
     return rootConfig;
   }
 
-  /** 取启用中且域名/IP 均合法的 Hosts 记录(生成 DNS 规则与直连路由规则共用) */
-  public static validHostsRecords(dns: DnsConfig): { domain: string; ip: string }[] {
-    const out: { domain: string; ip: string }[] = [];
-    for (const h of dns.hosts || []) {
-      if (!h || !h.enabled) continue;
-      const domain = String(h.domain || '').trim().toLowerCase().replace(/\.$/, '');
-      const ip = String(h.ip || '').trim().replace(/^\[|\]$/g, '');
-      if (isValidDomain(domain) && isValidIpLiteral(ip)) out.push({ domain, ip });
-    }
-    return out;
-  }
-
   /** 域名后缀归一化:去空白/起始句点/重复,过滤明显非法项 */
   public static normalizeDomainSuffixes(list?: string[]): string[] {
     if (!Array.isArray(list)) return [];
@@ -689,17 +689,6 @@ export class ConfigGenerator {
     return out;
   }
 
-  /**
-   * 应用内 Hosts 映射 -> sing-box predefined DNS 规则(sing-box 1.14 无 dns.hosts 字段,
-   * 经实测以 RFC 1035 字符串记录的 answer 形式通过 check)。同域名的 IPv4/IPv6
-   * 合并为单条规则的多个 answer;非法记录跳过,保证配置始终可生成。
-   */
-  private static buildHostsDnsRules(dns: DnsConfig): any[] {
-    return ConfigGenerator.buildPredefinedRecords(
-      ConfigGenerator.validHostsRecords(dns),
-    );
-  }
-
   /** 引擎 VPN 固定域名解析:域名→IP 列表 → predefined DNS 规则。
    *  与应用内 Hosts/corporate 固定解析同一套记录分组与 answer 格式;
    *  非法 IP 跳过,保证配置始终可生成。 */
@@ -708,7 +697,7 @@ export class ConfigGenerator {
     const records: Array<{ domain: string; ip: string }> = [];
     for (const [domain, ips] of Object.entries(hosts)) {
       const d = domain.trim().toLowerCase();
-      if (!d || !Array.isArray(ips)) continue;
+      if (!d || d.includes('*') || !Array.isArray(ips)) continue;
       for (const ip of ips) {
         if (typeof ip === 'string' && ip.trim()) records.push({ domain: d, ip: ip.trim() });
       }
@@ -722,7 +711,10 @@ export class ConfigGenerator {
     const grouped = new Map<string, string[]>();
     for (const { domain, ip } of records) {
       const type = ip.includes(':') ? 'AAAA' : 'A';
-      const rr = `${domain}. 60 IN ${type} ${ip}`;
+      // The core substitutes the actual QNAME for the wildcard owner "*."
+      // on the wire. A literal "*.example.com." would not own a.b.example.com.
+      const owner = domain.startsWith('*.') ? '*' : domain;
+      const rr = `${owner}. 60 IN ${type} ${ip}`;
       const list = grouped.get(domain) || [];
       const idx = list.findIndex((r) => r.includes(` IN ${type} `));
       if (idx >= 0) list[idx] = rr;
@@ -733,7 +725,7 @@ export class ConfigGenerator {
     const rules: any[] = [];
     for (const [domain, answer] of grouped) {
       rules.push({
-        domain: [domain],
+        ...(domain.startsWith('*.') ? { domain_suffix: [mappingBase(domain)] } : { domain: [domain] }),
         action: 'predefined',
         rcode: 'NOERROR',
         answer,
@@ -742,119 +734,8 @@ export class ConfigGenerator {
     return rules;
   }
 
-  private static parseDnsServer(tag: string, address: string, detour?: string): any {
-    if (!address) {
-      const server: any = {
-        tag,
-        type: 'udp',
-        server: '223.5.5.5',
-        server_port: 53,
-      };
-      if (detour && detour !== 'direct') server.detour = detour;
-      return server;
-    }
-
-    if (address.startsWith('https://')) {
-      try {
-        const url = new URL(address);
-        const server: any = {
-          tag,
-          type: 'https',
-          server: url.hostname,
-          server_port: url.port ? parseInt(url.port, 10) : 443,
-          path: url.pathname || '/dns-query',
-        };
-        if (detour && detour !== 'direct') server.detour = detour;
-        return server;
-      } catch {
-        const server: any = {
-          tag,
-          type: 'https',
-          server: '1.1.1.1',
-          server_port: 443,
-          path: '/dns-query',
-        };
-        if (detour && detour !== 'direct') server.detour = detour;
-        return server;
-      }
-    }
-
-    if (address.startsWith('tls://')) {
-      try {
-        const url = new URL(address);
-        const server: any = {
-          tag,
-          type: 'tls',
-          server: url.hostname,
-          server_port: url.port ? parseInt(url.port, 10) : 853,
-        };
-        if (detour && detour !== 'direct') server.detour = detour;
-        return server;
-      } catch {
-        const server: any = {
-          tag,
-          type: 'tls',
-          server: '8.8.8.8',
-          server_port: 853,
-        };
-        if (detour && detour !== 'direct') server.detour = detour;
-        return server;
-      }
-    }
-
-    if (address.startsWith('quic://')) {
-      try {
-        const url = new URL(address);
-        const server: any = {
-          tag,
-          type: 'quic',
-          server: url.hostname,
-          server_port: url.port ? parseInt(url.port, 10) : 853,
-        };
-        if (detour && detour !== 'direct') server.detour = detour;
-        return server;
-      } catch {
-        const server: any = {
-          tag,
-          type: 'quic',
-          server: 'dns.adguard-dns.com',
-          server_port: 853,
-        };
-        if (detour && detour !== 'direct') server.detour = detour;
-        return server;
-      }
-    }
-
-    if (address === 'local') {
-      const server: any = {
-        tag,
-        type: 'local',
-      };
-      if (detour && detour !== 'direct') server.detour = detour;
-      return server;
-    }
-
-    const cleaned = address.replace(/^udp:\/\//, '');
-    const colonIdx = cleaned.indexOf(':');
-    if (colonIdx !== -1) {
-      const server: any = {
-        tag,
-        type: 'udp',
-        server: cleaned.substring(0, colonIdx),
-        server_port: parseInt(cleaned.substring(colonIdx + 1), 10) || 53,
-      };
-      if (detour && detour !== 'direct') server.detour = detour;
-      return server;
-    }
-
-    const server: any = {
-      tag,
-      type: 'udp',
-      server: cleaned || '223.5.5.5',
-      server_port: 53,
-    };
-    if (detour && detour !== 'direct') server.detour = detour;
-    return server;
+  private static parseDnsServer(tag: string, address: string, detour?: string) {
+    return { tag, ...parseDnsAddress(address || '223.5.5.5'), ...(detour && detour !== 'direct' && {detour}) };
   }
 
   private static buildTransport(node: ProxyNode): any | undefined {

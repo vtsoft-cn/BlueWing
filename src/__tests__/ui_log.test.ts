@@ -1,3 +1,5 @@
+import { redactLogMessage } from '../main/security/DiagnosticRedaction';
+import { troubleshooting } from '../utils/troubleshooting';
 import { test, describe, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'fs';
@@ -106,4 +108,102 @@ describe('ProxyNode Speed Metrics Persistence', () => {
     assert.equal(loadedNodes[0].httpLatency, 88);
     assert.equal(loadedNodes[0].downloadSpeed, 100000000);
   });
+});
+
+test('correlates steps without exposing secrets to the UI or asynchronous files', async () => {
+  const log = LogManager.getInstance();
+  const trace = log.operation('导入');
+  const p = trace.step('阶段一 https://fixtures.invalid/key-must-not-leak?secret=hidden-key');
+  const q = trace.step('阶段二 username: sample-login otp=555666');
+  const next = log.operation('导入').step('阶段三');
+  assert.equal(p.attempt, q.attempt);
+  assert.notEqual(p.attempt, next.attempt);
+  assert.equal(q.step, 2);
+  assert.ok(q.elapsedMs >= p.elapsedMs && q.deltaMs >= 0);
+  log.addLog('error','<Auth><CSRF_RAND_CODE>xml-hidden</CSRF_RAND_CODE></Auth>', 'app');
+  log.addLog('warn', 'Authorization: Bearer abc.fixture.secret', 'app');
+  for (let i = 0; i < 180; i++) log.addLog('info', 'drain fixture ' + i, 'app');
+  await log.drain();
+  const text = fs.readFileSync(log.getLogFilePath(), 'utf8');
+  for (const out of [text, JSON.stringify(log.getLogs())]) {
+    assert.doesNotMatch(out, /key-must-not-leak|hidden-key|sample-login|555666|xml-hidden|abc\.fixture\.secret/);
+    assert.match(out, /drain fixture 179/);
+    assert.ok(out.includes(p.attempt));
+  }
+  for (let i = 0; i < 35; i++) log.addLog('debug', 'stale-line', 'net');
+  await log.clearLogs();
+  log.addLog('info', 'after-clear', 'system');
+  await log.drain();
+  const cleared = fs.readFileSync(log.getLogFilePath(), 'utf8');
+  assert.match(cleared, /after-clear/);
+  assert.doesNotMatch(cleared, /stale-line|drain fixture/);
+  log.destroy();
+});
+
+test('gateway errors preserve original causes, status, destination and advice, omitting actual credentials', () => {
+  const raw = 'Login failed: <?xml version="1.0"?><Auth><CSRF_RAND_CODE>12345678</CSRF_RAND_CODE><Message><![CDATA[Invalid username or password!]]></Message><ErrorCode>20004</ErrorCode><TwfID>session-hidden</TwfID></Auth>';
+  const line = redactLogMessage(raw);
+  assert.match(line,/ErrorCode=20004/);
+  assert.match(line,/Invalid username or password!/);
+  assert.doesNotMatch(line,/12345678|session-hidden/);
+  assert.match(troubleshooting(line)!, /登录域/);
+  const safe = redactLogMessage('connect https://agent:secret@vpn.example:44333/por/login_psw.csp?pwd=secret failed: x509: certificate signed by unknown authority');
+  assert.match(safe,/vpn\.example:44333\/por\/login_psw\.csp/);
+  assert.match(safe,/certificate signed by unknown authority/);
+  assert.doesNotMatch(safe,/secret|agent:/);
+  assert.match(troubleshooting(safe)!, /企业 CA/);
+  assert.equal(troubleshooting('unknown service code 444555'),undefined);
+});
+
+test('tail reader batches bursts, handles expired positions, and isolates writes across a clear', async () => {
+  const log = LogManager.getInstance();
+  await log.clearLogs();
+  const start = log.readAfter();
+  assert.ok(start.reset);
+  const cursor = start.entries.at(-1)!.id;
+  assert.deepEqual(log.readAfter(cursor), { reset: false, entries: [] });
+  for (let i=1; i<=220; i++) log.addLog('info', 'sample ' + i, 'core');
+  const delta = log.readAfter(cursor);
+  assert.equal(delta.reset, false);
+  assert.equal(delta.entries.length, 220);
+  assert.equal(delta.entries[0].message, 'sample 1');
+  assert.equal(delta.entries.at(-1)?.message, 'sample 220');
+  for (let i=221; i<=1220; i++) log.addLog('info', 'sample ' + i, 'core');
+  const tail = log.readAfter(cursor);
+  assert.equal(tail.reset, true);
+  assert.equal(tail.entries.length, 1000);
+  assert.equal(tail.entries[0].message, 'sample 221');
+  const pausedIds = [delta.entries[0].id, delta.entries[219].id];
+  assert.deepEqual(log.getLogs(pausedIds).map(e => e.message), ['sample 1', 'sample 220']);
+  const emptying = log.clearLogs();
+  assert.deepEqual(log.getLogs(pausedIds), []);
+  log.addLog('info', 'during clear');
+  await emptying;
+  await log.drain();
+  const recovered = log.readAfter(tail.entries.at(-1)?.id);
+  assert.ok(recovered.reset);
+  assert.equal(recovered.entries[0].message, 'during clear');
+  const disk = await fs.promises.readFile(log.getLogFilePath(), 'utf8');
+  assert.match(disk, /during clear/);
+  assert.doesNotMatch(disk, /sample /);
+});
+
+test('rotation retains complete recent lines and does not race a clear', async () => {
+  const log = LogManager.getInstance();
+  await log.drain();
+  const file = log.getLogFilePath();
+  const prefix = 'discard-before-rotation\n' + 'last complete line\n'.repeat(560000);
+  await fs.promises.writeFile(file, prefix);
+  log.addLog('info', 'first after rollover');
+  await log.drain();
+  const saved = await fs.promises.readFile(file,'utf8');
+  assert.match(saved,/^\[TRIMMED\].*\nlast complete line/);
+  assert.match(saved,/first after rollover/);
+  assert.doesNotMatch(saved,/discard-before-rotation/);
+  assert.equal(fs.existsSync(file + '.rotating'), false);
+  await fs.promises.writeFile(file, prefix);
+  for(let i=0;i<30;i++) log.addLog('info','old data');
+  await log.clearLogs();
+  await log.drain();
+  assert.doesNotMatch(await fs.promises.readFile(file,'utf8'),/old data|last complete line/);
 });

@@ -10,10 +10,10 @@ fs.mkdirSync(output, { recursive: true });
 app.setPath('userData', path.join(output, 'profile'));
 app.disableHardwareAcceleration();
 const fixtures = {
-  'nodes:getAll': [], 'nodes:getActiveId': '', 'subs:getAll': [], 'routing:getRules': [], 'routing:getAppRules': [],
+  'routing:identifyApps': [], 'nodes:getAll': [], 'nodes:getActiveId': '', 'subs:getAll': [], 'routing:getRules': [], 'routing:getAppRules': [],
   'dns:get': { mode: 'standard', servers: [], hosts: [] },
   'settings:get': { theme: 'dark', mixedPort: 2080, routingMode: 'direct', webdav: {}, systemProxyEnabled: true },
-  'core:getState': 'running', 'core:getVersion': 'fixture',
+  'core:getRuleHealth': [], 'core:getState': 'running', 'core:getVersion': 'fixture',
   'settings:credentialStatus': { mode: 'normal', lockedRecords: 0, lockedSettings: [], pendingChanges: false },
   'vpn:snapshot': { profiles: [], state: {state: 'idle', generation: 0}, states: {}, encryptionAvailable: true, passwordSaved: {} },
 };
@@ -52,29 +52,29 @@ app.whenReady().then(async () => {
   await sleep(200);
   await capture('cards');
   await click(card('下行'));
-  assert.equal(await first(), 'chrome.exe');
+  assert.equal(await first(), 'Google Chrome');
   assert.ok(await js('document.querySelector("tbody").innerText.includes("未识别应用")'));
   await capture('ranking');
   await click('thead th:nth-child(3) button');
-  assert.equal(await first(), 'OneDrive.exe');
+  assert.equal(await first(), 'Microsoft OneDrive');
   await click('thead th:nth-child(4) button');
-  assert.equal(await first(), 'chrome.exe');
+  assert.equal(await first(), 'Google Chrome');
   await js('document.activeElement.dispatchEvent(new KeyboardEvent("keydown", {key:"Escape",bubbles:true}))');
   await sleep(300);
   assert.equal(await js('document.querySelector("[aria-labelledby=traffic-title]") === null'), true);
   assert.ok(await js('document.activeElement.getAttribute("aria-label").includes("实时下行")'));
   await click(card('上行'));
-  assert.equal(await first(), 'OneDrive.exe');
+  assert.equal(await first(), 'Microsoft OneDrive');
   send(2000, entries);
   await sleep(180);
   assert.ok(await js('document.body.innerText.includes("当前没有应用在传输数据")'));
   await click('[aria-label="统计时段"] button:nth-child(2)');
-  assert.equal(await first(), 'OneDrive.exe');
+  assert.equal(await first(), 'Microsoft OneDrive');
   send(62000, entries);
   await sleep(180);
   assert.ok(await js('document.body.innerText.includes("这段时间没有流量")'));
   await click('[aria-label="统计时段"] button:nth-child(3)');
-  assert.equal(await first(), 'OneDrive.exe');
+  assert.equal(await first(), 'Microsoft OneDrive');
   page.send('core:stateChange', 'stopped');
   await sleep(150);
   assert.ok(await js('document.body.innerText.includes("启动代理或直连分流后")'));

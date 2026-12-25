@@ -1,0 +1,98 @@
+/* The same anchor is shared by the dashboard and theme preview. The small
+   portrait follows this anchor, never the other way around. */
+.bw-control-layer {
+  position:absolute;inset:0;container-type:size;pointer-events:none;
+  --diameter:clamp(56px,min(13cqw,34cqh),80px);
+  --bust:min(60cqw,135cqh);
+}
+.bw-control-point {
+  position:absolute;display:grid;place-items:center;
+  right:var(--end);top:50%;translate:50% -50%;
+  width:var(--diameter);aspect-ratio:1;
+}
+.bw-control-point .bw-power {
+  display:grid;place-items:center;pointer-events:auto;cursor:pointer;
+  position:absolute;inset:0;width:100%;height:100%;
+  margin:0;padding:0;border-radius:50%;
+}
+.bw-control-point .bw-power:focus-visible {
+  outline:2px solid white;box-shadow:0 0 0 4px #244caf;outline-offset:0;
+}
+.bw-control-layer .bw-control-point .bw-power-face {
+  display:grid;place-items:center;position:absolute;
+  inset:0;width:100%;height:100%;margin:0;pointer-events:none;
+  border-radius:50%;transform:none;transition:box-shadow .22s,background-color .22s,filter .18s;
+}
+/* The hit area is constant. Only scale the artwork printed on the material,
+   so a smaller car window or tonearm pivot still has a full size target. */
+.bw-control-layer:not([data-headset]) .bw-control-point .bw-power-face[data-embedded] {
+  inset:auto;width:clamp(40px,calc(var(--unit) * var(--print,68)),var(--diameter));height:auto;
+  aspect-ratio:1;isolation:isolate;background:transparent;box-shadow:none;
+  &::before {
+    content:"";position:absolute;inset:-16%;z-index:-1;opacity:min(1,calc(1.85 * var(--fade)));
+    background:radial-gradient(closest-side,var(--face) 0 49%,transparent);
+  }
+}
+.bw-control-layer[data-setting=alpine] {--print:54;}
+.bw-control-layer[data-setting=vinyl] {--print:64;}
+/* Catch light on the metal bearing. It tracks the rim's painted diameter,
+   independent of both the selected glyph and the size of the hit area. */
+.bw-control-layer[data-setting=vinyl] .bw-control-point[data-live]::before {
+  content:"";position:absolute;inset:auto;width:calc(71 * var(--unit));aspect-ratio:1;
+  border-radius:50%;background:conic-gradient(from 20deg,transparent 55%,#fff5c7 68%,transparent 78%);
+  mask-image:radial-gradient(closest-side,transparent 76%,#000 87%,#000 96%,transparent);
+  opacity:0;transition:opacity .24s,rotate .64s var(--bw-glide);
+}
+.bw-control-layer[data-setting=vinyl] .bw-control-point:has(.bw-power:enabled:is(:hover,:focus-visible) [data-animated=true])::before {
+  rotate:120deg;opacity:.92;
+}
+.bw-control-layer[data-setting=matrix] {--print:62;}
+.bw-control-layer[data-setting=paper] {--print:61;}
+.bw-control-layer[data-setting=city] {--print:60;}
+.bw-control-layer[data-setting=orbit] {--print:72;}
+.bw-control-layer[data-setting=orbit] .bw-control-point {
+  background:radial-gradient(closest-side,#052b37 7%,#042737f7 42%,#04273700);
+}
+.bw-landmark {
+  position:absolute;inset:auto;width:clamp(52px,calc(var(--unit) * 80),92px);
+  height:auto;aspect-ratio:1;overflow:visible;pointer-events:none;
+  opacity:calc(1 - var(--fade));
+}
+.bw-control-layer[data-setting=orbit] .bw-landmark {z-index:-1;}
+.bw-window-lights {opacity:.12;transition:opacity .65s;}
+.bw-control-point:has([data-phase=online]) .bw-window-lights {opacity:1;}
+@media (prefers-reduced-motion: no-preference) {
+  .bw-control-point[data-live]:has([data-phase=online]) .bw-orbit-stream {
+    animation:bw-orbit-flight 2.25s linear infinite;
+  }
+}
+@keyframes bw-orbit-flight {to {stroke-dashoffset:-148;}}
+
+/* Both ends of the trace lie outside the stroke. Only a phase change
+   draws the highlight, never initial mount, a traffic sample or a restart. */
+.bw-rest-trace {opacity:0;stroke-dasharray:18 130;stroke-dashoffset:22;stroke-width:2.8;stroke:#fff;}
+[data-phase=offline] .bw-rest-trace {stroke-dashoffset:-105;}
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-reduce-motion]) .bw-control-point[data-live] [data-animated=true][data-phase=offline] {
+    & .bw-rest-trace {opacity:.88;transition:stroke-dashoffset calc(.86s * var(--pace)) ease-in-out;}
+    & .bw-symbol-ink {animation:bw-standby-light calc(5s * var(--pace)) ease-in-out infinite;}
+  }
+}
+@keyframes bw-standby-light {
+  0%,100% {filter:brightness(1) drop-shadow(0 0 0 transparent);}
+  50% {filter:brightness(1.09) drop-shadow(0 0 3px color-mix(in srgb,var(--ring) 49%,transparent));}
+}
+.bw-control-layer[data-setting=aero] {--print:66;}
+.bw-control-layer[data-headset] .bw-control-point .bw-power-face {
+  inset:auto;width:calc(var(--bust) * .24);height:auto;
+  background:radial-gradient(closest-side,var(--face),color-mix(in srgb,var(--face) 88%,transparent) 50%,transparent);
+}
+.bw-control-point .bw-power:enabled:hover .bw-power-face,.bw-preview:hover .bw-control-point .bw-power-face {filter:brightness(1.13);}
+.bw-control-point .bw-power:enabled:active .bw-power-face {filter:brightness(.9);}
+.bw-gateway-main .bw-outlet-details {max-width:clamp(146px,34%,245px);}
+.bw-gateway-main .bw-scene[data-fluid][data-art=vinyl] {
+  mask-image:linear-gradient(90deg,transparent 14%,#0001 24%,#000 34%);
+}
+.bw-preview .bw-scene[data-fluid][data-art=vinyl] {
+  mask-image:linear-gradient(90deg,transparent 21%,#0001 33%,#000 47%);
+}

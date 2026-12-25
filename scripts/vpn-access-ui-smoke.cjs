@@ -158,18 +158,28 @@ app.whenReady().then(async()=>{
  const js=async source=>{try{return await w.webContents.executeJavaScript(source);}catch(error){throw new Error('UI script failed: '+source+'; '+error.message+'; renderer: '+errors.join(' | '));}};
  async function wait(condition){for(let i=0;i<80;i++){if(await js(condition))return;await sleep(50);}throw new Error('UI condition failed: '+condition);}
  async function click(selector){await js('document.querySelector('+JSON.stringify(selector)+').click()');await sleep(80);}
+ async function confirmDisconnect(){
+   await textClick('断开连接');
+   await wait('document.querySelector("[role=alertdialog]")?.textContent.includes("保持连接")');
+   await textClick('确认断开');
+   await wait('!document.querySelector("[role=alertdialog]")');
+ }
  async function textClick(text){await js('Array.from(document.querySelectorAll("button")).find(b=>b.textContent.trim()==='+JSON.stringify(text)+').click()');await sleep(80);}
  async function input(label,value){const selector='input[aria-label='+JSON.stringify(label)+']';await js('(()=>{const el=document.querySelector('+JSON.stringify(selector)+');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value").set.call(el,'+JSON.stringify(value)+');el.dispatchEvent(new Event("input",{bubbles:true}));})()');await sleep(60);}
  async function capture(name){await sleep(250);fs.writeFileSync(path.join(__dirname,name+'.png'),(await w.webContents.capturePage()).toPNG());}
  const noOverflow=()=>js('document.documentElement.scrollWidth<=window.innerWidth && document.body.scrollWidth<=window.innerWidth');
  await w.loadFile(path.join(__dirname,'index.html'));await wait('!!document.querySelector(".vpn-connection-title")');
- await js('window.dispatchEvent(new CustomEvent("fixture:proxy",{detail:{page:"dashboard",coreState:"stopped",nodes:[]}}))');await wait('document.body.innerText.includes("启动直连分流")');
- assert.equal(await js('document.body.innerText.includes("无需代理节点")'),true);await textClick('启动直连分流');await wait('document.body.innerText.includes("直连分流已启动")');await capture('vpn-access-no-node-dashboard');
- await js('window.dispatchEvent(new CustomEvent("fixture:proxy",{detail:{settings:{routingMode:"direct"},nodes:[{id:"saved",name:"Saved fixture",type:"socks",server:"127.0.0.1",port:12345}]}}))');await wait('document.body.innerText.includes("本机直连，无需代理节点")');
+ await js('window.dispatchEvent(new CustomEvent("fixture:proxy",{detail:{page:"dashboard",coreState:"stopped",nodes:[]}}))');await wait('document.querySelector(".bw-power")?.getAttribute("aria-label")==="启动直连分流"');
+ assert.equal(await js('document.querySelector(".bw-gateway").dataset.mode === "direct" && document.querySelector(".bw-select-outlet").textContent === "本机直连"'),true);await click('.bw-power[aria-label="启动直连分流"]');await wait('document.body.innerText.includes("直连分流已启动")');await capture('vpn-access-no-node-dashboard');
+ await js('window.dispatchEvent(new CustomEvent("fixture:proxy",{detail:{settings:{routingMode:"direct"},nodes:[{id:"saved",name:"Saved fixture",type:"socks",server:"127.0.0.1",port:12345}]}}))');await wait('document.querySelector(".bw-gateway").dataset.mode === "direct" && document.querySelector(".bw-select-outlet").title.includes("无需代理节点")');
  assert.equal(await noOverflow(),true);
- await click('[aria-label="选择网络出口"]');await textClick('Saved fixtureSOCKS · 127.0.0.1:12345');await wait('!document.body.innerText.includes("本机直连，无需代理节点")');
- await click('[aria-label="选择网络出口"]');await js('document.activeElement.dispatchEvent(new KeyboardEvent("keydown",{key:"Tab",shiftKey:true,bubbles:true,cancelable:true}))');assert.equal(await js('document.activeElement.textContent.includes("Saved fixture")'),true);await js('document.activeElement.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true}))');await wait('!document.querySelector("[role=dialog][aria-label=选择网络出口]")');assert.equal(await js('document.activeElement.getAttribute("aria-label")'), '选择网络出口');
- await click('[aria-label="选择网络出口"]');await textClick('本机直连（无需节点）普通公网直连，公司资源继续走 VPN 接入');await wait('document.body.innerText.includes("本机直连，无需代理节点")');await capture('vpn-access-direct-choice');
+ await click('[aria-label="选择网络出口"]');await textClick('Saved fixtureSOCKS · 127.0.0.1:12345');await wait('document.querySelector(".bw-gateway").dataset.mode === "proxy" && document.querySelector(".bw-select-outlet").textContent.includes("Saved fixture")');
+ // Wait for the previous animated dismissal and focus restoration before opening again.
+ await wait('!document.querySelector(".bw-outlets") && document.activeElement.getAttribute("aria-label")==="选择网络出口"');
+ await click('[aria-label="选择网络出口"]');
+ await wait('document.activeElement===document.querySelector(".bw-outlets button")');
+ await js('document.activeElement.dispatchEvent(new KeyboardEvent("keydown",{key:"Tab",shiftKey:true,bubbles:true,cancelable:true}))');assert.equal(await js('document.activeElement === Array.from(document.querySelectorAll(".bw-outlets button:not(:disabled)")).at(-1)'),true);await js('document.activeElement.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true}))');await wait('!document.querySelector("[role=dialog][aria-label=选择网络出口]")');assert.equal(await js('document.activeElement.getAttribute("aria-label")'), '选择网络出口');
+ await click('[aria-label="选择网络出口"]');await textClick('本机直连公司资源仍按企业 VPN 规则访问');await wait('document.querySelector(".bw-gateway").dataset.mode === "direct" && document.querySelector(".bw-select-outlet").title.includes("无需代理节点")');await capture('vpn-access-direct-choice');
  await js('window.dispatchEvent(new CustomEvent("fixture:proxy",{detail:{page:"nodes",settings:{routingMode:"rule"}}}))');
  await textClick('本机直连（无需节点）普通公网使用本机网络，公司资源按 VPN 接入配置分流选择直连');assert.equal(await js('document.querySelector("button[aria-pressed=true]").textContent.includes("本机直连")'),true);await capture('vpn-access-nodes-direct-choice');
  await js('Object.defineProperty(navigator,"clipboard",{configurable:true,value:{writeText:async value=>{window.fixtureCopied=value;}}});window.dispatchEvent(new CustomEvent("fixture:proxy",{detail:{nodes:[{id:"saved",name:"Vision fixture",type:"vless",server:"proxy.example.com",port:443,uuid:"b831381d-6324-4d53-ad4f-8cda48b30811",tls:true,reality:true,flow:"xtls-rprx-vision",publicKey:"fixture-public-key",shortId:"abcd",sni:"tls.example.com",transport:"tcp"}]}}))');
@@ -333,7 +343,7 @@ app.whenReady().then(async()=>{
  await wait('!!document.querySelector("img[alt=服务器验证码]") && document.querySelector("img[alt=服务器验证码]").naturalWidth===1');
  await js('(()=>{const img=document.querySelector("img[alt=服务器验证码]"),r=img.getBoundingClientRect();img.dispatchEvent(new MouseEvent("click",{bubbles:true,clientX:r.left+0.1,clientY:r.top+0.1}));})()');
  await sleep(80);await textClick('提交验证码');await wait('document.body.innerText.includes("VPN 隧道已连接")');
- await textClick('断开连接');await wait('!!document.querySelector("input[aria-label=登录密码]")');assert.equal(await js('document.querySelector("input[aria-label=登录密码]").value'),'');
+ await confirmDisconnect();await wait('!!document.querySelector("input[aria-label=登录密码]")');assert.equal(await js('document.querySelector("input[aria-label=登录密码]").value'),'');
  await wait('document.querySelector(".vpn-routing-overview").textContent.includes("此接入未接管流量")');
  w.webContents.send('fixture:state',{state:'failed',trafficProtected:true,error:'VPN_TRANSPORT_DOWN'});
  await wait('document.querySelector(".vpn-routing-overview").textContent.includes("已知目标受保护")');
@@ -352,15 +362,15 @@ app.whenReady().then(async()=>{
  await textClick('发送短信');await wait('document.querySelector(".vpn-auth-dialog")?.textContent.includes("请输入短信验证码")');
  assert.equal(await js('document.querySelector(".vpn-auth-dialog input[aria-label=验证码]").value'),'');
  await input('验证码','654321');await textClick('提交验证码');await wait('!document.querySelector(".vpn-auth-dialog")');
- await textClick('断开连接');
+ await confirmDisconnect();
  await wait('window.electronAPI.corporateVpn.snapshot().then(s=>s.state.state==="idle")');
  assert.equal(await js('document.querySelector(".vpn-auth-choice[aria-pressed=true]").textContent.includes("本地密码认证")'),true);
  await js('document.querySelectorAll(".vpn-auth-choice")[0].click()');await wait('document.querySelector(".vpn-auth-choice[aria-pressed=true]").textContent.includes("企业认证")');
  assert.equal(await js('window.electronAPI.corporateVpn.snapshot().then(s=>s.profiles.find(p=>p.id==="fixture-atrust").loginDomain)'), 'custom0001');
  await click('[aria-label="编辑接入配置"]');await click('#vpn-tab-advanced');
  await js('(()=>{const el=document.querySelector("select[aria-label=本机诊断日志]");Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,"value").set.call(el,"full");el.dispatchEvent(new Event("change",{bubbles:true}));})()');
- await wait('document.querySelector("#vpn-panel-advanced").textContent.includes("不记录密码、验证码")');await js('document.querySelector("select[aria-label=本机诊断日志]").scrollIntoView({block:"center"});');await capture('vpn-access-diagnostics-settings');
- await textClick('保存配置');await wait('!document.querySelector("[data-vpn-editor]")');await wait('document.querySelector(".vpn-diagnostics-bar").textContent.includes("已脱敏")');
+ await wait('document.querySelector("#vpn-panel-advanced").textContent.includes("密码、验证码和会话密钥会隐藏") && document.querySelector("select[aria-label=本机诊断日志] option[value=full]").textContent.includes("请求头、响应头、正文")');await js('document.querySelector("select[aria-label=本机诊断日志]").scrollIntoView({block:"center"});');await capture('vpn-access-diagnostics-settings');
+ await textClick('保存配置');await wait('!document.querySelector("[data-vpn-editor]")');await wait('document.querySelector(".vpn-diagnostics-bar").textContent.includes("已记录 HTTP 收发")');
  w.webContents.send('fixture:state',{state:'failed',profileId:'fixture-atrust',generation:20,error:'ATRUST_TRUSTED_ENDPOINT_REQUIRED',errorDetail:{stage:'authCheck',serverCode:'75500503',message:'authCheck failed with code 75500503: Client is not installed or web-only mode.'}});
  await wait('!!document.querySelector(".vpn-error-detail[open]")');assert.equal(await noOverflow(),true);
  await js('Object.defineProperty(navigator,"clipboard",{configurable:true,value:{writeText:async value=>{window.fixtureCopied=value;}}});void 0;');await textClick('复制错误详情');assert.equal(await js('JSON.parse(window.fixtureCopied).serverCode'),'75500503');
@@ -432,7 +442,7 @@ app.whenReady().then(async()=>{
  w.webContents.sendInputEvent({type:'keyDown',keyCode:'Escape'});w.webContents.sendInputEvent({type:'keyUp',keyCode:'Escape'});
  await wait('!document.querySelector("[role=alertdialog]")');
  assert.deepEqual(await js('window.electronAPI.corporateVpn.snapshot().then(s=>s.fixtureDisconnectCalls)'), []);
- await textClick('断开连接');await wait('document.querySelector(".vpn-multi-summary strong")?.textContent==="1"');
+ await confirmDisconnect();await wait('document.querySelector(".vpn-multi-summary strong")?.textContent==="1"');
  assert.equal(await js('window.electronAPI.corporateVpn.snapshot().then(s=>s.states["multi-a"].state)'), 'connected');
  assert.deepEqual(await js('window.electronAPI.corporateVpn.snapshot().then(s=>s.fixtureDisconnectCalls)'), ['multi-b']);
  await textClick('断开全部');await wait('!!document.querySelector("[role=alertdialog]")');

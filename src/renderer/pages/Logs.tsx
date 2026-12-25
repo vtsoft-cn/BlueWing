@@ -1,224 +1,153 @@
-import React, { useState, useEffect, useRef } from 'react';
-import {Trash2,
-  Copy,
-  Pause,
-  Play,
-  Search,
-  Download,
-  Check,} from 'lucide-react';
-import { LogEntry } from '../../types';
+import { Segment } from '../components/Segment';
+import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import { Check, ChevronDown, Copy, Download, Pause, Play, Search, Trash2, X } from 'lucide-react';
+import { LOG_WINDOW } from '../../types';
+import { asLine, entryModel, levels, sources, LogLines, type LogRow, type LogScroll } from './LogLines';
+import { HttpInspector } from '../components/HttpInspector';
+import { confirmDialog } from '../components/ConfirmDialog';
 import { toast } from '../components/Toast';
+import './logs.css';
 
-export const Logs: React.FC = () => {
-  const [logs, setLogs] = useState<LogEntry[]>([]);
-  const [levelFilter, setLevelFilter] = useState<'all' | 'debug' | 'info' | 'warn' | 'error'>('all');
-  const [searchQuery, setSearchQuery] = useState('');
-  const [isPaused, setIsPaused] = useState(false);
+// The rest of the app receives traffic counters every second. They do not
+// change the log viewer and should never trigger a second pass over its rows.
+export const Logs = React.memo(function Logs() {
+  const [inspect, setInspect] = useState(false);
+  const [logs, setLogs] = useState<LogRow[]>([]);
+  const cursor = useRef<string>(undefined);
+  const [clearing, setClearing] = useState(false);
+  const [missing, setMissing] = useState(false);
+  const [level, setLevel] = useState('all');
+  const [key, setKey] = useState('');
+  const [attempt, setAttempt] = useState('');
+  const [mode, setMode] = useState<'all'|'operations'|'issues'>('all');
+  const [paused, pause] = useState(false);
   const [copied, setCopied] = useState(false);
-  const logEndRef = useRef<HTMLDivElement | null>(null);
-
+  const scroll = useRef<LogScroll>(null);
+  const blocked = paused || clearing || inspect;
   useEffect(() => {
-    if (!window.electronAPI) return;
-
-    // Load full historical logs immediately upon opening page
-    if (window.electronAPI.logs?.getAll) {
-      window.electronAPI.logs.getAll().then((saved) => {
-        if (saved && saved.length > 0) {
-          setLogs(saved);
+    const api = window.electronAPI?.logs;
+    if (blocked || !api) return;
+    let valid = true, reading = false, timer: number | undefined;
+    // Pull only while this page is visible. A slow renderer has at most one
+    // request in flight and never accumulates a backlog of per-line messages.
+    const read = async () => {
+      window.clearTimeout(timer);
+      if (!valid || reading || document.hidden) return;
+      reading = true;
+      let delay = 750;
+      try {
+        const { reset, entries } = await api.read(cursor.current);
+        if (!valid || document.hidden) return;
+        setMissing(false);
+        if (reset || entries.length) {
+          const fresh = entries.map(entryModel);
+          cursor.current = entries.at(-1)?.id;
+          setLogs(previous => reset ? fresh : previous.concat(fresh).slice(-LOG_WINDOW));
+          delay = 350;
         }
-      }).catch(() => {});
-    }
-
-    // Subscribe to live log streaming
-    const handleNewLog = (entry: LogEntry) => {
-      setLogs((prev) => {
-        if (prev.length > 0 && prev[prev.length - 1].id === entry.id) {
-          return prev;
-        }
-        return [...prev.slice(-999), entry];
-      });
-    };
-
-    const unsubLogs = window.electronAPI.logs?.onLogAdded?.(handleNewLog);
-
-    return () => {
-      unsubLogs?.();
-    };
-  }, []);
-
-  const handleClear = async () => {
-    setLogs([]);
-    if (window.electronAPI?.logs?.clear) {
-      await window.electronAPI.logs.clear();
-    }
-  };
-
-  useEffect(() => {
-    if (!isPaused) {
-      logEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-    }
-  }, [logs, isPaused]);
-
-  const filteredLogs = logs.filter((log) => {
-    const matchLevel = levelFilter === 'all' || log.level === levelFilter;
-    const matchSearch =
-      searchQuery === '' || log.message.toLowerCase().includes(searchQuery.toLowerCase());
-    return matchLevel && matchSearch;
-  });
-
-  const handleCopy = () => {
-    const text = filteredLogs.map((l) => `[${l.timestamp}] [${l.level.toUpperCase()}] ${l.message}`).join('\n');
-    navigator.clipboard.writeText(text);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
-  };
-
-  const handleExport = async () => {
-    if (window.electronAPI?.logs?.exportLogs) {
-      const res = await window.electronAPI.logs.exportLogs();
-      if (res.success && res.filePath) {
-        toast.success(`日志已导出至: ${res.filePath}`);
-        return;
-      } else if (res.error) {
-        toast.error(`导出失败: ${res.error}`);
-        return;
+      } catch {
+        if (valid) setMissing(true);
+        delay = 2500;
+      } finally {
+        reading = false;
+        if (valid && !document.hidden) timer = window.setTimeout(read, delay);
       }
-    }
-    const text = filteredLogs.map((l) => `[${l.timestamp}] [${l.level.toUpperCase()}] ${l.message}`).join('\n');
-    const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `bluewing_log_${Date.now()}.txt`;
-    a.click();
-    URL.revokeObjectURL(url);
+    };
+    void read();
+    document.addEventListener('visibilitychange', read);
+    return () => {
+      valid = false;
+      window.clearTimeout(timer);
+      document.removeEventListener('visibilitychange', read);
+    };
+  }, [blocked]);
+
+  const term = useDeferredValue(key.trim().toLowerCase());
+  const rows = useMemo(() => {
+    if (!term && !attempt && level === 'all' && mode === 'all') return logs;
+    return logs.filter(({entry, id}) => {
+      if (attempt && id !== attempt) return false;
+      if (mode === 'operations' && !id) return false;
+      if (mode === 'issues' && entry.level !== 'error' && entry.level !== 'warn') return false;
+      if (level !== 'all' && level !== entry.level) return false;
+      return !term || asLine(entry).toLowerCase().includes(term) || sources[entry.source]?.includes(term);
+    });
+  }, [logs, mode, attempt, level, term]);
+
+  const toLatest = () => scroll.current?.latest();
+  const showAttempt = useCallback((id: string) => {
+    setKey(''); setLevel('all'); setMode('operations'); setAttempt(id);
+  }, []);
+  const copiedTimer = useRef<number>(undefined);
+  useEffect(() => () => window.clearTimeout(copiedTimer.current), []);
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(rows.map(({entry}) => asLine(entry)).join('\n'));
+      setCopied(true);
+      window.clearTimeout(copiedTimer.current);
+      copiedTimer.current = window.setTimeout(() => setCopied(false), 1800);
+    } catch { toast.error('无法复制，请检查剪贴板权限'); }
+  };
+  const save = async () => {
+    const filtered = attempt || level !== 'all' || mode !== 'all' || key.trim() || paused;
+    try {
+      const res = await window.electronAPI.logs.exportLogs(filtered ? rows.map(r => r.entry.id) : undefined);
+      if (res.success) toast.success('日志已导出');
+      else if (res.error) toast.error('导出失败，请检查目标位置');
+    } catch { toast.error('导出失败，请检查目标位置'); }
+  };
+  const clear = async () => {
+    if (!await confirmDialog({ title: '清空运行日志？', message: '清除本机运行日志，单独保存的 VPN 诊断文件不受影响。', danger: true, confirmText: '清空' })) return;
+    try {
+      setClearing(true);
+      await window.electronAPI.logs.clear();
+      cursor.current = undefined;
+      setLogs([]);
+      pause(false); setAttempt(''); setKey(''); setMode('all'); setLevel('all'); toLatest();
+    } catch { toast.error('未能清空运行日志'); }
+    finally { setClearing(false); }
   };
 
-  return (
-    <div className="space-y-4 h-[calc(100vh-6.5rem)] flex flex-col">
-      {/* Toolbar */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white dark:bg-slate-900 p-4 rounded-2xl border border-slate-200/80 dark:border-slate-800/80 shadow-sm flex-shrink-0">
-        {/* Search */}
-        <div className="relative flex-1 max-w-sm">
-          <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="搜索日志关键字..."
-            className="w-full pl-9 pr-4 py-1.5 rounded-lg text-xs bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100 focus:outline-none"
-          />
-        </div>
-
-        {/* Filters & Actions */}
-        <div className="flex items-center space-x-2">
-          {/* Level Filter */}
-          <div className="flex items-center p-0.5 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs">
-            {(['all', 'info', 'warn', 'error'] as const).map((lvl) => (
-              <button
-                key={lvl}
-                onClick={() => setLevelFilter(lvl)}
-                className={`px-2.5 py-1 rounded-md text-[11px] font-medium capitalize transition-all ${
-                  levelFilter === lvl
-                    ? 'bg-blue-600 text-white shadow-sm'
-                    : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
-                }`}
-              >
-                {lvl === 'all' ? '全部' : lvl}
-              </button>
-            ))}
-          </div>
-
-          <button
-            onClick={() => setIsPaused(!isPaused)}
-            className={`p-2 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-medium flex items-center space-x-1 ${
-              isPaused ? 'text-amber-500' : 'text-slate-600 dark:text-slate-300'
-            }`}
-            title={isPaused ? '恢复自动滚动' : '暂停自动滚动'}
-          >
-            {isPaused ? <Play className="w-3.5 h-3.5" /> : <Pause className="w-3.5 h-3.5" />}
-          </button>
-
-          <button
-            onClick={handleCopy}
-            className="p-2 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 transition-colors"
-            title="复制日志"
-          >
-            {copied ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5" />}
-          </button>
-
-          <button
-            onClick={handleExport}
-            className="p-2 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 transition-colors"
-            title="导出日志到文本文件"
-          >
-            <Download className="w-3.5 h-3.5" />
-          </button>
-
-          <button
-            onClick={handleClear}
-            className="p-2 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-red-500 transition-colors"
-            title="清空当前日志"
-          >
-            <Trash2 className="w-3.5 h-3.5" />
-          </button>
-        </div>
-      </div>
-
-      {/* Terminal View */}
-      <div className="flex-1 bg-slate-950 rounded-2xl border border-slate-800 p-4 font-mono text-xs overflow-y-auto space-y-1 select-text shadow-inner">
-        {filteredLogs.length > 0 ? (
-          filteredLogs.map((log) => {
-            const isErr = log.level === 'error';
-            const isWarn = log.level === 'warn';
-            return (
-              <div key={log.id} className="flex items-start space-x-2 leading-relaxed">
-                <span className="text-slate-500 select-none shrink-0 font-mono text-[11px]">
-                  {log.timeFormatted || (log.timestamp ? log.timestamp.split('T')[1]?.replace('Z', '') : '')}
-                </span>
-                <span
-                  className={`text-[9px] font-bold uppercase px-1 py-0.2 rounded select-none shrink-0 ${
-                    log.source === 'core'
-                      ? 'bg-purple-500/20 text-purple-400 border border-purple-500/30'
-                      : log.source === 'system'
-                      ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30'
-                      : log.source === 'net'
-                      ? 'bg-cyan-500/20 text-cyan-400 border border-cyan-500/30'
-                      : 'bg-slate-700/50 text-slate-400 border border-slate-600/30'
-                  }`}
-                >
-                  {log.source || 'app'}
-                </span>
-                <span
-                  className={`text-[10px] font-bold uppercase px-1 rounded select-none shrink-0 ${
-                    isErr
-                      ? 'bg-red-500/20 text-red-400'
-                      : isWarn
-                      ? 'bg-amber-500/20 text-amber-400'
-                      : 'bg-blue-500/20 text-blue-400'
-                  }`}
-                >
-                  {log.level}
-                </span>
-                <span
-                  className={`flex-1 break-all ${
-                    isErr
-                      ? 'text-red-300'
-                      : isWarn
-                      ? 'text-amber-200'
-                      : 'text-slate-300'
-                  }`}
-                >
-                  {log.message}
-                </span>
-              </div>
-            );
-          })
-        ) : (
-          <div className="text-slate-600 text-center py-16">暂无匹配的日志记录</div>
-        )}
-        <div ref={logEndRef} />
+  return <div className="bw-log">
+    <div className="bw-titlebar">
+      <div><h2>运行日志</h2>
+        <p>点击记录编号，查看同一次操作的各个阶段和耗时。</p></div>
+      <div className="bw-head-actions">
+        {inspect && <HttpInspector onClose={()=>setInspect(false)}/>}
+        <button className="bw-button" onClick={()=>setInspect(true)}>HTTP 收发</button>
+        <button className="bw-button" disabled={!rows.length} onClick={save}><Download size={15}/>导出日志</button>
+        <button aria-label="清空日志" title="清空日志" disabled={clearing} onClick={clear}><Trash2 size={16}/></button>
       </div>
     </div>
-  );
-};
+    <section className="bw-card bw-log-panel">
+      <div className="bw-log-toolbar">
+        <Segment value={mode}  aria-label="记录类型">
+          {([['all','全部记录'],['operations','操作过程'],['issues','警告与错误']] as const).map(([id, title]) =>
+            <button key={id} aria-pressed={mode === id} onClick={() => {
+              setMode(id); setAttempt(''); setLevel('all');
+            }}>{title}</button>)}
+        </Segment>
+        <label className="bw-search"><Search size={15}/><input type="search" aria-label="搜索日志" placeholder="搜索内容或错误码"
+          value={key} onChange={e => setKey(e.target.value)} /></label>
+        {mode !== 'issues' && <select aria-label="日志级别" value={level} onChange={e=>setLevel(e.target.value)}>
+          <option value="all">所有级别</option>
+          {Object.entries(levels).map(([v, name]) => <option key={v} value={v}>{name}</option>)}
+        </select>}
+        <button title={paused ? '继续刷新' : '暂停刷新'} aria-label={paused ? '继续刷新' : '暂停刷新'}
+          onClick={() => { if (paused) toLatest(); pause(!paused); }}>{paused ? <Play size={16}/> : <Pause size={16}/>}</button>
+        <button aria-label="复制当前列表" title="复制当前列表" onClick={copy} disabled={!rows.length}>{copied ? <Check size={16}/> : <Copy size={16}/>}</button>
+      </div>
+      {attempt && <div className="bw-record-filter"><button className="bw-link" onClick={() => setAttempt('')}>
+        <X size={15}/>{'#' + attempt}</button>
+        <span>+ 表示距上一步的耗时，右侧为累计耗时。</span>
+      </div>}
+      <LogLines ref={scroll} rows={rows} onAttempt={showAttempt}
+        key={JSON.stringify([mode, attempt, level, term])}/>
+      <div className="bw-log-status">
+        <span>{missing ? '读取失败，正在重试' : paused ? '已暂停刷新' : '实时更新'} · 显示 {rows.length} 条</span>
+        <span>导出前已过滤常见凭据，分享前请检查地址等信息。</span>
+        <button className="bw-link" onClick={toLatest}>最新记录 <ChevronDown size={14}/></button>
+      </div>
+    </section>
+  </div>;
+});

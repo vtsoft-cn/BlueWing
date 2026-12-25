@@ -1,13 +1,16 @@
+import { Segment } from '../components/Segment';
 import React, { useEffect, useState } from 'react';
 import { AppWindow, Check, Globe, Network, Search } from 'lucide-react';
 import type { InstalledAppInfo, ProxyNode, RouteRule } from '../../types';
 import { canBackUpUpload, canPairUdp, supportsIndependentConnection } from '../../utils/routingPools';
-import { isValidDomain, isValidIpLiteral } from '../../utils/ip';
+import { parseRuleDomains, addressPattern, parseSites } from '../../utils/sitePatterns';
+import { isValidIpLiteral } from '../../utils/ip';
 import { ModalCloseX, useModalClose } from '../components/ModalShell';
 import { Select } from '../components/Select';
 import { Button, FieldLabel, Input, Textarea, inputCls } from '../components/ui';
 
 interface Props {
+  draftHost?: string;
   canRecover: boolean;
   className?: string;
   rule: RouteRule | null;
@@ -53,32 +56,20 @@ const matchTypes = [
   { key: 'app', label: 'Windows 程序', icon: AppWindow },
 ] as const;
 
-function validDomainEntry(entry: string) {
-  if (/^(keyword|regexp):.+/.test(entry)) return true;
-  if (entry.startsWith('geosite:')) return /^geosite:[a-zA-Z0-9_@.-]+$/.test(entry);
-  return isValidDomain(entry.replace(/^(domain|full):/, ''));
-}
-
-function validIpEntry(entry: string) {
-  if (entry.startsWith('geoip:')) return /^geoip:[a-zA-Z0-9_.-]+$/.test(entry);
-  const [address, prefix, ...rest] = entry.split('/');
-  return !rest.length && isValidIpLiteral(address) &&
-    (prefix === undefined || (/^\d+$/.test(prefix) && Number(prefix) <= (address.includes(':') ? 128 : 32)));
-}
-
-export function RouteRuleEditor({ rule, nodes, activeNodeId, onSave, className, canRecover }: Props) {
+export function RouteRuleEditor({ rule, draftHost, nodes, activeNodeId, onSave, className, canRecover }: Props) {
   const close = useModalClose();
-  const [name, setName] = useState(rule?.name || '');
+  const draftIp = !!draftHost && isValidIpLiteral(draftHost);
+  const [name, setName] = useState(rule?.name || draftHost || '');
   const [outbound, setOutbound] = useState(rule?.outbound || 'proxy');
   const [independent, setIndependent] = useState(rule?.independentConnection === true);
   const [mode, setMode] = useState(rule?.independentMode ?? 'auto');
   const [backupId, setBackupId] = useState(rule?.uploadFallbackId ?? '');
-  const [domains, setDomains] = useState(rule?.domains?.join('\n') || '');
-  const [ips, setIps] = useState(rule?.ip?.join('\n') || '');
+  const [domains, setDomains] = useState(rule?.domains?.join('\n') || (draftHost && !draftIp ? draftHost : ''));
+  const [ips, setIps] = useState(rule?.ip?.join('\n') || (draftIp ? draftHost! : ''));
   const [programs, setPrograms] = useState(rule?.processName?.join('\n') || '');
   const [applications, setApplications] = useState<string[]>([]);
   const [error, setError] = useState('');
-  const [showIP, setShowIP] = useState(!!rule?.ip?.length);
+  const [showIP, setShowIP] = useState(!!rule?.ip?.length || draftIp);
   const [query, setQuery] = useState('');
   const [kind, setKind] = useState<'site' | 'app'>(rule?.processName?.length || rule?.processPath?.length ? 'app' : 'site');
   const combined = !!((rule?.domains?.length || rule?.ip?.length) && (rule.processName?.length || rule.processPath?.length));
@@ -106,21 +97,36 @@ export function RouteRuleEditor({ rule, nodes, activeNodeId, onSave, className, 
 
   function submit(event: React.FormEvent) {
     event.preventDefault();
-    const domainList = !isApp || combined ? lines(domains) : [];
-    const ipList = !isApp || combined ? lines(ips) : [];
+    let domainList: string[] = [], ipList: string[] = [];
+    if (!isApp || combined) {
+      try {
+        for (const line of lines(domains)) {
+          if (/^(keyword|regexp|geosite):/.test(line)) domainList.push(...parseRuleDomains(line));
+          else for (const pattern of parseSites(line)) {
+            if (pattern.kind === 'network' || pattern.kind === 'ip') ipList.push(pattern.text);
+            else domainList.push(pattern.text);
+          }
+        }
+        for (const ip of lines(ips)) ipList.push(/^geoip:[a-zA-Z0-9_.-]+$/.test(ip) ? ip : addressPattern(ip).text);
+        domainList = [...new Set(domainList)];
+        ipList = [...new Set(ipList)];
+      } catch (err) { return setError((err as Error).message); }
+    }
     const processName = isApp || combined ? selected : [];
-    if (!name.trim()) return setError('请填写规则名称');
+    const previous = [...rule?.domains ?? [], ...rule?.ip ?? []];
+    const onlyPattern = domainList.length + ipList.length === 1 && !isApp && !combined;
+    const auto = !name.trim() || (previous.length === 1 && previous[0] === name.trim());
+    const title = onlyPattern && auto ? (domainList[0] || ipList[0]) : name.trim();
+    if (!title) return setError('请填写规则名称');
     if (fixed && !target) return setError('指定节点已不存在，请重新选择网络出口');
     if (automatic && canRecover && backupId && !backup) return setError('备用节点已失效，请重新选择或关闭备用线路');
     if (processName.some(p => !/^[^\\/:*?"<>|]+\.exe$/i.test(p))) return setError('请填写程序文件名，例如 Code.exe，每行一个');
-    if (domainList.some(d => !validDomainEntry(d))) return setError('请填写域名，例如 example.com，不要带网址路径');
-    if (ipList.some(ip => !validIpEntry(ip))) return setError('请检查 IP 地址或网段格式');
     if (!processName.length && !domainList.length && !ipList.length && !(isApp && rule?.processPath?.length) &&
         !rule?.port && !rule?.protocol && !rule?.network) {
       return setError(isApp ? '请选择程序或输入 .exe 文件名' : '请至少填写一个域名或 IP 地址');
     }
     const result: RouteRule = {
-      ...rule, id: rule?.id || crypto.randomUUID(), enabled: rule?.enabled ?? true, name: name.trim(), outbound,
+      ...rule, id: rule?.id || crypto.randomUUID(), enabled: rule?.enabled ?? true, name: title, outbound,
       domains: domainList.length ? domainList : undefined, ip: ipList.length ? ipList : undefined,
       processName: processName.length ? processName : undefined,
       processPath: isApp || combined ? rule?.processPath : undefined,
@@ -146,15 +152,14 @@ export function RouteRuleEditor({ rule, nodes, activeNodeId, onSave, className, 
             <Input id="rule-name" value={name} onChange={e => setName(e.target.value)} placeholder="例如 视频会议、开发工具" />
           </div>
           <div>
-            <div className="mb-3 flex gap-1 rounded-xl bg-slate-100 p-1 dark:bg-slate-950/60">
+            <Segment value={kind} className="mb-3 w-full" aria-label="规则类型">
               {matchTypes.map(({ key, label, icon: Icon }) => (
                 <button type="button" key={key} aria-pressed={kind === key} onClick={() => { setKind(key); setError(''); }}
-                  className={'flex flex-1 items-center justify-center gap-2 rounded-lg py-2 font-medium ' + (kind === key
-                    ? 'bg-white text-blue-600 shadow-sm dark:bg-slate-800 dark:text-blue-400' : 'text-slate-500 dark:text-slate-400')}>
+                  className="flex-1 justify-center">
                   <Icon size={15}/>{label}
                 </button>
               ))}
-            </div>
+            </Segment>
             {combined && <p className="mb-2 text-amber-600 dark:text-amber-400">这条已有规则同时限制程序和目标地址，两个标签页中的条件均会保留。</p>}
             {isApp ? (
               <div className="space-y-2">
@@ -181,12 +186,12 @@ export function RouteRuleEditor({ rule, nodes, activeNodeId, onSave, className, 
               </div>
             ) : (
               <div className="space-y-1.5">
-                <FieldLabel htmlFor="rule-domains">域名 · 每行一个，默认包含子域名</FieldLabel>
+                <FieldLabel htmlFor="rule-domains">网站和 IP · 可一次添加多条</FieldLabel>
                 <Textarea id="rule-domains" rows={3} className="font-mono" value={domains} onChange={e => setDomains(e.target.value)}
-                  placeholder={'example.com\nfull:assets.example.org'} />
-                <p className="text-[11px] text-slate-500 dark:text-slate-400">支持 domain:、full:、geosite:、keyword: 和 regexp:</p>
+                  placeholder={'*.example.com\nassets.example.org\n192.168.*'} />
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">*.example.com 包含主域和所有子域。只写域名时精确匹配。</p>
                 <button type="button" aria-expanded={showIP} className="pt-1 text-blue-600 dark:text-blue-400" onClick={()=>setShowIP(!showIP)}>
-                  {showIP ? '收起 IP 与网段' : '+ 添加 IP 或网段'}
+                  {showIP ? '收起 IP 与网段' : '+ 单独填写 IP 或网段'}
                 </button>
                 {showIP && <Textarea aria-label="IP 与网段" rows={2} className="font-mono" value={ips} onChange={e=>setIps(e.target.value)} placeholder={'192.168.1.0/24\ngeoip:cn'} />}
               </div>
@@ -217,15 +222,14 @@ export function RouteRuleEditor({ rule, nodes, activeNodeId, onSave, className, 
           )}
           {independent && managed && fixed && (
             <div>
-              <div role="group" aria-label="独立连接策略" className="flex rounded-xl bg-slate-100 p-1 dark:bg-slate-950/60">
+              <Segment value={mode} className="w-full" aria-label="独立连接策略">
                 {([['auto','自动恢复'],['reuse','始终复用'],['fresh','每次新建']] as const).map(([key,label])=>(
                   <button type="button" key={key} aria-pressed={mode === key} onClick={()=>setMode(key)}
-                    className={'flex-1 rounded-lg py-2 font-medium ' + (mode === key
-                      ? 'bg-white text-blue-600 shadow-sm dark:bg-slate-800 dark:text-blue-400' : 'text-slate-500 dark:text-slate-400')}>
+                    className="flex-1 justify-center">
                     {label}
                   </button>
                 ))}
-              </div>
+              </Segment>
               <p className="mt-1.5 text-[11px] leading-5 text-slate-500 dark:text-slate-400">
                 {mode === 'fresh' ? '每条连接都通过指定节点新建隧道。适合频繁重连的程序，首次连接可能较慢。'
                   : mode === 'reuse' ? '这条规则始终使用自己的复用连接。'

@@ -285,9 +285,10 @@ export function applyCorporateConfig(
     ...internetFallback,
     ...adaptivePublic,
   ];
-  const predefined = config.dns.rules.filter((r: any) => r.action === 'predefined');
-  config.dns.rules = [...dnsRules, ...predefined, ...internetDNS,
-    ...config.dns.rules.filter((r: any) => r.action !== 'predefined')];
+  const priority = (r: any) => r.action === 'predefined' || r.server === 'vpn-dns' ||
+    (!!r.domain || !!r.domain_suffix) && (r.server !== 'direct-dns');
+  config.dns.rules = [...dnsRules, ...config.dns.rules.filter(priority), ...internetDNS,
+    ...config.dns.rules.filter((r: any) => !priority(r))];
   for (const inbound of config.inbounds) {
     if (inbound.type === 'tun') {
       // Never capture the fixed local endpoints or known gateway IPs into the company tunnel.

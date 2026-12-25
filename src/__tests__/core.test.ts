@@ -16,6 +16,7 @@ import { TakeoverLinkage } from '../main/system/TakeoverLinkage';
 import { TunAdapter } from '../main/system/TunAdapter';
 import { ProxyNode, RouteRule, AppRule, DnsConfig, AppSettings } from '../types';
 import { isValidIpLiteral, isValidDomain } from '../utils/ip';
+import { matchingRecords, validateRecord } from '../utils/hostMappings';
 import { vlessShareLink } from '../utils/vlessShareLink';
 
 const execFileAsync = promisify(execFile);
@@ -453,8 +454,8 @@ describe('ConfigGenerator', () => {
   test('No nodes or explicit direct mode keeps ordinary traffic and DNS local while preserving blocks', () => {
     for (const [nodes, routingMode] of [[[], 'rule'], [sampleNodes, 'direct']] as const) {
       const config = ConfigGenerator.generate('hy1', [...nodes], [
-        { id: 'ordinary', name: 'Pinned route', enabled: true, domains: ['full:ordinary.example'], outbound: 'hy1' },
-        { id: 'blocked', name: 'Block', enabled: true, domains: ['full:blocked.example'], outbound: 'block' },
+        { id: 'ordinary', name: 'Pinned route', enabled: true, domains: ['ordinary.example'], outbound: 'hy1' },
+        { id: 'blocked', name: 'Block', enabled: true, domains: ['blocked.example'], outbound: 'block' },
       ], [], defaultDns, { ...defaultSettings, routingMode });
       const selector = config.outbounds.find((o: any) => o.tag === 'proxy');
       assert.deepEqual(selector.outbounds, ['direct']);
@@ -567,6 +568,31 @@ describe('ConfigGenerator', () => {
     assert.ok(!allDomains.includes('valid.example.org'));
   });
 
+  test('DNS wildcard precedence, strict name validation and direct dialer rules', () => {
+    const entry = (domain:string, ip = '10.0.0.5') => ({id:domain + ip, domain, ip, enabled:true});
+    const hosts = [entry('*.TEST.'),entry('*.dev.test','fd00::3'),entry('*.dev.test', '10.0.0.6'),
+      entry('git.dev.test', '10.0.0.7'), {...entry('*.ops.dev.test'), enabled:false}];
+    for (const pattern of ['*','*.*','*.','*. test','*.test..','test.*','*test','*.test/a','https://x.test',
+      'a.*.test','*.127.0.0.1', '10.10.0.1', '*.bad_domain']) assert.ok(validateRecord(entry(pattern)), pattern);
+    for (const ip of ['1.2.3.09','[fd00::1]','10.0.0.0/8','fd00::1::2','1.2.3.256']) assert.ok(validateRecord(entry('*.test', ip)));
+    assert.ok(validateRecord(entry('*.DEV.test.', '10.0.0.9'), hosts));
+    assert.deepEqual(matchingRecords(hosts,'test').map(r=>r.ip), ['10.0.0.5']);
+    assert.deepEqual(matchingRecords(hosts,'notatest'), []);
+    assert.deepEqual(matchingRecords(hosts,'Git.Dev.Test.').map(r=>r.ip), ['10.0.0.7']);
+    assert.deepEqual(matchingRecords(hosts,'a.ops.dev.test').map(r=>r.ip), ['fd00::3','10.0.0.6']);
+    const cfg = ConfigGenerator.generate('vless', sampleNodes, [], [], {...defaultDns, hosts, mode:'fakeip'}, defaultSettings);
+    const [exact,sub,root] = cfg.dns.rules;
+    assert.deepEqual(exact.domain,['git.dev.test']);
+    assert.deepEqual(sub.domain_suffix,['dev.test']);
+    assert.deepEqual(sub.answer, ['*. 60 IN AAAA fd00::3','*. 60 IN A 10.0.0.6']);
+    assert.deepEqual(root.domain_suffix,['test']);
+    const direct = cfg.route.rules.find((r:any)=>r.domain_suffix?.includes('dev.test'));
+    assert.deepEqual(direct.domain,['git.dev.test']);
+    assert.deepEqual(direct.domain_suffix,['dev.test','test']);
+    assert.equal(direct.outbound,'direct');
+    assert.equal(cfg.route.default_domain_resolver,undefined);
+  });
+
   test('Validates hosts-containing config against sing-box.exe check (fakeip mode)', async () => {
     const dnsWithHosts: DnsConfig = {
       ...defaultDns,
@@ -574,6 +600,7 @@ describe('ConfigGenerator', () => {
       hosts: [
         { id: 'h1', domain: 'git.internal.corp', ip: '10.20.30.40', enabled: true },
         { id: 'h2', domain: 'mirror.internal.corp', ip: 'fd00::10', enabled: true },
+        { id: 'h3', domain: '*.internal.corp', ip: '10.20.30.41', enabled: true },
       ],
     };
     const config = ConfigGenerator.generate('vless', sampleNodes, [], [], dnsWithHosts, {

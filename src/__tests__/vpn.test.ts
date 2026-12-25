@@ -129,6 +129,20 @@ describe('ConfigGenerator VPN 注入', () => {
     assert.ok(fakeipIdx > vpnIdx, 'vpn dns rule must precede fakeip catch-all');
   });
 
+  test('企业固定映射和内网 DNS 都先于用户通配符，VPN 路由也优先', () => {
+    const config = ConfigGenerator.generate('node-test', [sampleNode], [], [],
+      {...sampleDns, hosts:[{id:'h',domain:'*.example.com',ip:'192.0.2.4',enabled:true}]},
+      defaultSettings, undefined, undefined, {...sampleVpn, hosts:{'git.corp.example.com':['10.1.2.3']}});
+    const [fixed, corp, local] = config.dns.rules;
+    assert.deepEqual(fixed.domain, ['git.corp.example.com']);
+    assert.equal(corp.server, 'vpn-dns');
+    assert.deepEqual(local.domain_suffix, ['example.com']);
+    const rules = config.route.rules;
+    const vpn = rules.findIndex((r:any)=>r.outbound==='vpn-corp' && r.domain_suffix?.includes('corp.example.com'));
+    const direct = rules.findIndex((r:any)=>r.outbound==='direct' && r.domain_suffix?.includes('example.com'));
+    assert.ok(vpn>=0 && direct>vpn);
+  });
+
   test('引擎 VPN 固定域名解析:predefined DNS 规则+域名路由先于全局 Hosts 直连', () => {
     const config = generateWithVpn({
       ...sampleVpn,

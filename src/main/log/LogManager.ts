@@ -1,13 +1,21 @@
 import fs from 'fs';
 import path from 'path';
 import type { BrowserWindow } from 'electron';
-import { LogEntry } from '../../types';
+import { LOG_WINDOW, type LogEntry, type LogBatch } from '../../types';
+import { Operation, OperationArea } from './Operation';
+import { redactLogMessage } from '../security/DiagnosticRedaction';
 import { Database } from '../db/Database';
+
+// Construct one formatter for the lifetime of the process, not one per message.
+const clock = new Intl.DateTimeFormat('zh-CN', { hourCycle: 'h23', hour: '2-digit', minute: '2-digit', second: '2-digit', fractionalSecondDigits: 3 });
+const marker = Buffer.from('[TRIMMED] 日志超过 10MB 上限,较旧内容已裁剪,以下为最新部分\n');
 
 export class LogManager {
   private static instance: LogManager;
   private logBuffer: LogEntry[] = [];
-  private readonly maxBufferSize = 1000;
+  // Keep references to the last displayed window plus one in-flight batch.
+  // Pause must freeze exports, even after the live buffer has rolled over.
+  private delivered: LogEntry[] = [];
   private readonly maxFileSizeBytes = 10 * 1024 * 1024; // 10 MB per log file
 
   private logDir: string;
@@ -16,7 +24,7 @@ export class LogManager {
 
   // Asynchronous write queue to prevent main thread event loop blockage
   private writeQueue: string[] = [];
-  private isWriting = false;
+  private pending?: Promise<void>;
   private flushTimer: NodeJS.Timeout | null = null;
 
   private constructor() {
@@ -38,12 +46,6 @@ export class LogManager {
     // 1. Load historical logs from disk on startup
     this.loadHistoryFromDisk();
 
-    // 2. Schedule periodic async queue flush (every 100ms)
-    this.flushTimer = setInterval(() => {
-      this.flushQueueAsync();
-    }, 100);
-    this.flushTimer.unref();
-
     // Initial system start event
     this.addLog('info', '青翼连接 运行日志系统初始化完成', 'app');
   }
@@ -62,19 +64,14 @@ export class LogManager {
   /**
    * Load existing lines from bluewing.log on app startup into the memory buffer
    */
-  private loadHistoryFromDisk() {
+  private loadHistoryFromDisk(): void {
     try {
       if (!fs.existsSync(this.logFilePath)) return;
 
       const stats = fs.statSync(this.logFilePath);
       if (stats.size === 0) return;
 
-      // 启动时超限:保留最新 5MB(总量恒 ≤ 10MB)
-      if (stats.size > this.maxFileSizeBytes) {
-        this.trimLogFileInPlace();
-        return;
-      }
-
+      // The first asynchronous append handles any overdue rotation.
       // Read last ~500KB to avoid reading massive historical files
       const readSize = Math.min(stats.size, 512 * 1024);
       const buffer = Buffer.alloc(readSize);
@@ -83,7 +80,7 @@ export class LogManager {
       fs.closeSync(fd);
 
       const content = buffer.toString('utf8');
-      const lines = content.split(/\r?\n/).filter((l) => l.trim().length > 0);
+      const lines = content.trimEnd().split(/\r?\n/).slice(-LOG_WINDOW);
 
       const parsedEntries: LogEntry[] = [];
       // Regex parses [ISO_TIMESTAMP] [SOURCE] [LEVEL] message
@@ -95,14 +92,12 @@ export class LogManager {
           const isoTime = match[1];
           const src = match[2].toLowerCase() as any;
           const lvl = match[3].toLowerCase() as any;
-          const msg = match[4];
+          const msg = redactLogMessage(match[4]);
 
           const dateObj = new Date(isoTime);
           const timeFormatted = isNaN(dateObj.getTime())
             ? isoTime
-            : dateObj.toLocaleTimeString('zh-CN', { hour12: false }) +
-              '.' +
-              String(dateObj.getMilliseconds()).padStart(3, '0');
+            : clock.format(dateObj);
 
           parsedEntries.push({
             id: 'hist-' + Math.random().toString(36).substring(2, 9),
@@ -116,7 +111,7 @@ export class LogManager {
       }
 
       // Keep up to maxBufferSize entries
-      this.logBuffer = parsedEntries.slice(-this.maxBufferSize);
+      this.logBuffer = parsedEntries.slice(-LOG_WINDOW);
     } catch (e) {
       console.warn('Failed to load log history from disk:', e);
     }
@@ -125,6 +120,10 @@ export class LogManager {
   /**
    * Main entry point to record a log message
    */
+  public operation(area: OperationArea, source: LogEntry['source'] = 'app') {
+    return new Operation(area, (level, message) => this.addLog(level, message, source));
+  }
+
   public addLog(
     level: 'info' | 'warn' | 'error' | 'debug',
     message: string,
@@ -132,12 +131,9 @@ export class LogManager {
   ) {
     const now = new Date();
     const timestamp = now.toISOString();
-    const timeFormatted =
-      now.toLocaleTimeString('zh-CN', { hour12: false }) +
-      '.' +
-      String(now.getMilliseconds()).padStart(3, '0');
+    const timeFormatted = clock.format(now);
 
-    const cleanMessage = (message || '').replace(/\x1b\[[0-9;]*[a-zA-Z]/g, '').trim();
+    const cleanMessage = redactLogMessage(message || '');
     if (!cleanMessage) return;
 
     const entry: LogEntry = {
@@ -151,7 +147,7 @@ export class LogManager {
 
     // 1. Maintain in-memory ring buffer
     this.logBuffer.push(entry);
-    if (this.logBuffer.length > this.maxBufferSize) {
+    if (this.logBuffer.length > LOG_WINDOW) {
       this.logBuffer.shift();
     }
 
@@ -159,43 +155,43 @@ export class LogManager {
     const line = `[${timestamp}] [${source.toUpperCase()}] [${level.toUpperCase()}] ${cleanMessage}\n`;
     this.writeQueue.push(line);
 
-    // If queue is getting large, flush immediately
-    if (this.writeQueue.length >= 30) {
-      this.flushQueueAsync();
-    }
-
-    // 3. Broadcast to frontend renderer (Single Source of Truth, 单事件单投递)
-    if (this.mainWindow && !this.mainWindow.isDestroyed()) {
-      try {
-        this.mainWindow.webContents.send('log:added', entry);
-      } catch {
-        // Ignore dead webContents
-      }
+    // Record even when the UI is hidden. Only an open log view requests data.
+    if (this.writeQueue.length >= 30) this.flushQueueAsync();
+    else if (!this.pending && !this.flushTimer) {
+      this.flushTimer = setTimeout(() => this.flushQueueAsync(), 100);
+      this.flushTimer.unref();
     }
   }
 
-  /**
-   * Asynchronously flushes queued log lines to disk without blocking the main event loop
-   */
-  private flushQueueAsync() {
-    if (this.isWriting || this.writeQueue.length === 0) return;
-
-    this.isWriting = true;
-    const chunk = this.writeQueue.splice(0, this.writeQueue.length).join('');
-
-    // Check file size for rotation before appending
-    this.checkRotationAsync(() => {
-      fs.appendFile(this.logFilePath, chunk, 'utf8', (err) => {
-        this.isWriting = false;
-        if (err) {
-          console.error('Failed to append to log file:', err);
-        }
-        // If more items accumulated while writing, flush again
-        if (this.writeQueue.length > 0) {
-          setImmediate(() => this.flushQueueAsync());
-        }
-      });
+  // A clear, export snapshot and file rotation must not overtake one another.
+  private serialize<T>(task: () => Promise<T>): Promise<T> {
+    const result = (this.pending ?? Promise.resolve()).then(task);
+    const barrier = result.then(() => {}, () => {}).finally(() => {
+      if (this.pending !== barrier) return;
+      this.pending = undefined;
+      if (this.writeQueue.length) setImmediate(() => this.flushQueueAsync());
     });
+    this.pending = barrier;
+    return result;
+  }
+
+  private flushQueueAsync(force = false) {
+    if (this.flushTimer) { clearTimeout(this.flushTimer); this.flushTimer = null; }
+    if ((this.pending && !force) || !this.writeQueue.length) return;
+    const chunk = this.writeQueue.splice(0).join('');
+    void this.serialize(async () => {
+      try { await this.rotate(Buffer.byteLength(chunk)); }
+      catch (error) { console.warn('Failed to trim log file:', error); }
+      await fs.promises.appendFile(this.logFilePath, chunk, 'utf8');
+    }).catch(error => console.error('Failed to append to log file:', error));
+  }
+
+  /** Drain the active append before exporting, clearing or exiting. */
+  public async drain(): Promise<void> {
+    while (this.pending || this.writeQueue.length) {
+      this.flushQueueAsync();
+      await this.pending;
+    }
   }
 
   /**
@@ -211,38 +207,27 @@ export class LogManager {
     }
   }
 
-  /**
-   * Log file rotation check
-   */
-  private checkRotationAsync(callback: () => void) {
-    fs.stat(this.logFilePath, (err, stats) => {
-      if (!err && stats.size >= this.maxFileSizeBytes) {
-        this.trimLogFileInPlace();
-      }
-      callback();
+  private async rotate(incomingBytes: number) {
+    const file = this.logFilePath;
+    const stats = await fs.promises.stat(file).catch(async error => {
+      if (error.code !== 'ENOENT') throw error;
+      await fs.promises.mkdir(this.logDir, { recursive: true });
+      return undefined;
     });
-  }
-
-  /** 超过 10MB 时原地裁剪:保留最新 5MB 并写入标记行,日志总量恒 ≤ 10MB,不再产生多份归档 */
-  private trimLogFileInPlace() {
+    if (!stats || stats.size + incomingBytes < this.maxFileSizeBytes) return;
+    const keep = Math.min(stats.size, this.maxFileSizeBytes / 2);
+    const tail = Buffer.alloc(keep);
+    const fd = await fs.promises.open(file, 'r');
     try {
-      const stats = fs.statSync(this.logFilePath);
-      if (stats.size <= this.maxFileSizeBytes) return;
-      const keep = this.maxFileSizeBytes / 2;
-      const fd = fs.openSync(this.logFilePath, 'r');
-      const buf = Buffer.alloc(keep);
-      fs.readSync(fd, buf, 0, keep, stats.size - keep);
-      fs.closeSync(fd);
-      let start = 0;
-      while (start < keep && buf[start] !== 0x0a) start++;
-      const marker = Buffer.from(
-        `[TRIMMED] 日志超过 10MB 上限,较旧内容已裁剪,以下为最新部分\n`,
-        'utf8'
-      );
-      fs.writeFileSync(this.logFilePath, Buffer.concat([marker, buf.subarray(start + 1)]));
-    } catch (e) {
-      console.warn('Failed to trim log file:', e);
-    }
+      const { bytesRead } = await fd.read(tail, 0, keep, stats.size - keep);
+      if (bytesRead !== keep) return;
+    } finally { await fd.close(); }
+    const start = stats.size === keep ? 0 : tail.indexOf(0x0a) + 1;
+    const tmp = file + '.rotating';
+    try {
+      await fs.promises.writeFile(tmp, Buffer.concat([marker, tail.subarray(start)]));
+      await fs.promises.rename(tmp, file);
+    } finally { await fs.promises.rm(tmp, { force: true }); }
   }
 
   /** 启动时清理历史归档文件(轮转机制已由原地裁剪取代) */
@@ -255,30 +240,61 @@ export class LogManager {
     }
   }
 
-  public getLogs(): LogEntry[] {
-    return [...this.logBuffer];
+  public getLogs(ids?: string[]): LogEntry[] {
+    if (ids === undefined) return [...this.logBuffer];
+    if (!Array.isArray(ids)) return [];
+    const byId = new Map<string, LogEntry>();
+    for (const entry of this.delivered) byId.set(entry.id, entry);
+    for (const entry of this.logBuffer) byId.set(entry.id, entry);
+    const selected: LogEntry[] = [];
+    for (const id of new Set(ids.slice(0, LOG_WINDOW))) {
+      const entry = byId.get(id);
+      if (entry) selected.push(entry);
+    }
+    return selected;
   }
 
-  public clearLogs() {
-    this.flushSync();
+  public readAfter(after?: string): LogBatch {
+    if (after && this.logBuffer.at(-1)?.id === after) return { reset: false, entries: [] };
+    const cursor = after ? this.logBuffer.findIndex(entry => entry.id === after) : -1;
+    // The reader may have paused past a rollover, or the user cleared the buffer.
+    const entries = this.logBuffer.slice(cursor + 1);
+    if (entries.length) this.delivered = this.delivered.slice(-LOG_WINDOW).concat(entries);
+    return { reset: cursor < 0, entries };
+  }
+
+  public async clearLogs() {
     this.logBuffer = [];
+    this.delivered = [];
     this.writeQueue = [];
-    try {
-      if (fs.existsSync(this.logFilePath)) {
-        fs.writeFileSync(this.logFilePath, '', 'utf8');
-      }
-    } catch (e) {
-      console.error('Failed to clear log file:', e);
-    }
+    await this.serialize(() => fs.promises.writeFile(this.logFilePath, '', 'utf8'));
     this.addLog('info', '运行日志已由用户清空', 'app');
+  }
+
+  private async exportText() {
+    this.flushQueueAsync(true);
+    const snapshot = await this.serialize(() => fs.promises.readFile(this.logFilePath, 'utf8'));
+    const lines: string[] = [];
+    let start = performance.now();
+    // Older files may contain secrets. Sanitize in short slices to keep the
+    // Electron main loop available to window events, including cancel/close.
+    for (const line of snapshot.split(/\r?\n/)) {
+      if (/^\[\d{4}-/.test(line)) lines.push(redactLogMessage(line));
+      if (performance.now() - start > 6) {
+        await new Promise<void>(resolve => setImmediate(resolve));
+        start = performance.now();
+      }
+    }
+    return lines.join('\n');
   }
 
   /**
    * Export logs using native OS save dialog
    */
-  public async exportLogs(suggestedName?: string): Promise<{ success: boolean; filePath?: string; error?: string }> {
+  public async exportLogs(suggestedName?: string, ids?: string[]): Promise<{ success: boolean; filePath?: string; error?: string }> {
     try {
-      this.flushSync();
+      const snapshot = this.getLogs(ids);
+      if (ids !== undefined && !snapshot.length) return { success: false, error: '所选日志已清空' };
       const defaultFilename =
         suggestedName ||
         `bluewing-log-${new Date().toISOString().slice(0, 10)}.log`;
@@ -303,26 +319,16 @@ export class LogManager {
       }
 
       const ext = path.extname(result.filePath).toLowerCase();
-      if (ext === '.json') {
-        const jsonData = JSON.stringify(this.logBuffer, null, 2);
-        fs.writeFileSync(result.filePath, jsonData, 'utf8');
-      } else {
-        // Export complete file content from disk if exists, otherwise memory buffer
-        if (fs.existsSync(this.logFilePath)) {
-          const content = fs.readFileSync(this.logFilePath, 'utf8');
-          fs.writeFileSync(result.filePath, content, 'utf8');
-        } else {
-          const text = this.logBuffer
-            .map(
-              (l) =>
-                `[${l.timestamp}] [${l.source.toUpperCase()}] [${l.level.toUpperCase()}] ${l.message}`
-            )
-            .join('\n');
-          fs.writeFileSync(result.filePath, text, 'utf8');
-        }
+      if (path.resolve(result.filePath).toLowerCase() === path.resolve(this.logFilePath).toLowerCase()) {
+        return { success: false, error: '请选择其他文件，避免覆盖当前运行日志' };
       }
+      // In-memory entries have already been sanitized on ingestion.
+      const output = ext === '.json' ? JSON.stringify(snapshot, null, 2)
+        : ids === undefined ? await this.exportText()
+        : snapshot.map(l => `[${l.timestamp}] [${l.source.toUpperCase()}] [${l.level.toUpperCase()}] ${l.message}`).join('\n');
+      await fs.promises.writeFile(result.filePath, output, 'utf8');
 
-      this.addLog('info', `日志已成功导出至: ${result.filePath}`, 'app');
+      this.addLog('info', '日志已导出', 'app');
       return { success: true, filePath: result.filePath };
     } catch (e: any) {
       this.addLog('error', `导出日志失败: ${e.message}`, 'app');
@@ -336,7 +342,7 @@ export class LogManager {
 
   public destroy() {
     if (this.flushTimer) {
-      clearInterval(this.flushTimer);
+      clearTimeout(this.flushTimer);
       this.flushTimer = null;
     }
     this.flushSync();

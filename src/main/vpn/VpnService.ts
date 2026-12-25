@@ -1,3 +1,4 @@
+import { LogManager } from '../log/LogManager';
 import { safeStorage } from 'electron';
 import { Database } from '../db/Database';
 import { SingBoxManager } from '../core/SingBoxManager';
@@ -38,6 +39,7 @@ export function getCorporateVpn(): CorporateVpnManager {
         },
       },
     );
+    instance.diagnostics.onStep = (level, message) => LogManager.getInstance().addLog(level, message, 'net');
   }
   return instance;
 }

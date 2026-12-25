@@ -1,0 +1,29 @@
+.bw-content:has(> .bw-log) { height: 100%; }
+.bw-log { display: flex; flex-direction: column; height: 100%; min-height: 410px; font-size: 12px; }
+.bw-log-panel { display: flex; flex-direction: column; min-height: 0; flex: 1; }
+.bw-log-toolbar, .bw-log-status, .bw-record-filter { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; padding: 14px; color: var(--bw-muted); }
+.bw-record-filter { padding-block: 0 6px; }
+.bw-log-toolbar > button { padding: 9px; border-radius: 9px; }
+.bw-log-toolbar > button:hover { color: var(--bw-accent); background: var(--bw-tint); }
+.bw-log-toolbar .bw-search { flex: 1; min-width: 155px; max-width: 480px; height: 36px; margin-left: auto; }
+.bw-log-toolbar select { height: 36px; padding: 6px; border-radius: 9px; border: 1px solid var(--bw-line); background: var(--bw-card); }
+.bw-log-lines { min-height: 0; flex: 1; overflow-y: auto; overflow-anchor: none; overscroll-behavior: contain; user-select: text; scrollbar-gutter: stable; border-block: 1px solid var(--bw-line); padding-left: 8px; }
+.bw-log-line {
+  display: grid; align-items: baseline; grid-template-columns: 86px 32px 52px minmax(0,1fr) auto;
+  column-gap: 10px; padding: 8px 8px; line-height: 20px; font-variant-numeric: tabular-nums;
+}
+.bw-log-line:hover { background: var(--bw-base); border-radius: 8px; }
+.bw-log-line :is(time,span,small) { font-size: 11px; color: var(--bw-muted); }
+.bw-log-line small { white-space: nowrap; }
+.bw-log-line div { overflow-wrap: anywhere; }
+.bw-log-line p { color: var(--bw-ink); font: inherit; margin-top: 4px; }
+.bw-log-line button { color: var(--bw-accent); background: var(--bw-tint); padding: 1px 6px; border-radius: 5px; margin-right: 7px; font: 11px/18px Consolas, monospace; }
+.bw-log-line[data-level=warn] :is(div, span:first-of-type) { color: var(--bw-warn); }
+.bw-log-line[data-level=error] :is(div, span:first-of-type) { color: #bd2342; }
+.dark .bw-log-line[data-level=error] :is(div, span:first-of-type) { color: #ff9aaa; }
+.bw-log-status { padding-block: 7px; justify-content: space-between; font-size: 11px; }
+.bw-log-lines .bw-quiet { min-height: 170px; }
+@media (max-width: 1080px) {
+  .bw-log-toolbar { gap: 5px; padding: 10px; }
+  .bw-log-line { column-gap: 5px; }
+}

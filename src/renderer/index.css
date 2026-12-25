@@ -37,7 +37,6 @@ label,
   -webkit-app-region: drag;
 }
 
-/* 页面切换入场动画(配合 App 中 key={currentTab} 触发重放) */
 @keyframes page-enter {
   from {
     opacity: 0;
@@ -48,18 +47,13 @@ label,
     transform: translateY(0);
   }
 }
-.page-enter {
-  animation: page-enter 0.24s ease-out;
-  /* 动画期间提升合成层:整页容器动画不与流量 canvas 重绘争抢主层;
-     0.24s 动画结束后该提示随元素复用保留,但仅 transform 一项,显存代价可忽略 */
-  will-change: transform;
-}
+
 
 /* 浮层入场:弹窗表面轻微缩放淡入,遮罩/下拉纯淡入 */
 @keyframes pop-enter {
   from {
     opacity: 0;
-    transform: scale(0.98);
+    transform: translateY(8px) scale(.982);
   }
   to {
     opacity: 1;
@@ -67,7 +61,7 @@ label,
   }
 }
 .pop-enter {
-  animation: pop-enter 0.15s ease-out;
+  animation: pop-enter .21s cubic-bezier(.2,.78,.25,1);
 }
 .fade-enter {
   animation: page-enter 0.15s ease-out;
@@ -94,7 +88,7 @@ label,
   }
   to {
     opacity: 0;
-    transform: scale(0.96);
+    transform: translateY(5px) scale(.98);
   }
 }
 @keyframes overlay-exit {
@@ -106,7 +100,7 @@ label,
   }
 }
 .pop-exit {
-  animation: pop-exit 0.2s ease-in forwards;
+  animation: pop-exit .18s cubic-bezier(.4,0,.7,.4) forwards;
   will-change: opacity, transform;
 }
 .overlay-exit {

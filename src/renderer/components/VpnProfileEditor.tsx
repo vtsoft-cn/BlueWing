@@ -1,3 +1,4 @@
+import { useSelectionMotion } from '../hooks/motion';
 import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowRight,
@@ -31,7 +32,7 @@ import { Portal } from './Portal';
 import { Select } from './Select';
 import { toast } from './Toast';
 import { useModalExit } from '../hooks/useModalExit';
-import { modalOverlayClass, modalPopClass, useMaskDrag } from './ModalShell';
+import { modalOverlayClass, modalPopClass, useBackdrop } from './ModalShell';
 
 const lines = (value: string) =>
   value
@@ -54,6 +55,7 @@ export const newVpnProfile = (protocol: VpnProtocol = 'easyconnect'): VpnProfile
   loginDomain: protocol === 'softether' ? 'VPN' : '',
   trafficMode: 'split',
   autoDiscoverPrivate: true,
+  diagnosticMode: protocol === 'softether' ? 'detail' : 'full',
   routingPriority: 100,
   customRouting: { domestic: 'direct', foreign: 'proxy', lan: 'direct' },
   rememberPassword: false,
@@ -101,6 +103,7 @@ export function VpnProfileEditor({
       .join('\n'),
   );
   const [tab, setTab] = useState<(typeof tabs)[number]['id']>(initialTab);
+  const tabStrip = useSelectionMotion(tab);
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
   const [password, setPassword] = useState('');
@@ -121,7 +124,6 @@ export function VpnProfileEditor({
     profile.username === form.username && profile.authMethod === form.authMethod && profile.loginDomain === form.loginDomain;
   // 收场动画:无未保存修改直接动画关闭;有修改先就地确认(编辑器保持可见,不播动画)
   const { exiting, requestClose: animatedClose } = useModalExit(onClose);
-  const maskDrag = useMaskDrag();
   const close = () => {
     if (busy) return;
     if (dirty && !readOnly) {
@@ -130,6 +132,7 @@ export function VpnProfileEditor({
     }
     animatedClose();
   };
+  const backdrop = useBackdrop(close);
   useEffect(() => {
     const previous = document.activeElement as HTMLElement | null;
     (Array.from(root.current?.querySelectorAll<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>('input, textarea, select') || [])
@@ -270,9 +273,8 @@ export function VpnProfileEditor({
   return (
     <Portal>
       <div
-        {...maskDrag}
+        {...backdrop}
         className={`vpn-modal-backdrop no-drag ${modalOverlayClass(exiting)}`}
-          {...maskDrag}
       >
         <div
           ref={root}
@@ -303,7 +305,7 @@ export function VpnProfileEditor({
             </button>
           </header>
           <div
-            className="vpn-editor-tabs"
+            ref={tabStrip} className="vpn-editor-tabs bw-sliding"
             role="tablist"
             aria-label="接入设置分类"
           >
@@ -893,14 +895,14 @@ export function VpnProfileEditor({
                     <select className="vpn-input" aria-label="本机诊断日志"
                       value={form.diagnosticMode || 'off'}
                       onChange={e => setForm({ ...form, diagnosticMode: e.target.value as VpnProfile['diagnosticMode'] })}>
-                      <option value="off">基础错误（默认）</option>
+                      <option value="off">连接过程与错误</option>
                       <option value="detail">连接诊断（请求路径、状态和耗时）</option>
-                      <option value="full">扩展诊断（凭据和 HTTP 正文均脱敏）</option>
+                      <option value="full">记录 HTTP 收发（地址、请求头、响应头、正文）</option>
                     </select>
                     <small>{form.protocol === 'easyconnect' && '基础日志已包含资源请求状态、耗时、规则数和 DNS 统计。'}可在连接页面打开或清空本机日志。每个文件最多约 10 MB，保留一份轮换文件。</small>
                   </label>
                   {form.diagnosticMode === 'full' && <div className="vpn-notice danger" role="status"><p>
-                    扩展诊断仅保留连接元数据，不记录密码、验证码、Cookie、令牌或 HTTP 正文。日志仍可能包含网关和网络信息，分享前请检查。
+                    HTTP 报文仅保存在本机，当前 Windows 账户可查看。密码、验证码和会话密钥会隐藏，正文可能包含公司内部数据。每个接入保留最近 80 条，超过容量时从旧到新清理。
                   </p></div>}
                 </section>
               </fieldset>

@@ -27,6 +27,8 @@
 
 ## 桌面与界面
 
+星际轨道主题使用 [Natural Earth 1:110m 陆地轮廓](https://www.naturalearthdata.com/downloads/110m-physical-vectors/110m-land/)生成离线点阵。数据来源、输入摘要和转换方法见 [scene-land.cjs](scripts/scene-land.cjs)。
+
 | 组件 | 许可 | 提供方式 |
 | --- | --- | --- |
 | Electron | MIT；Chromium、Node.js 等另有许可 | 发行目录须保留 Electron 的 `LICENSE.electron.txt`、`LICENSES.chromium.html` 等原文件。 |

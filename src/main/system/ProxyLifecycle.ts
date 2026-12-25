@@ -1,7 +1,7 @@
 import { AppSettings } from '../../types';
 import { SystemProxy } from './SystemProxy';
 
-type Settings = Pick<AppSettings, 'systemProxyEnabled' | 'mixedPort' | 'systemProxyBypassLan' | 'customBypassList'>;
+type Settings = Pick<AppSettings, 'systemProxyEnabled' | 'mixedPort' | 'systemProxyBypassLan'> & { exclusions?: string[] };
 type Owner = Pick<typeof SystemProxy, 'enable' | 'restoreOriginal' | 'recoverIfUnavailable'>;
 
 /** One boundary for configured, stopped and unexpectedly lost routing cores. */
@@ -21,7 +21,7 @@ export class ProxyLifecycle {
     if (!current()) return this.pending = Promise.resolve(false);
     const port = config.inbounds?.find((i: any) => i.type === 'mixed')?.listen_port || settings.mixedPort;
     this.pending = settings.systemProxyEnabled
-      ? this.owner.enable('127.0.0.1', port, settings.systemProxyBypassLan, settings.customBypassList,
+      ? this.owner.enable('127.0.0.1', port, settings.systemProxyBypassLan, settings.exclusions,
         () => current() && this.settings().systemProxyEnabled)
       : this.owner.restoreOriginal();
     return this.pending;

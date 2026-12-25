@@ -1,123 +1,127 @@
-import React from 'react';
+import React, { useLayoutEffect, useRef } from 'react';
+import { reduceMotion } from '../hooks/motion';
+import { NavigationLens } from '../appearance/NavigationLens';
+import { listenForIconMotion } from '../appearance/iconMotion';
 import {
-  Home,
-  Server,
-  Rss,
-  GitFork,
-  LayoutGrid,
-  Globe,
-  Gauge,
-  Terminal,
-  CloudUpload,
-  Settings,
-  Info,
-  Network,
+  Activity, GitFork, Globe, Home,
+  LayoutGrid, Network, Rss, Server, Settings, Terminal,
 } from 'lucide-react';
-import logoDark from '../../images/png/app-dark.png';
-import logoLight from '../../images/png/app-light.png';
+import logo from '../../images/compact.svg';
 
-export type NavTab =
-  | 'dashboard'
-  | 'nodes'
-  | 'vpn-access'
-  | 'subscriptions'
-  | 'routing'
-  | 'app-routing'
-  | 'dns'
-  | 'speedtest'
-  | 'logs'
-  | 'backup'
-  | 'settings'
-  | 'about';
+const groups = [
+  { name: '连接', items: [
+    ['dashboard', '首页', Home], ['nodes', '节点', Server], ['vpn-access', 'VPN 接入', Network],
+    ['subscriptions', '订阅', Rss],
+  ] },
+  { name: '分流', items: [
+    ['routing', '网站分流', GitFork], ['app-routing', '应用分流', LayoutGrid], ['dns', 'DNS', Globe],
+  ] },
+  { name: '工具', items: [
+    ['paths', '网络工具', Activity], ['logs', '日志', Terminal],
+  ] },
+  { name: '偏好', items: [['settings', '设置', Settings]] },
+] as const;
+
+const tools = [['paths', '流量路径'], ['speedtest', '测速'], ['diagnostics', '连接诊断']] as const;
+const preferences = [
+  ['settings', '常规'], ['appearance', '主题'], ['system-proxy', '系统代理'], ['tun', 'TUN'],
+  ['advanced', '高级'], ['backup', '备份'], ['about', '关于'],
+] as const;
+export type NavTab = typeof groups[number]['items'][number][0] | typeof tools[number][0] | typeof preferences[number][0];
+
+export function primaryPage(page: NavTab) {
+  if (preferences.some(([id]) => id === page)) return 'settings';
+  if (tools.some(([id]) => id === page)) return 'paths';
+  return page;
+}
 
 interface SidebarProps {
   currentTab: NavTab;
   onSelectTab: (tab: NavTab) => void;
-  theme: 'light' | 'dark';
 }
 
-export const Sidebar: React.FC<SidebarProps> = ({ currentTab, onSelectTab, theme }) => {
 
-  const navItems: { id: NavTab; label: string; icon: React.ReactNode }[] = [
-    { id: 'dashboard', label: '首页', icon: <Home className="w-4 h-4" /> },
-    { id: 'nodes', label: '节点', icon: <Server className="w-4 h-4" /> },
-    { id: 'vpn-access', label: 'VPN 接入', icon: <Network className="w-4 h-4" /> },
-    { id: 'subscriptions', label: '订阅', icon: <Rss className="w-4 h-4" /> },
-    { id: 'routing', label: '路由', icon: <GitFork className="w-4 h-4" /> },
-    { id: 'app-routing', label: '应用分流', icon: <LayoutGrid className="w-4 h-4" /> },
-    { id: 'dns', label: 'DNS', icon: <Globe className="w-4 h-4" /> },
-    { id: 'speedtest', label: '测速', icon: <Gauge className="w-4 h-4" /> },
-    { id: 'logs', label: '日志', icon: <Terminal className="w-4 h-4" /> },
-    { id: 'backup', label: '备份', icon: <CloudUpload className="w-4 h-4" /> },
-  ];
+/** One continuous track for all groups. Only the transform changes when
+ * switching pages. The compositor retargets rapid clicks from the live frame. */
+function useMenuMarker(currentTab: NavTab) {
+  const root = useRef<HTMLDivElement>(null);
+  const marker = useRef<HTMLSpanElement>(null);
+  useLayoutEffect(() => {
+    const list = root.current;
+    const item = list?.querySelector<HTMLButtonElement>('[aria-current=page]');
+    const bar = marker.current;
+    const nav = list?.parentElement;
+    if (!list || !item || !bar || !nav) return;
+    let previousY = NaN;
+    const measure = (animate: boolean) => {
+      const box = item.getBoundingClientRect();
+      const track = list.getBoundingClientRect();
+      const y = box.top - track.top;
+      if (!box.height || (previousY === y && bar.style.height === box.height + 'px')) return;
+      previousY = y;
+      const view = nav.getBoundingClientRect();
+      const smooth = animate && !!bar.style.transform && !reduceMotion();
+      const distance = Math.abs(box.top - bar.getBoundingClientRect().top);
+      bar.style.setProperty('--travel', (smooth ? Math.min(395, 222 + distance * .42) : 0) + 'ms');
+      bar.style.height = box.height + 'px';
+      bar.style.transform = 'translate3d(0,' + y + 'px,0)';
+      const delta = box.top < view.top ? box.top - view.top - 6
+        : box.bottom > view.bottom ? box.bottom - view.bottom + 6 : 0;
+      if (delta) nav.scrollBy({ top: delta, behavior: smooth ? 'smooth' : 'instant' });
+    };
+    measure(true);
+    // Writing the marker height synchronously invalidates the lens's own
+    // observer during the same delivery. Coalesce resize writes per frame.
+    let frame = 0;
+    const observer = new ResizeObserver(() => {
+      if (!frame) frame = requestAnimationFrame(() => { frame = 0; measure(false); });
+    });
+    for (const element of [list, item, nav, ...list.querySelectorAll('section')]) observer.observe(element);
+    return () => { observer.disconnect(); cancelAnimationFrame(frame); };
+  }, [currentTab]);
+  return { root, marker };
+}
 
-  return (
-    <aside className="w-56 h-full flex flex-col justify-between border-r border-slate-200/80 dark:border-slate-800/80 bg-white/70 dark:bg-slate-900/70 p-3 select-none flex-shrink-0">
-      {/* Top Branding(左上角仅显示英文;显式拖动面,勿加 backdrop-filter) */}
-      <div className="space-y-4">
-        <div className="drag-region flex items-center space-x-3 px-2 py-1">
-          <img
-            src={theme === 'dark' ? logoDark : logoLight}
-            alt="BlueWing Connect"
-            draggable={false}
-            className="w-8 h-8 rounded-lg shadow-sm select-none"
-          />
-          <div>
-            <h1 className="font-bold text-sm tracking-tight text-slate-800 dark:text-slate-100">
-              BlueWing Connect
-            </h1>
-            <p className="text-[11px] text-slate-400 font-normal">PC Proxy Toolchain</p>
-          </div>
-        </div>
-
-        {/* Main Navigation */}
-        <nav className="space-y-1">
-          {navItems.map((item) => {
-            const active = currentTab === item.id;
-            return (
-              <button
-                key={item.id}
-                onClick={() => onSelectTab(item.id)}
-                className={`w-full flex items-center space-x-3 px-3 py-2 rounded-lg text-xs font-medium transition-all ${
-                  active
-                    ? 'bg-blue-600 text-white shadow-sm shadow-blue-500/25 dark:bg-blue-600'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-100/70 dark:hover:bg-slate-800/60'
-                }`}
-              >
-                <span>{item.icon}</span>
-                <span>{item.label}</span>
-              </button>
-            );
-          })}
-        </nav>
+export function Sidebar({ currentTab, onSelectTab }: SidebarProps) {
+  const selected = primaryPage(currentTab);
+  const { root, marker } = useMenuMarker(selected);
+  useLayoutEffect(() => listenForIconMotion(root.current!), [root]);
+  return <aside className="bw-sidebar">
+    <div className="bw-brand drag-region">
+      <img src={logo} alt="" draggable={false} />
+      <h1>BlueWing<span>Connect</span></h1>
+    </div>
+    <nav aria-label="主导航" className="no-drag">
+      <div className="bw-nav-list" ref={root}>
+        <span className="bw-nav-marker" aria-hidden="true" ref={marker}><NavigationLens/></span>
+        {groups.map(group =>
+      <section key={group.name} aria-label={group.name}>
+        <h2>{group.name}</h2>
+        {group.items.map(([id, label, Icon]) =>
+          <button key={id} type="button" data-nav={id} aria-current={id === selected ? 'page' : undefined}
+            onClick={() => onSelectTab(id)}><Icon size={17} strokeWidth={1.8}/>{label}</button>
+        )}
+      </section>
+        )}
       </div>
+    </nav>
+  </aside>;
+}
 
-      {/* Bottom Area: Settings & About */}
-      <div className="space-y-2 pt-2 border-t border-slate-200/60 dark:border-slate-800/60">
-        <button
-          onClick={() => onSelectTab('settings')}
-          className={`w-full flex items-center space-x-3 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${
-            currentTab === 'settings'
-              ? 'bg-blue-600 text-white'
-              : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100/70 dark:hover:bg-slate-800/60'
-          }`}
-        >
-          <Settings className="w-4 h-4" />
-          <span>设置</span>
-        </button>
-
-        <button
-          onClick={() => onSelectTab('about')}
-          className={`w-full flex items-center space-x-3 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${
-            currentTab === 'about'
-              ? 'bg-blue-600 text-white'
-              : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100/70 dark:hover:bg-slate-800/60'
-          }`}
-        >
-          <Info className="w-4 h-4" />
-          <span>关于</span>
-        </button>
-      </div>
-    </aside>
-  );
-};
+export function SectionNavigation({currentTab, onSelectTab}: SidebarProps) {
+  const section = primaryPage(currentTab);
+  if (section !== 'paths' && section !== 'settings') return null;
+  const tabs = section === 'paths' ? tools : preferences;
+  const title = section === 'paths' ? '网络工具' : '设置';
+  const selected = tabs.findIndex(([id]) => id === currentTab);
+  return <div className="bw-titlebar bw-section-head">
+    <h2>{title}</h2>
+    <nav aria-label={title} className="bw-section-tabs" style={{'--count': tabs.length} as React.CSSProperties}>
+      <span aria-hidden="true" style={{transform: 'translateX(' + selected * 100 + '%)'}}/>
+      {tabs.map(([id, label]) => <button type="button" key={id} data-target={id}
+        aria-current={id === currentTab ? 'page' : undefined} onClick={() => id !== currentTab && onSelectTab(id)}>
+        {label}
+      </button>)}
+    </nav>
+  </div>;
+}

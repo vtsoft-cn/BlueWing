@@ -1,0 +1,30 @@
+.bw-preferences { display: grid; gap: var(--bw-gap); animation: bw-page-in .19s ease-out; }
+.bw-preferences .bw-card { padding: 6px var(--bw-padding); }
+.bw-preferences h3 { margin: 10px 0 5px; }
+.bw-pref-row {
+  width: 100%; display: flex; align-items: center; justify-content: space-between;
+  padding: 10px 0; gap: 20px; text-align: left; min-height: 60px;
+}
+.bw-pref-row + .bw-pref-row, .bw-pref-targets + .bw-pref-row { border-top: 1px solid var(--bw-line); }
+.bw-pref-row h4, .bw-pref-row strong { display: block; font-size: 13px; font-weight: 570; line-height: 19px; }
+.bw-pref-row small, .bw-pref-row p { display: block; font-size: 12px; line-height: 17px; margin-top: 3px; color: var(--bw-muted); }
+.bw-pref-row[role=switch] { transition: color .16s; }
+.bw-pref-row[role=switch]:hover { color: var(--bw-accent); }
+.bw-pref-row .bw-switch { box-shadow: 0 0 0 0 transparent; transition: background .2s, box-shadow .2s; }
+.bw-pref-row:hover .bw-switch { box-shadow: 0 0 0 4px var(--bw-tint); }
+.bw-pref-row .bw-button { font-size: 12px; padding: 7px 11px; }
+.bw-pref-field { max-width: 60%; text-align: right; }
+.bw-pref-field input, .bw-pref-row [aria-haspopup=listbox] {
+  width: 142px; max-width: 100%; padding: 7px 11px; border-radius: 9px; border: 1px solid var(--bw-line);
+  color: var(--bw-ink); background: var(--bw-base); font-size: 13px; font-variant-numeric: tabular-nums;
+}
+.bw-pref-field[data-wide=true] { width: 450px; }
+.bw-pref-field[data-wide=true] input { width: 100%; }
+.bw-pref-field [role=alert] { color: var(--bw-warn); }
+.bw-pref-targets { display: flex; justify-content: flex-end; gap: 10px; margin: -4px 0 7px; }
+.bw-pref-targets [aria-pressed=true] { background: var(--bw-tint); padding-inline: 10px; }
+.bw-pref-reset { justify-self: end; }
+.bw-live-config { width: min(800px,90vw); display: flex; flex-direction: column; max-height: 82vh; overflow: hidden; color: var(--bw-ink); }
+.bw-live-config header { display: flex; align-items: center; gap: 12px; padding: 12px 18px; border-bottom: 1px solid var(--bw-line); }
+.bw-live-config h3 { flex: 1; }
+.bw-live-config pre { white-space: pre-wrap; overflow-wrap: anywhere; overflow: auto; padding: 20px; user-select: text; font-size: 12px; line-height: 1.65; }

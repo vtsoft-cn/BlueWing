@@ -1,0 +1,16 @@
+.bw-scene[data-art="orbit"] { --scene-image: #06121e; }
+.bw-scene[data-art="city"] { --scene-image: url('./artwork/city.webp'); }
+.bw-scene, .bw-landscape, .bw-atmosphere {
+  display: block; position: absolute; inset: 0; width: 100%; height: 100%;
+  pointer-events: none; overflow: hidden;
+}
+.bw-scene { opacity: var(--bw-image, 1); contain: strict; }
+.bw-landscape {
+  height: auto; top: 50%; bottom: auto; aspect-ratio: 402/300;
+  transform: translateY(-50%); background: var(--scene-image) center / 100% 100%;
+}
+.bw-scene.is-thumbnail .bw-landscape { min-height: 100%; }
+
+.bw-atmosphere { display: block; }
+.bw-scene:not(.is-thumbnail) { transition: opacity .22s ease-out; }
+@starting-style { .bw-scene:not(.is-thumbnail) { opacity: 0; } }

@@ -117,8 +117,8 @@ export class UniversalSubscriptionParser {
         if (node && node.server) {
           nodes.push(node);
         }
-      } catch (e) {
-        console.warn('Failed to parse line:', line, e);
+      } catch {
+        // The line and URL parser errors can contain credentials.
       }
     }
 
@@ -687,4 +687,3 @@ export class UniversalSubscriptionParser {
     };
   }
 }
-

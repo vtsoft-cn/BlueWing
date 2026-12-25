@@ -1,0 +1,22 @@
+.bw-subscriptions { display:grid; gap: 16px; font-size:13px; }
+.bw-sources-head, .bw-source-title, .bw-source-bottom, .bw-source-bottom > div, .bw-usage > div, .bw-subscriptions summary, .bw-source p { display:flex; align-items:center; gap:10px; }
+.bw-sources-head > div, .bw-source-title > div, .bw-source-bottom > div { flex:1; min-width:0; }
+.bw-sources-head strong { font-size:16px; margin-right:12px; }
+.bw-sources-head span, .bw-usage, .bw-source small, .bw-source-bottom, .bw-subscriptions summary { color:var(--bw-muted); font-size:12px; }
+.bw-source-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(350px,100%),1fr)); gap:15px; }
+.bw-source-grid:empty { display:none; }
+.bw-source { display:flex; flex-direction:column; padding:19px 20px 14px; gap:19px; }
+.bw-source h3, .bw-source small { display:block; white-space:nowrap; text-overflow:ellipsis; overflow:hidden; }
+.bw-source small { font-size:11px; margin-top:3px; }
+.bw-source-title > [data-status] { background:var(--bw-tint); color:var(--bw-accent); font-size:11px; border-radius:14px; padding:4px 9px; }
+.bw-source-title > [data-status=error], .bw-source .issue { color:var(--bw-danger,#d85558); overflow-wrap:anywhere; }
+.bw-usage > div, .bw-subscriptions summary { justify-content:space-between; }
+.bw-usage progress { width:100%; height:6px; margin-top:9px; border:none; border-radius:4px; overflow:hidden; }
+.bw-usage progress::-webkit-progress-bar { background:var(--bw-line); }
+.bw-usage progress::-webkit-progress-value { background:var(--bw-accent); }
+.bw-source-bottom { margin-top:auto; padding-top:12px; border-top:1px solid var(--bw-line); gap:5px; }
+.bw-source-bottom button { padding:8px; border-radius:9px; }
+.bw-source-bottom button:hover { color:var(--bw-accent); background:var(--bw-tint); }
+.bw-subscriptions summary { cursor:pointer; padding:16px 20px; list-style:none; }
+.bw-sub-edit label:not(:has([type=checkbox])) { display:grid; gap:6px; }
+.bw-sub-edit input:not([type=checkbox]) { border-radius:8px; padding:10px; border:1px solid var(--bw-line); background:var(--bw-base); font-size:13px; }

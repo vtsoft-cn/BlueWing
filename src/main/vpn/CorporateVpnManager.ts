@@ -60,7 +60,7 @@ export class CorporateVpnManager extends EventEmitter {
     if (!session) {
       const core = this.createCore ? this.createCore(id) : !this.seedUsed ? this.core : new VpnCoreProcess(this.core.binary);
       this.seedUsed = true;
-      session = new CorporateVpnSession(this.profiles, this.policy, this.vault, core, this.publicCore, this.retryDelays, id);
+      session = new CorporateVpnSession(this.profiles, this.policy, this.vault, core, this.publicCore, this.retryDelays, id, this.diagnostics);
       this.sessions.set(id, session);
       this.sessionIdentities.set(id, profileIdentity(this.profiles.get(id)));
       session.on('state', () => this.changed());
@@ -70,7 +70,7 @@ export class CorporateVpnManager extends EventEmitter {
   }
   private editorSession(): CorporateVpnSession {
     if (!this.editor) {
-      this.editor = new CorporateVpnSession(this.profiles, this.policy, this.vault, new VpnCoreProcess(this.core.binary), this.publicCore, this.retryDelays, '__editor__');
+      this.editor = new CorporateVpnSession(this.profiles, this.policy, this.vault, new VpnCoreProcess(this.core.binary), this.publicCore, this.retryDelays, '__editor__', this.diagnostics);
       this.editor.on('state', () => this.changed());
     }
     return this.editor;
@@ -119,7 +119,16 @@ export class CorporateVpnManager extends EventEmitter {
     const current = () => !this.disposing && epoch === this.intentEpoch && profileEpoch === (this.profileEpochs.get(id) || 0);
     return this.exclusive(async () => {
       if (!current()) return;
-      await this.prepareRuntime();
+      try { await this.prepareRuntime(); }
+      catch (error) {
+        if (current()) {
+          const profile = this.profiles.get(id);
+          this.diagnostics.begin(profile, 0);
+          this.diagnostics.write(id, { event: 'connection-error', generation: 0,
+            stage: 'runtime', code: 'ROUTING_PREPARE_FAILED' });
+        }
+        throw error;
+      }
       if (current()) await this.session(id).connect(id, password, current);
     });
   }
@@ -148,6 +157,7 @@ export class CorporateVpnManager extends EventEmitter {
   async remove(id: string): Promise<void> {
     return this.exclusive(async () => {
       this.requireEditable(id); await this.editorSession().remove(id);
+      this.diagnostics.clear(id);
       const session = this.sessions.get(id); this.sessions.delete(id); this.sessionIdentities.delete(id); await session?.dispose(); this.changed();
     });
   }
@@ -168,6 +178,8 @@ export class CorporateVpnManager extends EventEmitter {
   }
   clearCredentials(id: string): void { this.requireEditable(id); this.session(id).clearCredentials(id); }
   async savePassword(id: string, password: string, remember: boolean): Promise<void> { this.requireEditable(id); await this.session(id).savePassword(id, password, remember); }
+  listHttp(id: string) { this.profiles.get(id); return this.diagnostics.archive(id).list(); }
+  readHttp(id: string, name: string) { this.profiles.get(id); return this.diagnostics.archive(id).read(name); }
   diagnosticFile(id: string): string { const info = this.diagnostics.info(this.profiles.get(id)); if (!info.exists) throw new Error('尚无诊断日志，请先尝试连接'); return info.path; }
   clearDiagnostics(id: string): void { this.profiles.get(id); this.diagnostics.clear(id); this.changed(); }
   async clearDiscoveredTargets(id: string): Promise<void> { this.requireEditable(id); this.policy.clearDiscovered(this.profiles.get(id), this.profiles.list()); this.changed(); }

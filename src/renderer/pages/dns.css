@@ -1,0 +1,20 @@
+.bw-dns { font-size: 13px; }
+.bw-dns .bw-preferences { gap:14px; }
+.bw-dns h3 span { color: var(--bw-muted); font-weight:500; font-size:12px; padding-inline:5px; }
+.bw-dns section > p { color:var(--bw-muted); font-size:12px; overflow-wrap:anywhere; }
+.bw-dns section > p strong { color: var(--bw-ink); font-weight: 600; }
+.bw-dns section > p.bw-dns-match { color:var(--bw-accent); font: 13px/1.65 ui-monospace,monospace; }
+.bw-dns .bw-pref-row h4 { font-weight:600; }
+.bw-dns .bw-segment button { min-width:76px; }
+.bw-dns .bw-pref-row, .bw-dns [role=alert], .bw-dns [role=status] { animation: bw-page-in var(--bw-enter); }
+.bw-dns .bw-dns-form, .bw-host { display:flex; gap:12px; align-items:center; color:var(--bw-muted); }
+.bw-dns-form { margin:14px 0 11px; }
+.bw-dns-form .bw-search { flex:1; min-width:0; height:38px; }
+.bw-hosts { position:relative; }
+.bw-host { padding:9px 0; border-top:1px solid var(--bw-line); }
+.bw-host [role=switch] { padding:6px 0; display:flex; }
+.bw-host .bw-pref-field { min-width:0; flex:1; }
+.bw-host .bw-pref-field input { width:100%; }
+.bw-host .bw-pref-field small { display:block; font-size:12px; }
+.bw-dns section > p:is([role=alert],[role=status]) { margin-bottom:10px; user-select:text; }
+.bw-dns section > p[role=alert] { color:var(--bw-warn); }

@@ -21,7 +21,7 @@ export function resourcePath(file: string): string | null {
   return null;
 }
 
-/** 托盘图标(.png):随代理状态切换,连接 on.png / 断开 off.png(不随主题) */
+/** Small shell masters shared by the initial, themed and fallback tray. */
 export function trayIconPath(proxyOn: boolean): string | null {
   return resourcePath(proxyOn ? 'on.png' : 'off.png');
 }

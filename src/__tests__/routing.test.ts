@@ -11,7 +11,11 @@ import { PoolStalls, watchIndependentPools } from '../main/core/PoolRecovery';
 import { UploadHealth, fasterUpload } from '../main/core/UploadHealth';
 import { UniversalSubscriptionParser } from '../main/net/UniversalSubscriptionParser';
 import { SpeedTestRunner } from '../main/net/SpeedTestRunner';
-import { ProcessScanner } from '../main/system/ProcessScanner';
+import { addressPattern, matchesSite, parseRuleDomains, parseSites, sitePattern, validSiteRule, windowsBypass, windowsExclusions } from '../utils/sitePatterns';
+import { companyTraffic } from '../renderer/overview/outlets';
+import { configuredMatches, containsAddress, parseDestination } from '../renderer/overview/diagnosis';
+import { appName } from '../utils/appNames';
+import { identify, ProcessScanner } from '../main/system/ProcessScanner';
 import { ProxyNode, RouteRule, AppRule, DnsConfig, AppSettings } from '../types';
 import { VpnRuntime } from '../types/corporateVpn';
 
@@ -77,6 +81,27 @@ const sampleNode: ProxyNode = {
 };
 
 describe('ProcessScanner', () => {
+  test('uses desktop names without changing the traffic process key', () => {
+    assert.equal(appName('CHROME.EXE'), 'Google Chrome');
+    assert.equal(appName('msedge.exe'), 'Microsoft Edge');
+    assert.equal(appName('code.exe','Code.exe'), 'Visual Studio Code');
+    assert.equal(appName('xftp.exe','Xftp: Secure file transfer software for MS Windows Platform.'), 'Xftp');
+    assert.equal(appName('Task.Runner.EXE'), 'Task.Runner');
+    assert.equal(appName('internal.exe', '项目协作平台'), '项目协作平台');
+    assert.equal(appName(''), '未识别应用');
+    const rows = [{exePath: 'C:\\One\\Code.exe',name: 'Visual Studio Code'},
+      {exePath: 'D:\\Two\\Code.exe',name: 'Code Test'},
+      {exePath: 'D:\\Other\\MyCode.exe',name: 'Editor'}];
+    const hit = identify('code.exe', rows);
+    assert.equal(hit.process, 'code.exe');
+    assert.equal(hit.label, 'Visual Studio Code');
+    assert.deepEqual(hit.paths, rows.slice(0,2).map(a => a.exePath));
+  });
+  test('renderer input cannot name arbitrary executable paths to read icons', async () => {
+    const read = async () => { throw new Error('should not be called'); };
+    assert.deepEqual(await ProcessScanner.describe(['C:\\Windows\\notepad.exe','../x.exe','\\\\server\\x.exe',null], read), []);
+  });
+
   test('Returns list containing preset applications', async () => {
     const apps = await ProcessScanner.getRunningProcesses();
     assert.ok(Array.isArray(apps), 'Result must be an array');
@@ -183,12 +208,12 @@ describe('Routing and App Rules in ConfigGenerator', () => {
       id: 'node-cdn',
       name: 'CF IP node',
       type: 'vless',
-      server: '172.67.78.115',
+      server: '192.0.2.42',
       port: 2087,
       groupId: 'default',
-      uuid: '5da33dc5-f22f-4501-8c6e-3506ad1e89f5',
+      uuid: '00000000-0000-4000-8000-000000000001',
       tls: true,
-      sni: 'vtsoft.cn',
+      sni: 'cdn.example.com',
       transport: 'ws',
     };
 
@@ -205,7 +230,7 @@ describe('Routing and App Rules in ConfigGenerator', () => {
     const outbound = config.outbounds.find((o: any) => o.tag === 'node-node-cdn');
     assert.ok(outbound, 'vless outbound must exist');
     assert.equal(outbound.transport.type, 'ws');
-    assert.equal(outbound.transport.headers?.Host, 'vtsoft.cn', 'ws Host must fall back to SNI');
+    assert.equal(outbound.transport.headers?.Host, 'cdn.example.com', 'ws Host must fall back to SNI');
   });
 
   test('CN direct rules precede app proxy rules; app block rules stay ahead of everything', () => {
@@ -248,7 +273,7 @@ describe('Routing and App Rules in ConfigGenerator', () => {
     const customRules: RouteRule[] = [
       {
         id: 'company-domains', name: 'Company domains', enabled: true,
-        domains: ['full:dev.corp.example', 'full:uat.corp.example', 'full:prod.corp.example'],
+        domains: ['dev.corp.example', 'uat.corp.example', 'prod.corp.example'],
         outbound: companyNode.id,
       },
       {
@@ -314,7 +339,7 @@ describe('Routing and App Rules in ConfigGenerator', () => {
       uuid: 'aaaaaaaa-1111-4444-8888-aaaaaaaaaaaa', multiplex,
     }] }));
     const rules: RouteRule[] = [
-      { id: 'work', name: 'Work', enabled: true, domains: ['domain:work.example.com'], outbound: 'proxy' },
+      { id: 'work', name: 'Work', enabled: true, domains: ['*.work.example.com'], outbound: 'proxy' },
       { id: 'rule-cn-domains', name: 'CN domains', enabled: true, domains: ['geosite:cn'], outbound: 'direct' },
     ];
     for (const selected of [imported, sampleNode]) {
@@ -339,7 +364,7 @@ describe('Routing and App Rules in ConfigGenerator', () => {
       server: 'gateway.example.org', port: 443, uuid: 'aaaaaaaa-1111-4444-8888-aaaaaaaaaaaa',
     };
     const rules: RouteRule[] = [
-      { id: 'site', name: 'Site', enabled: true, domains: ['media.example.org'], outbound: node.id, independentConnection: true },
+      { id: 'site', name: 'Site', enabled: true, domains: ['*.media.example.org'], outbound: node.id, independentConnection: true },
       { id: 'app', name: 'App', enabled: true, processName: ['Editor.exe'], outbound: node.id, independentConnection: true },
       { id: 'disabled', name: 'Disabled', enabled: false, domains: ['off.example.org'], outbound: node.id, independentConnection: true },
       { id: 'ordinary', name: 'Ordinary', enabled: true, domains: ['ordinary.example.org'], outbound: 'proxy' },
@@ -472,7 +497,7 @@ describe('Routing and App Rules in ConfigGenerator', () => {
       fakeIpRange: '198.18.0.0/15', enableDnsRouting: true, servers: [],
     };
     const explicit: RouteRule = {
-      id: 'pinned', name: 'Pinned', enabled: true, domains: ['full:pinned.example.com'], outbound: 'proxy',
+      id: 'pinned', name: 'Pinned', enabled: true, domains: ['pinned.example.com'], outbound: 'proxy',
     };
     const settings: AppSettings = { ...defaultSettings, routingMode: 'rule' };
     const runtime = (trafficMode: 'split' | 'custom') => ({
@@ -688,5 +713,124 @@ describe('SpeedTestRunner.classifyProbeFailure', () => {
     assert.match(SpeedTestRunner.classifyProbeFailure(''), /未知/);
     // 未归类的原始错误应原样透出,不吞信息
     assert.match(SpeedTestRunner.classifyProbeFailure('something odd happened'), /something odd happened/);
+  });
+});
+
+import { parseDnsAddress } from '../utils/dnsAddress';
+
+describe('Website and IP routing', () => {
+  const userRules: RouteRule[] = [
+    {id:'site', enabled:true, name:'*.docs.example', domains:['*.docs.example'], outbound:'direct'},
+    {id:'private', enabled:true, name:'192.168.*', ip:['192.168.*'], outbound:'direct'},
+    {id:'origin', enabled:true, name:'chat.example', domains:['chat.example'], outbound:'proxy'},
+    {id:'off', enabled:false, name:'Off', domains:['disabled.example'], outbound:'direct'},
+  ];
+  test('the UI and saved rules use the same notation and remove URL components', () => {
+    const items = parseSites(' *.DOCS.example，192.168.*;*.docs.example.\nhttps://Chat.Example:8443/path?a=b,c#frag');
+    assert.deepEqual(items.map(p => p.text), ['*.docs.example', '192.168.*', 'chat.example']);
+    assert.deepEqual(parseRuleDomains('*.intranet\nHELLO.Example\nregexp:^X\\.net$\nkeyword:test\ngeosite:cn'),
+      ['*.intranet', 'hello.example', 'regexp:^X\\.net$', 'keyword:test', 'geosite:cn']);
+    assert.equal(sitePattern('*.例子.测试').text, '*.xn--fsqu00a.xn--0zwm56d');
+    assert.equal(addressPattern('https://[fd00::1]:443/admin').text, 'fd00::1');
+    assert.equal(addressPattern('fd00:0:0::/64').value,'fd00::/64');
+    for (const invalid of ['*', '*.*', 'a.*.example','*.192.168.1.2','http://user:pass@docs.example',
+      'ftp://invalid.example','.example.test', '1.2.3.999','10.256.*','10.*.3','001.2.3.*','10.1.2.3/33',
+      'full:abc.example','domain:abc.example','http:///docs.example','foo\\bar', 'http://bad.example:0']) {
+      assert.throws(() => sitePattern(invalid), invalid);
+    }
+    assert.ok(!validSiteRule({...userRules[0], domains:['bad*input']}));
+  });
+  test('wildcards use hostname boundaries and whole IPv4 octets', () => {
+    for (const host of ['docs.example','a.docs.example','a.b.docs.example']) assert.ok(matchesSite(host, '*.docs.example'));
+    for (const host of ['notdocs.example','docs.example.net','docs.examplex']) assert.ok(!matchesSite(host, '*.docs.example'));
+    assert.deepEqual(configuredMatches(parseDestination('https://chat.example:8443/path')!, userRules).map(r=>r.id), ['origin']);
+    assert.deepEqual(configuredMatches(parseDestination('other.chat.example')!, userRules), []);
+    assert.deepEqual(configuredMatches(parseDestination('disabled.example')!, userRules), []);
+    for (const [pattern, cidr, edge, other] of [
+      ['10.*','10.0.0.0/8','10.255.255.255','11.0.0.0'],
+      ['192.168.*','192.168.0.0/16','192.168.255.255','192.169.0.0'],
+      ['192.168.100.*','192.168.100.0/24','192.168.100.255','192.168.101.0'],
+    ]) {
+      assert.equal(addressPattern(pattern).value, cidr);
+      assert.ok(containsAddress(pattern, cidr.split('/')[0]));
+      assert.ok(containsAddress(pattern, edge));
+      assert.ok(!containsAddress(pattern, other));
+    }
+    assert.deepEqual(configuredMatches(parseDestination('192.168.32.44')!, userRules).map(r=>r.id), ['private']);
+  });
+  test('Windows bypass list respects order, disabled rules and app blocks', () => {
+    assert.deepEqual(windowsExclusions(userRules, []), ['docs.example','*.docs.example','192.168.*']);
+    for (const domain of ['*.example','*.docs.example','git.docs.example','*.dev.docs.example']) {
+      const entry = {id:'h',domain,ip:'192.0.2.3',enabled:true};
+      assert.deepEqual(windowsBypass(userRules, [], true, [entry])[1], ['192.168.*']);
+      assert.deepEqual(windowsExclusions(userRules, [], [{...entry,enabled:false}]), ['docs.example','*.docs.example','192.168.*']);
+    }
+    assert.deepEqual(windowsExclusions([userRules[2], ...userRules], []), []);
+    assert.deepEqual(windowsExclusions([{...userRules[0], port:'443'}], []), []);
+    assert.deepEqual(windowsExclusions(userRules, [{id:'b',name:'B',exePath:'test.exe',enabled:true,action:'block'}]), []);
+  });
+  test('LAN, app blocks and ad filtering obey the visible order and state', () => {
+    const lan:RouteRule={id:'rule-lan',enabled:true,name:'LAN',outbound:'direct',ip:['geoip:private']};
+    const ads:RouteRule={id:'rule-adblock',enabled:false,name:'Ads',outbound:'block',domains:['geosite:category-ads-all']};
+    const override = {...userRules[1],outbound:'proxy'};
+    const block:AppRule={id:'b',name:'B',exePath:'test.exe',enabled:true,action:'block'};
+    const dns:DnsConfig={mode:'standard',remoteDns:'https://1.1.1.1/dns-query',directDns:'223.5.5.5',
+      enableDnsRouting:false, fakeIpRange:'198.18.0.0/15',servers:[]};
+    const build=(rules:RouteRule[])=>ConfigGenerator.generate(sampleNode.id,[sampleNode],rules,[block],dns,defaultSettings);
+    const first=build([override,lan,ads]);
+    const list=first.route.rules;
+    const lanAt=list.findIndex((r:any)=>r.ip_is_private);
+    assert.ok(lanAt>list.findIndex((r:any)=>r.ip_cidr?.includes('192.168.0.0/16') && r.outbound==='proxy'));
+    assert.ok(lanAt>list.findIndex((r:any)=>r.process_name?.includes('test.exe') && r.action==='reject'));
+    assert.equal(list.filter((r:any)=>r.rule_set?.includes('geoip-private')).length,1);
+    assert.ok(!list.some((r:any)=>r.rule_set?.includes('geosite-category-ads-all')));
+    assert.ok(!first.dns.rules.some((r:any)=>r.rule_set?.includes('geosite-cn')));
+    const second=build([{...lan,enabled:false},{...ads,enabled:true}]);
+    assert.ok(!second.route.rules.some((r:any)=>r.ip_is_private || r.rule_set?.includes('geoip-private')));
+    assert.equal(second.route.rules.filter((r:any)=>r.rule_set?.includes('geosite-category-ads-all')).length,1);
+    assert.deepEqual(windowsBypass([lan,override],[]),[true,[]]);
+    assert.deepEqual(windowsBypass([override,lan],[]),[false,[]]);
+    assert.deepEqual(windowsBypass([{...lan,enabled:false}],[]),[false,[]]);
+    assert.deepEqual(windowsBypass([lan],[block]),[false,[]]);
+    assert.deepEqual(windowsBypass([userRules[0],lan],[]),[true,['docs.example','*.docs.example']]);
+  });
+  test('UDP, encrypted and IPv6 resolvers share one parser with inline validation', () => {
+    assert.deepEqual(parseDnsAddress('[2001:db8::1]:5353'),{type:'udp',server:'2001:db8::1',server_port:5353});
+    assert.deepEqual(parseDnsAddress('2001:db8::1'),{type:'udp',server:'2001:db8::1',server_port:53});
+    assert.deepEqual(parseDnsAddress('https://resolver.example:8443'),{type:'https',server:'resolver.example',server_port:8443,path:'/dns-query'});
+    assert.deepEqual(parseDnsAddress('tls://dns.example'),{type:'tls',server:'dns.example',server_port:853});
+    assert.deepEqual(parseDnsAddress('local'),{type:'local'});
+    for (const bad of ['https://','udp://1.1.1.1:0','999.1.1.1','https://user@dns.example','10.0.0.1:65536','1.1.1.1:a','udp://a.example/path']) {
+      assert.throws(()=>parseDnsAddress(bad));
+    }
+  });
+  test('check the exact generated proxy and TUN configs offline', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(),'bluewing-websites-'));
+    try {
+      for (const tunEnabled of [false, true]) {
+        const dns: DnsConfig = { mode:tunEnabled?'fakeip':'standard', remoteDns:'https://1.1.1.1/dns-query',
+          directDns:'223.5.5.5',fakeIpRange:'198.18.0.0/15',enableDnsRouting:true,servers:[] };
+        const config = ConfigGenerator.generate(sampleNode.id,[sampleNode],userRules,[],dns,{...defaultSettings,tunEnabled});
+        assert.ok(config.route.rules.some((r:any) => r.domain_suffix?.includes('docs.example') && r.outbound === 'site-direct'));
+        assert.ok(config.route.rules.some((r:any) => r.ip_cidr?.includes('192.168.0.0/16') && r.outbound === 'direct'));
+        assert.ok(config.route.rules.some((r:any) => r.domain?.includes('chat.example') && r.outbound === 'proxy'));
+        assert.ok(!JSON.stringify(config).includes('disabled.example'));
+        assert.equal(config.dns.rules.find((r:any) => r.domain_suffix?.includes('docs.example'))?.server,'dns-local');
+        const file = path.join(dir,'config.json');
+        fs.writeFileSync(file, JSON.stringify(config));
+        if (process.platform === 'win32') await execFileAsync(path.resolve('bin/sing-box.exe'), ['check','-c',file],
+          {windowsHide:true,cwd:dir,timeout:10000});
+      }
+    } finally { fs.rmSync(dir, { recursive:true, force:true }); }
+  });
+  test('company totals exclude an app’s public and direct connections', () => {
+    const path = {active:3,matched:true,final:false,downloadSpeed:7,uploadSpeed:8,totalDownload:71,totalUpload:81};
+    const input = [{ ...path, downloadSpeed:999, name:'sample.exe',recentDownload:0,recentUpload:0,
+      paths:['corp-out-team','node-x','direct','corp-packet-team'].map(tag=>({...path,tag}))}];
+    const [result] = companyTraffic(input);
+    assert.equal(result.downloadSpeed,14);
+    assert.equal(result.totalUpload,162);
+    assert.equal(result.paths?.length,2);
+    assert.equal(input[0].paths.length,4);
   });
 });

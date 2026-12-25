@@ -18,6 +18,13 @@ export default defineConfig({
   build: {
     outDir: path.join(__dirname, 'dist/renderer'),
     emptyOutDir: true,
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (id.includes('/node_modules/')) return id.includes('/lucide-react/') ? 'icons' : 'vendor';
+        },
+      },
+    },
   },
   resolve: {
     alias: {

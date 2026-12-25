@@ -118,7 +118,23 @@ app.whenReady().then(async () => {
   for(const release of held.splice(0)) release(); await sleep(120);
   assert.equal(await js(connected), true, 'An older snapshot restored disconnected UI');
 
-  await clickButton('断开连接');
+  const requestDisconnect = async () => {
+    await wait('Array.from(document.querySelectorAll(".vpn-access button")).some(b => b.textContent.trim()==="断开连接" && !b.disabled)');
+    await clickButton('断开连接');
+    await wait('document.querySelector("[role=alertdialog]")?.innerText.includes("状态同步回归")');
+    assert.equal(disconnectCalls, 0, 'Clicking disconnect must wait for confirmation');
+  };
+  const confirmDisconnect = () => js('Array.from(document.querySelectorAll("[role=alertdialog] button")).find(b=>b.textContent.trim()==="确认断开").click()');
+
+  // A reconnect can finish while the confirmation is still open.
+  await requestDisconnect();
+  change({generation:state.generation+1});
+  await confirmDisconnect();
+  await wait('!document.querySelector("[role=alertdialog]")');
+  await wait(connected);
+  await requestDisconnect();
+  assert.equal(disconnectCalls, 0, 'Old confirmation must never disconnect a new session');
+  await confirmDisconnect();
   await wait('document.querySelector(".vpn-access")?.innerText.includes("正在断开")');
   await wait(hasButton('连接 VPN'));
   await wait('document.querySelector(".vpn-multi-summary strong")?.textContent==="0"');

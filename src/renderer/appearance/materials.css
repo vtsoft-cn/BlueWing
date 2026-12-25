@@ -1,0 +1,153 @@
+/* Palette and shape come from the chosen finish. Shared surfaces include
+   the older utility-based views, portal dialogs and the VPN configuration. */
+html[data-scene] {
+  --detail: color-mix(in srgb,var(--bw-accent) 17%,var(--bw-line));
+  --wash: color-mix(in srgb,var(--bw-edge) 10%,transparent);
+  --wash2: color-mix(in srgb,var(--bw-upload) 9%,transparent);
+  --sheet: linear-gradient(124deg,color-mix(in srgb,var(--bw-scene-tint) 4%,transparent),transparent 55%);
+  --tile-shadow: 0 7px 23px rgb(23 47 78 / calc(var(--bw-shadow) * .17));
+  --canvas: radial-gradient(ellipse at 74% -5%,var(--wash),transparent 54%);
+  --rail: linear-gradient(160deg,var(--bw-card), color-mix(in srgb,var(--bw-card) 74%,var(--bw-base)));
+  --tag-radius: var(--bw-control);
+  --rail-radius: var(--bw-control);
+  --grid-dash: 2 4;
+  --art: none;
+}
+html:where(.dark)[data-scene] {
+  --tile-shadow:0 8px 22px rgb(0 0 0 / calc(var(--bw-shadow)*.54));
+}
+html[data-scene]:not([data-scene=matrix]) .bw-workspace { background:var(--bw-base); }
+html[data-scene] .bw-workspace { position:relative;isolation:isolate; }
+html[data-scene] .bw-workspace::before {
+  content:""; pointer-events:none;z-index:-1; position:absolute;inset:0;
+  background:var(--canvas);opacity:var(--bw-decor);
+}
+html[data-scene]:not([data-scene=matrix]) .bw-sidebar {
+  background:var(--rail); border-color:var(--bw-line);
+}
+html[data-scene] .bw-sidebar { position:relative;isolation:isolate; }
+html[data-scene] .bw-sidebar::before {
+  content:""; position:absolute;z-index:-1;inset:auto 0 0;pointer-events:none;
+  height:clamp(145px,33vh,405px);
+  background:var(--art) center bottom/cover no-repeat;
+  mask-image:linear-gradient(transparent 0,#0003 28%,#000 68%,#0003 94%);
+  opacity:calc(var(--bw-decor)*var(--bw-image)*.47);
+}
+html.dark[data-scene] .bw-sidebar::before {opacity:calc(var(--bw-decor)*var(--bw-image)*.34)}
+@media(max-height:704px){
+  html[data-scene] .bw-sidebar::before {height:125px;}
+}
+/* The selection is a single moving pane. Its colour comes from the
+   window behind it. A uniform edge keeps it readable on solid colours. */
+html[data-scene] :is(.bw-nav-marker,.bw-nav-list button) { border-radius:max(9px,var(--rail-radius)); }
+html[data-scene] .bw-nav-marker {
+  background:transparent;
+  box-shadow:none;
+  backdrop-filter:none;
+}
+html[data-scene][data-clean] .bw-nav-marker {
+  backdrop-filter:none;background:var(--bw-tint);box-shadow:none;
+}
+@media (prefers-reduced-transparency:reduce), (prefers-contrast:more) {
+  html[data-scene] .bw-nav-list .bw-nav-marker {
+    backdrop-filter:none;background:var(--bw-tint);box-shadow:inset 0 0 0 1px var(--bw-accent);
+  }
+}
+html[data-scene] :is(.bw-card,.vpn-type-picker,.vpn-connection-card,.vpn-resource-card,.vpn-proxy-card,.vpn-routing-overview,.vpn-editor,.vpn-auth-dialog),
+html[data-scene] main :is(.rounded-2xl,.rounded-3xl).border,
+html[data-scene] :is(.pop-enter,.pop-exit):not(.bw-select-list) {
+  border-radius:var(--bw-radius);border-width:var(--bw-outline);
+}
+html[data-scene] main :is(.bw-card,.vpn-connection-card,.vpn-resource-card,.vpn-proxy-card,.vpn-routing-overview,.bg-white.rounded-2xl.border),
+html[data-scene] :is(.vpn-type-picker,.vpn-editor,.vpn-auth-dialog) {
+  background-color:var(--bw-card); background-image:var(--sheet);
+  border-color:var(--bw-line); box-shadow:var(--tile-shadow);
+}
+html[data-scene] main button.bw-card:hover {border-color:var(--bw-accent);}
+html[data-scene] :is(.bw-card,.bw-pref-field,.vpn-surface) input:not([type=range],[type=checkbox],[type=radio],[type=color]),
+html[data-scene] :is(.bw-button,.bw-primary,.bw-select,.bw-search,.bw-sites-input,.bw-site-node,.bw-rule-tools label,
+  .bw-search input,.bw-tool-tile,.bw-section-tabs,.bw-segment,.bw-preview,.bw-select-list,.vpn-input,.vpn-search,
+  .vpn-button,.vpn-password-input,.vpn-profile-item,.vpn-profile-items.bw-sliding::before,
+  .vpn-notice,.vpn-icon-button,.vpn-auth-entry,.vpn-auth-choice,.vpn-mode-option,.vpn-provider-option),
+html[data-scene] main :is(button,input,select,.border).rounded-xl {
+  border-radius:var(--bw-control);
+}
+html[data-scene] :is(.bw-section-tabs > span,.bw-select-list button,.bw-segment.bw-sliding::before,.bw-segment button,.bw-filter-strip::before) {
+  border-radius:max(0px,calc(var(--bw-control) - 3px));
+}
+html[data-scene] :is(.bw-tag,.vpn-state-badge,.bw-replay,.bw-rule-outlet,.bw-rule-name small) {border-radius:var(--tag-radius);}
+html[data-scene] :is(.bw-sliding.bw-segment:not(.bw-policy),.bw-section-tabs) {box-shadow:inset 0 0 0 1px var(--bw-line);}
+html[data-scene] .bw-section-tabs span {box-shadow:inset 0 0 0 1px var(--detail);}
+html[data-scene] .bw-slide-panel { border-color:var(--bw-line); }
+html[data-scene] .bw-chart-plot svg path[stroke-dasharray] {stroke-dasharray:var(--grid-dash);}
+html[data-scene] .bw-chart-plot svg stop:first-child {stop-opacity:var(--shade,.17);}
+html[data-scene] .bw-leaders li button i { border-radius:var(--tag-radius); }
+html[data-scene] main .bw-quick-actions button:hover { border-color:var(--bw-accent);box-shadow:var(--tile-shadow); }
+html[data-scene] .bw-collection .bw-presets button { border-radius:var(--bw-control); }
+html[data-scene] .bw-preview-thumb {border-radius:max(0px,calc(var(--bw-control) - 4px));}
+html[data-scene] :is(.overlay-enter,.overlay-exit) > .pop-enter:not(.vpn-surface) {
+  box-shadow:0 16px 68px rgb(0 0 0/.29), inset 0 0 0 1px var(--detail);
+}
+html[data-scene] :is(.overlay-enter,.overlay-exit) > :is(form,div).bg-white {
+  background:var(--sheet),var(--bw-card);color:var(--bw-ink);
+}
+html[data-scene] main :is(button,.group).rounded-2xl.border:not([aria-pressed=true]):hover {
+  border-color:var(--detail);
+}
+
+/* Each surface has its own navigation, panel edges, shadows and telemetry. */
+html[data-scene=alpine] {
+  --art:url('./artwork/alpine.webp');
+  --rail:linear-gradient(174deg,color-mix(in srgb,var(--bw-card) 75%,var(--bw-base)),var(--bw-card) 70%);
+  --tile-shadow:0 6px 19px rgb(63 106 175 / calc(var(--bw-shadow)*.28));
+  --tag-radius:24px;
+}
+html[data-scene=alpine] .bw-primary {background:linear-gradient(115deg,var(--bw-accent),color-mix(in srgb,var(--bw-accent) 82%,#669dff));}
+html[data-scene=orbit] {
+  --art:url('./artwork/orbit.webp');
+  --canvas:radial-gradient(ellipse at 54% 0,var(--wash),transparent 46%),
+    radial-gradient(ellipse at 90% 100%,var(--wash),transparent 38%),radial-gradient(circle,var(--wash) .9px,transparent 1px) 0 0/31px 31px;
+  --sheet:radial-gradient(ellipse at 5% 0,color-mix(in srgb,var(--bw-accent) 6%,transparent),transparent 72%);
+  --tag-radius:20px;--grid-dash:1 4;
+}
+html[data-scene=orbit] .bw-nav-marker::after {box-shadow:0 0 9px var(--bw-accent);}
+html[data-scene=orbit] .bw-leaders li button i {box-shadow:0 0 8px color-mix(in srgb,var(--bw-accent) 24%,transparent);}
+html[data-scene=city] {
+  --art:url('./artwork/city.webp');
+  --rail-radius:7px; --tag-radius:5px;
+  --canvas:radial-gradient(ellipse at 95% -24%,var(--wash) 7%,transparent 72%),linear-gradient(135deg,transparent 55%,var(--wash2));
+  --sheet:linear-gradient(148deg,#ffbf920b,transparent 60%,#549bfa0d);
+  --shade:.2;
+}
+html[data-scene=city] .bw-nav-marker::after {border-radius:1px; width:8px;height:3px;}
+html[data-scene=city] .bw-chart-plot { background:linear-gradient(90deg,var(--wash) 1px,transparent 1px) 0 0/10% 100%; }
+html[data-scene=matrix] {
+  --sheet:linear-gradient(124deg,var(--wash),transparent 58%,var(--wash2));
+  --grid-dash:2 3;
+}
+html[data-scene=eclipse] {
+  --art:radial-gradient(circle at 23% 60%,transparent 32%,#fcb2566b 32.5%,#d4531514 35%,transparent 49%);
+  --canvas:radial-gradient(ellipse at 57% -2%,#f475231c,transparent 56%),
+    repeating-linear-gradient(126deg,transparent 0 12px,#b0825408 12px 13px);
+  --rail:linear-gradient(165deg,var(--bw-card),var(--bw-base));
+  --sheet:linear-gradient(106deg,#e9963b09,transparent 45%,#ec572505);
+  --grid-dash:8 5;--shade:.23;--rail-radius:3px;
+}
+html[data-scene=eclipse] .bw-nav-marker::after {border-radius:1px;height:11px;width:3px;box-shadow:5px 0 currentColor;}
+html[data-scene=eclipse] .bw-home-grid > .bw-card:not(.bw-gateway),
+html[data-scene=eclipse] .bw-quick-actions .bw-card {
+  background-image:linear-gradient(135deg,var(--bw-base) 8px,var(--bw-accent) 8.5px 9.5px,transparent 10px),var(--sheet);
+  clip-path:polygon(13px 0,100% 0,100% 100%,0 100%,0 13px);
+}
+html[data-scene=eclipse] :is(.bw-titlebar h2,.bw-card h3) {letter-spacing:.06em;}
+html[data-scene=eclipse] .bw-titlebar h2 {border-left:4px solid var(--bw-accent); padding-left:10px; line-height:1.05;}
+html[data-scene=eclipse] :is(.bw-rates strong,.bw-leaders b,.bw-connection-details) {font-family:'Bahnschrift','Segoe UI',sans-serif;font-variant-numeric:tabular-nums;}
+html[data-scene=eclipse] .bw-tool-tile {box-shadow:inset 0 0 0 1px var(--detail);}
+html[data-scene=eclipse] .bw-leaders li button i {border-radius:0;height:4px;}
+
+.dark .bw-gateway-main:has([data-art=eclipse]) { background:linear-gradient(120deg,#2b201a,#100f13 52%); }
+html[data-clean] .bw-workspace {background:var(--bw-base);}
+html[data-clean] .bw-workspace::before,html[data-clean] .bw-sidebar::before,html[data-clean] .bw-titlebar h2::after {display:none;}
+html[data-scene][data-shaped] .bw-home-grid > .bw-card {clip-path:none;}
+html[data-scene][data-shaped] .bw-quick-actions .bw-card {clip-path:none;}
+html[data-scene][data-shaped] :is(.bw-nav-marker,.bw-nav-list button,.bw-button,.bw-primary,.vpn-button,.bw-tool-tile) {border-radius:var(--bw-control);}

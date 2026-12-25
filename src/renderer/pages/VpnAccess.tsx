@@ -1,3 +1,4 @@
+import { useSelectionMotion } from '../hooks/motion';
 import { isRetiredVpnProfile } from '../../utils/vpnProfiles';
 import React, { useCallback, useEffect, useId, useRef, useState } from 'react';
 import {
@@ -41,6 +42,8 @@ import { AppSettings } from '../../types';
 import { isValidDomain, isValidIpLiteral } from '../../utils/ip';
 import { captchaAnswer, SWITCH_TO_SMS } from '../../utils/vpnChallenge';
 import { orderedVpnProfiles, vpnRouting, vpnTrafficModes } from '../../utils/vpnRouting';
+import { confirmVpnDisconnect, disconnectProfile } from '../vpn/disconnect';
+import { errorLabels, labels } from '../vpn/connection';
 import { useVpnSnapshot } from '../vpn/useVpnSnapshot';
 import { VpnProfile as EngineVpnProfile, VpnProfileType, VpnRuntimeInfo } from '../../types';
 import { VpnProfileEditorModal, TYPE_GROUPS } from './VpnProfileEditorModal';
@@ -49,8 +52,9 @@ import {
   newVpnProfile,
   VpnProfileEditor,
 } from '../components/VpnProfileEditor';
+import { HttpInspector } from '../components/HttpInspector';
 import { Portal } from '../components/Portal';
-import { ModalCloseX, modalOverlayClass, modalPopClass, useMaskDrag } from '../components/ModalShell';
+import { ModalCloseX, modalOverlayClass, modalPopClass, useBackdrop } from '../components/ModalShell';
 import { useModalExit } from '../hooks/useModalExit';
 import { confirmDialog } from '../components/ConfirmDialog';
 import { toast } from '../components/Toast';
@@ -58,50 +62,6 @@ import './vpn-access.css';
 
 const input = 'vpn-input';
 const button = 'vpn-button';
-const labels: Record<VpnState['state'], string> = {
-  idle: '未连接',
-  starting: '正在准备',
-  authenticating: '正在认证',
-  waiting_user: '等待验证',
-  applying_policy: '正在应用分流',
-  connected: '已连接',
-  failed: '连接失败',
-  stopping: '正在断开',
-  reconnect_wait: '等待重试',
-};
-const errorLabels: Record<string, string> = {
-  CREDENTIAL_REENTRY_REQUIRED: 'VPN 凭据已升级身份隔离，请重新输入一次密码。旧格式记录仍加密保留，不会用于其他网关或账号。',
-  TLS_CERT_CHANGED:
-    '网关证书与之前记录的不一致，已停止发送登录信息。请检查网关地址，并确认是否更换过证书。',
-  TLS_CERT_EXPIRED: '网关证书已过期，请检查系统时间或联系网关管理员更新证书。',
-  TLS_CERT_NOT_YET_VALID: '网关证书尚未生效，请检查电脑的日期和时间。',
-  TLS_UNTRUSTED:
-    '网关证书不受信任或名称不匹配。请在高级选项中配置 CA，或核对服务器证书。',
-  AUTH_OR_TUNNEL_FAILED: '认证或隧道建立失败，请核对账号、认证方式和网关要求。',
-  RESOURCE_FETCH_FAILED: '获取企业资源清单失败。请在错误详情中查看请求或读取失败的原因。',
-  RESOURCE_HTTP_ERROR: '网关未正常返回企业资源清单。请查看错误详情中的 HTTP 状态码。',
-  RESOURCE_RESPONSE_INVALID: '网关返回的内容不是完整的企业资源清单。请查看错误详情和资源日志。',
-  RESOURCE_SCHEMA_UNSUPPORTED: '暂时无法识别网关下发的资源格式。请查看错误详情中的字段说明。',
-  RESOURCE_RULE_INVALID: '网关下发的分流规则有误，已停止应用。请查看错误详情中的规则位置。',
-  RESOURCE_LIMIT_EXCEEDED: '网关下发的资源超出处理上限。请查看错误详情中的具体限制。',
-  RESOURCE_EMPTY: '网关没有下发可用的分流规则或静态域名映射，请确认账号的资源授权。',
-  ATRUST_TRUSTED_ENDPOINT_REQUIRED: '网关要求可信终端，当前接入未通过终端识别（75500503）。这一步发生在密码认证之后；请使用官方 aTrust 客户端完成接入，当前协议暂不兼容此网关要求。',
-  GATEWAY_UNREACHABLE: '无法连接网关，请检查服务器地址、端口和物理网络。',
-  AUTH_TIMEOUT: '认证等待超时，请重新连接。',
-  ROUTING_PREPARE_FAILED: '分流准备未完成，VPN 尚未登录。请检查代理核心日志后重试；原有节点和接入配置已保留。',
-  AUTH_CHALLENGE_EXPIRED: '验证码已过期，请重新连接。',
-  AUTH_METHOD_UNSUPPORTED:
-    '当前认证方式尚不支持，请编辑配置并选择已支持的方式。',
-  CORE_EXITED: 'VPN 组件已退出，已知接入资源保持保护，请重新连接。',
-  PUBLIC_CORE_CHANGED: '本地分流服务已中断，已知公司资源仍保持保护。服务恢复后请重新连接 VPN。',
-  POLICY_APPLY_FAILED: '隧道已就绪，但尚未确认分流生效，请检查日志后重新连接。',
-  VPN_TRANSPORT_DOWN: 'VPN 隧道已断开，请重新连接。',
-  AUTH_FAILED: '账号或密码验证失败，请核对密码与认证方式。',
-  SOFTETHER_HUB_NOT_FOUND: '未找到 Virtual HUB，请核对名称及大小写。',
-  SOFTETHER_DHCP_FAILED: 'SoftEther 已认证，但未能获取虚拟地址，请检查网关 DHCP 配置。',
-  SOFTETHER_TRANSPORT_UNSUPPORTED: '网关要求的传输方式暂不支持，需要启用单连接加密 TCP 模式。',
-  SOFTETHER_CLIENT_VERSION_UNSUPPORTED: '网关要求的客户端协议版本高于当前兼容范围，请更新 BlueWing 或使用受支持的客户端。',
-};
 const inProgress = (state: VpnState['state']) =>
   !['idle', 'failed', 'connected'].includes(state);
 
@@ -158,14 +118,18 @@ function ConnectionBadge({ state }: { state: VpnState['state'] }) {
 }
 
 export const VpnAccess: React.FC<{
+  initialAdd?: boolean;
+  initialProfileId?: string;
+  initialWebsite?: string;
   settings: Pick<AppSettings, 'mixedPort' | 'inboundAuth' | 'tunEnabled'>;
   coreState: string;
   publicProxy?: { enabled: boolean; name?: string; mode?: 'rule' | 'global' | 'direct' };
-}> = ({ settings, coreState, publicProxy = { enabled: false } }) => {
+}> = ({ settings, coreState, initialAdd = false, initialProfileId = '', initialWebsite = '', publicProxy = { enabled: false } }) => {
   const { snapshot, loading, error: loadError, refresh } = useVpnSnapshot();
-  const [selectedId, setSelectedId] = useState('');
+  const [inspect, setInspect] = useState<string>();
+  const [selectedId, setSelectedId] = useState(initialProfileId);
   const [search, setSearch] = useState('');
-  const [websiteAddress, setWebsiteAddress] = useState('');
+  const [websiteAddress, setWebsiteAddress] = useState(initialWebsite);
   const [editor, setEditor] = useState<VpnProfile>();
   const [editorTab, setEditorTab] = useState<'connection' | 'routing' | 'advanced'>(
     'connection',
@@ -178,7 +142,9 @@ export const VpnAccess: React.FC<{
   const [authLookups, setAuthLookups] = useState<Record<string, { pending: boolean; error?: string }>>({});
   const pendingAuthLookups = useRef(new Set<string>());
   const [detailTab, setDetailTab] = useState<'resources' | 'help'>('resources');
-  const [addPickerOpen, setAddPickerOpen] = useState(false);
+  const profileStrip = useSelectionMotion(selectedId || '');
+  const tabStrip = useSelectionMotion(selectedId + '|' + detailTab);
+  const [addPickerOpen, setAddPickerOpen] = useState(initialAdd);
   // ---- 协议引擎类档案(WireGuard 及历史记录,与原生协议并列在同一列表) ----
   const [engineProfiles, setEngineProfiles] = useState<EngineVpnProfile[]>([]);
   const [engineRuntime, setEngineRuntime] = useState<VpnRuntimeInfo | null>(null);
@@ -221,19 +187,10 @@ export const VpnAccess: React.FC<{
       default: return { text: '', tone: '' };
     }
   };
-  const engineActive = !!(
-    engineRuntime &&
-    engineRuntime.state !== 'disconnected' &&
-    engineRuntime.state !== 'error'
-  );
   const engineStateFor = (id: string): VpnRuntimeInfo | null =>
     engineRuntime && engineRuntime.profileId === id && engineRuntime.state !== 'disconnected'
       ? engineRuntime
       : null;
-  const requestEngineClose = async (): Promise<void> => {
-    await window.electronAPI?.vpn?.disconnect();
-    await refreshEngineProfiles();
-  };
   const [expanded, setExpanded] = useState(false);
   const detailRef = useRef<HTMLDivElement>(null);
   const stateFor = (id: string): VpnState => snapshot.states?.[id] || (snapshot.state.profileId === id ? snapshot.state : {
@@ -304,6 +261,7 @@ export const VpnAccess: React.FC<{
   // 列表与空状态按「corporate + 引擎」总数判定,只加引擎类档案也要出现在页面上
   const totalCount = snapshot.profiles.length + engineProfiles.length;
   useEffect(() => {
+    if (loading) return;
     // 选中守卫基于统一列表(含引擎项),否则点选引擎项会被弹回 corporate 项
     if (profiles.some((profile) => profile.id === selectedId)) return;
     setSelectedId(
@@ -313,7 +271,7 @@ export const VpnAccess: React.FC<{
         profiles[0]?.id ||
         '',
     );
-  }, [profiles, selectedId, state.profileId]);
+  }, [profiles, selectedId, state.profileId, loading]);
   useEffect(() => {
     setPassword('');
     setReveal(false);
@@ -321,6 +279,15 @@ export const VpnAccess: React.FC<{
     setExpanded(false);
     detailRef.current?.scrollTo(0, 0);
   }, [selectedId]);
+  const pendingWebsite = useRef(initialWebsite);
+  useEffect(() => {
+    if (loading || !pendingWebsite.current || !selected || selected.id !== initialProfileId) return;
+    const field = detailRef.current?.querySelector<HTMLInputElement>('#vpn-website-address');
+    if (!field) return;
+    field.scrollIntoView({block: 'center'});
+    field.focus({preventScroll: true});
+    pendingWebsite.current = '';
+  }, [loading, selected, initialProfileId]);
   const discoverAuth = useCallback(async (id: string, key: string) => {
     if (pendingAuthLookups.current.has(key)) return;
     pendingAuthLookups.current.add(key);
@@ -365,6 +332,7 @@ export const VpnAccess: React.FC<{
       danger: true,
     }))) return;
     await window.electronAPI.corporateVpn.disconnect();
+    toast.success('已断开全部企业 VPN');
     await refresh();
   });
   const resources =
@@ -498,6 +466,7 @@ export const VpnAccess: React.FC<{
     });
   return (
     <div className="vpn-surface vpn-access">
+      {inspect && <HttpInspector initialId={inspect} onClose={() => { setInspect(undefined); void refresh(); }}/>}
       <header className="vpn-page-header">
         <div className="flex items-center gap-3">
           <div className="vpn-heading-icon vpn-page-icon">
@@ -616,7 +585,7 @@ export const VpnAccess: React.FC<{
                 onChange={(e) => setSearch(e.target.value)}
               />
             </label>
-            <div className="vpn-profile-items" role="region" aria-label="VPN 接入列表" tabIndex={0}>
+            <div ref={profileStrip} className="vpn-profile-items bw-sliding" role="region" aria-label="VPN 接入列表" tabIndex={0}>
               {profiles.map((profile) => { const itemState = stateFor(profile.id); return (
                 // 卡片容器不能用 <button>:内部要嵌删除按钮,button 嵌 button 非法
                 <div
@@ -626,7 +595,10 @@ export const VpnAccess: React.FC<{
                   className={`vpn-profile-item ${selectedId === profile.id ? 'selected' : ''}`}
                   aria-pressed={selectedId === profile.id}
                   title={profile.host}
-                  onClick={() => setSelectedId(profile.id)}
+                  onClick={() => {
+                    if (selectedId !== profile.id) setWebsiteAddress('');
+                    setSelectedId(profile.id);
+                  }}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter' || e.key === ' ') {
                       e.preventDefault();
@@ -688,7 +660,7 @@ export const VpnAccess: React.FC<{
             </p>
           </aside>
           {selected && selected.engine && (
-            <div className="vpn-detail-column" ref={detailRef}>
+            <div className="vpn-detail-column" ref={detailRef} key={selectedId}>
               <section className="vpn-connection-card" aria-label="连接面板">
                 <header className="vpn-connection-header">
                   <div className="vpn-connection-identity">
@@ -748,14 +720,23 @@ export const VpnAccess: React.FC<{
                       return ['connected', 'connecting', 'enabled'].includes(st) ? (
                         <button
                           className="vpn-button primary"
-                          disabled={st === 'connecting'}
-                          onClick={async () => {
-                            await window.electronAPI?.vpn?.disconnect();
+                          disabled={busy || st === 'connecting'}
+                          aria-haspopup="dialog"
+                          onClick={() => run(async () => {
+                            if (!await confirmVpnDisconnect(selected.name)) return;
+                            const vpn = window.electronAPI.vpn;
+                            const current = await vpn?.getState();
+                            if (!vpn || current?.profileId !== selected.engine.id || current.state !== st) {
+                              toast.info('连接状态已变化，未执行断开');
+                              return;
+                            }
+                            await vpn.disconnect();
+                            toast.success('已断开「' + selected.name + '」');
                             await refreshEngineProfiles();
-                          }}
+                          })}
                         >
                           <Unplug size={16} />
-                          {st === 'connected' ? '断开连接' : '连接中...'}
+                          {st === 'connecting' ? '连接中...' : '断开连接'}
                         </button>
                       ) : (
                         <button
@@ -776,7 +757,7 @@ export const VpnAccess: React.FC<{
             </div>
           )}
           {selected && !selected.engine && (
-            <div className="vpn-detail-column" ref={detailRef}>
+            <div className="vpn-detail-column" ref={detailRef} key={selectedId}>
               <section className="vpn-connection-card" aria-label="连接面板">
                 <header className="vpn-connection-header">
                   <div className="vpn-connection-identity">
@@ -867,7 +848,8 @@ export const VpnAccess: React.FC<{
                             onClick={() => run(async () => { await window.electronAPI.corporateVpn.disconnect(selected.id); await refresh(); })}>恢复普通分流</button>
                         </div>
                       )}
-                      {errorDetail && <details className="vpn-error-detail" open={state.error === 'ATRUST_TRUSTED_ENDPOINT_REQUIRED'}>
+                      {selected.profile.protocol !== 'softether' && <button type="button" className="vpn-text-button" onClick={()=>setInspect(selected.id)}>查看请求和响应</button>}
+                      {errorDetail && <details className="vpn-error-detail" open>
                         <summary>原始错误 · {errorDetail.stage}{errorDetail.serverCode ? ` · ${errorDetail.serverCode}` : ''}</summary>
                         <pre>{errorDetail.message}</pre>
                         <button type="button" className="vpn-text-button" onClick={() => run(async () => {
@@ -1021,18 +1003,17 @@ export const VpnAccess: React.FC<{
                         <button
                           type="button"
                           className="vpn-button"
-                          disabled={cancelling}
+                          disabled={cancelling || selectedState === 'stopping'}
+                          aria-haspopup={selectedState === 'connected' ? 'dialog' : undefined}
                           onClick={async () => {
                             setCancelling(true);
-                            try { await window.electronAPI.corporateVpn.disconnect(selected.id); }
+                            try { await disconnectProfile(selected.profile, state); await refresh(); }
                             catch (e) { setActionError(e instanceof Error ? e.message : String(e)); }
                             finally { setCancelling(false); }
                           }}
                         >
                           <Unplug size={16} />
-                          {selectedState === 'connected'
-                            ? '断开连接'
-                            : '取消连接'}
+                          {selectedState === 'connected' ? '断开连接' : selectedState === 'stopping' ? '正在断开' : '取消连接'}
                         </button>
                       ) : (
                         <button
@@ -1054,8 +1035,9 @@ export const VpnAccess: React.FC<{
                     </div>
                   </form>
                   <div className="vpn-diagnostics-bar">
-                    <span>{selected.profile.diagnosticMode === 'full' ? '扩展诊断已开启 · 已脱敏' : selected.profile.diagnosticMode === 'detail' ? '连接诊断已开启' : '基础错误日志'}</span>
-                    <div><button type="button" className="vpn-text-button" disabled={busy || !selectedDiagnostic?.exists}
+                    <span>{selected.profile.diagnosticMode === 'full' ? '已记录 HTTP 收发' : selected.profile.diagnosticMode === 'detail' ? '连接诊断已开启' : '基础错误日志'}</span>
+                    <div>{selected.profile.protocol !== 'softether' && <button type="button" className="vpn-text-button" onClick={()=>setInspect(selected.id)}>HTTP 收发</button>}
+                    <button type="button" className="vpn-text-button" disabled={busy || !selectedDiagnostic?.exists}
                       onClick={() => run(async () => { await window.electronAPI.corporateVpn.openDiagnostics(selected.id); })}>打开日志</button>
                     <button type="button" className="vpn-text-button" disabled={busy || !selectedDiagnostic?.exists}
                       onClick={() => run(async () => { await window.electronAPI.corporateVpn.clearDiagnostics(selected.id); await refresh(); })}>清空日志</button>
@@ -1253,7 +1235,7 @@ export const VpnAccess: React.FC<{
                   )}
                 </form>
                 <div
-                  className="vpn-detail-tabs"
+                  ref={tabStrip} className="vpn-detail-tabs bw-sliding"
                   role="tablist"
                   aria-label="接入详情"
                 >
@@ -1483,7 +1465,7 @@ const AddTypePicker: React.FC<{
   onPickEngine: (type: VpnProfileType) => void;
 }> = ({ onClose, onPickCorporate, onPickEngine }) => {
   const { exiting, requestClose } = useModalExit(onClose);
-  const maskDrag = useMaskDrag();
+  const backdrop = useBackdrop(requestClose);
   const root = useRef<HTMLDivElement>(null);
   const titleId = useId();
   const descriptionId = useId();
@@ -1515,7 +1497,7 @@ const AddTypePicker: React.FC<{
   const clickGuard = () => Date.now() - openedAtRef.current < 350;
   return (
     <div
-      {...maskDrag}
+      {...backdrop}
       className={`vpn-modal-backdrop no-drag ${modalOverlayClass(exiting)}`}
     >
       <div ref={root} className={`vpn-surface vpn-type-picker ${modalPopClass(exiting)}`} role="dialog" aria-modal="true" aria-label="选择接入类型" aria-labelledby={titleId} aria-describedby={descriptionId} onKeyDown={handleKeyDown}>
@@ -1597,7 +1579,7 @@ export const VpnAccessStatus: React.FC<{
   const [challengeView, setChallengeView] = useState(state.challenge);
   const [challengeExiting, setChallengeExiting] = useState(false);
   const challengeSeenRef = useRef(false);
-  const challengeDrag = useMaskDrag();
+  const challengeBackdrop = useBackdrop(() => setChallengeOpen(false));
   useEffect(() => {
     if (state.challenge) {
       challengeSeenRef.current = true;
@@ -1653,17 +1635,18 @@ export const VpnAccessStatus: React.FC<{
       {(showSummary || (state.challenge && !challengeOpen)) && (state.profileId || snapshot.profiles.length > 0) && (
         <button onClick={() => state.challenge ? setChallengeOpen(true) : onOpen()} className="vpn-surface vpn-global-status">
           <Network size={14} />
-          <span>VPN 接入</span>
-          {snapshot.states && <span>已连接 {connectedCount} 个</span>}
-          <ConnectionBadge state={state.state} />
-          <span className="vpn-global-hint">{state.challenge ? '继续填写验证码' : '查看接入'}</span>
+          <span>企业 VPN</span>
+          {state.challenge ? <span className="vpn-global-hint">继续填写验证码</span> :
+            connectedCount && (state.state === 'connected' || state.state === 'idle')
+              ? <span className="bw-tag" data-status="connected">已连接 {connectedCount} 个</span>
+              : <ConnectionBadge state={state.state} />}
           <ArrowRight size={13} />
         </button>
       )}
       {challengeView && (
         <Portal>
           <div
-            {...challengeDrag}
+            {...challengeBackdrop}
             className={`vpn-modal-backdrop vpn-challenge-backdrop no-drag ${modalOverlayClass(challengeExiting)}`}
             style={{ display: challengeOpen || challengeExiting ? undefined : 'none' }}
           >

@@ -1,3 +1,11 @@
+import colors from 'tailwindcss/colors'
+
+// Use defaults in isolated renderers, themed tokens in the desktop shell.
+const ramp = (key) => Object.fromEntries(Object.entries(colors[key]).map(([step, hex]) => {
+  const rgb = hex.slice(1).match(/../g).map(n => parseInt(n, 16)).join(' ')
+  return [step, `rgb(var(--bw-${key}-${step}, ${rgb}) / <alpha-value>)`]
+}))
+
 /** @type {import('tailwindcss').Config} */
 export default {
   content: [
@@ -8,6 +16,8 @@ export default {
   theme: {
     extend: {
       colors: {
+        blue: ramp('blue'),
+        slate: ramp('slate'),
         brand: {
           50: '#f0f7ff',
           100: '#e0effe',

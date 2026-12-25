@@ -137,6 +137,8 @@ export interface CorporateVpnAPI {
   respond(id: string, generation: number, value: string, profileId?: string): Promise<void>;
   clearCredentials(id: string): Promise<void>;
   savePassword(id: string, password: string, remember: boolean): Promise<void>;
+  listHttp(id: string): Promise<import('./exchanges').ExchangeIndex[]>;
+  readHttp(id: string, name: string): Promise<import('./exchanges').HttpExchange>;
   openDiagnostics(id: string): Promise<void>;
   clearDiagnostics(id: string): Promise<void>;
   clearDiscoveredTargets(id: string): Promise<void>;

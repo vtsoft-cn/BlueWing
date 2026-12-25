@@ -1,0 +1,133 @@
+/* High-speed optical lanes, sharing the standard dashboard layout. */
+html[data-scene=warp] {
+  --beam:color-mix(in srgb,var(--bw-icon) 16%,transparent);
+  --sheet:linear-gradient(122deg,var(--wash),transparent 44%,color-mix(in srgb,var(--bw-highlight) 3%,transparent));
+  --canvas:radial-gradient(ellipse at 79% -15%,var(--beam),transparent 53%),radial-gradient(ellipse at 15% 115%,var(--wash2),transparent 42%);
+  --rail:linear-gradient(168deg,var(--bw-card),var(--bw-base));
+  --art:repeating-linear-gradient(132deg,transparent 0 18px,var(--detail) 19px,transparent 23px 37px);
+  --grid-dash:3 5;
+}
+html[data-scene=warp] .bw-nav-marker::after {
+  width:10px;height:10px;border-radius:0;
+  clip-path:polygon(0 0,30% 0,70% 50%,30% 100%,0 100%,40% 50%,0 0,52% 0,82% 0,100% 50%,82% 100%,52% 100%,87% 50%,52% 0);
+}
+html[data-scene=warp] .bw-titlebar h2::after {
+  content:'';display:inline-block;width:16px;height:13px;margin-left:12px;transform:skew(-26deg);
+  background:linear-gradient(90deg,var(--bw-icon) 33%,transparent 33% 56%,var(--bw-highlight) 56% 88%,transparent 88%);
+}
+html[data-scene=warp] .bw-tool-tile {background:linear-gradient(135deg,var(--beam),var(--wash2));box-shadow:inset 0 0 0 1px var(--beam);}
+html[data-scene=warp] .bw-leaders li button i {
+  background:linear-gradient(90deg,var(--bw-icon),var(--bw-highlight));height:3px;
+  box-shadow:0 0 6px var(--beam);
+}
+html[data-scene=warp] .bw-chart-plot path[fill=none] {filter:drop-shadow(0 0 3px var(--beam));}
+html[data-scene=warp] .bw-primary {box-shadow:0 3px 15px var(--beam);}
+.bw-power-face[data-shell=warp] .bw-emblem-trim {stroke-dasharray:17 3 2 3;}
+.bw-power-face[data-phase=online][data-animated=true][data-symbol=warp] {
+  & .bw-symbol-main {animation:bw-thrust calc(var(--pace) * 2.1s) ease-out infinite;}
+  & .bw-symbol-detail {animation:bw-thrust calc(var(--pace) * 2.1s) calc(var(--pace) * .14s) ease-out infinite;}
+}
+@keyframes bw-thrust {0%,60%,100%{opacity:1;}22%{opacity:.34;}}
+
+/* Sky-blue ink, warm edge light and a red airmail trim. */
+html[data-scene=letter] {
+  --sheet:linear-gradient(135deg,var(--wash),transparent 51%);
+  --rail:linear-gradient(160deg,var(--bw-card),var(--bw-base));
+  --canvas:radial-gradient(ellipse at 69% 0,var(--wash),transparent 60%),radial-gradient(ellipse at 106% 102%,var(--wash2),transparent 43%);
+  --art:radial-gradient(ellipse 70% 40% at 16% 92%,var(--wash) 99%,transparent),radial-gradient(ellipse 70% 32% at 78% 100%,var(--wash2) 99%,transparent);
+  --rail-radius:20px;--tag-radius:20px;--grid-dash:2 6;
+}
+html[data-scene=letter] .bw-nav-marker::after {width:7px;height:7px;rotate:45deg;border-radius:2px;background:var(--bw-highlight);}
+html[data-scene=letter] .bw-tool-tile {border-radius:50%;box-shadow:inset 0 0 0 1px var(--wash);}
+html[data-scene=letter] .bw-gateway-tools {
+  background:repeating-linear-gradient(-45deg,var(--bw-icon) 0 7px,transparent 7px 12px,var(--bw-highlight) 12px 19px,transparent 19px 24px) top/100% 2px no-repeat;
+}
+html[data-scene=letter] .bw-leaders li button i {background:linear-gradient(90deg,var(--bw-icon),color-mix(in srgb,var(--bw-icon) 56%,var(--bw-card)));}
+/* The dial is centered on (765, 471) of the square 1254px key art. */
+.bw-listener-layer {
+  position:absolute;inset:0;overflow:hidden;container-type:size;pointer-events:none;
+}
+.bw-listener {
+  position:absolute;
+  right:calc(var(--end) - var(--bust) * .39);top:calc(50% - var(--bust) * .3756);
+  width:var(--bust);aspect-ratio:1;
+}
+.bw-listener img,.bw-tendrils {
+  position:absolute;inset:0;display:block;width:100%;height:100%;user-select:none;opacity:var(--bw-image,1);
+}
+/* The illustration supplies the earcup. Project only the symbol on its
+   surface, with a soft reflection that fades before the metal rim. */
+.bw-power-face[data-embedded] {
+  transition:filter .18s;
+  & .bw-emblem {filter:none;}
+  & .bw-symbol-ink {stroke-width:2.25;}
+  & .bw-symbol-detail {stroke:var(--ring);stroke-width:1.85;}
+}
+.bw-power-face[data-embedded][data-phase=online]:not([data-mini=true]) .bw-emblem {
+  filter:drop-shadow(0 0 4px color-mix(in srgb,var(--ring) 30%,transparent));
+}
+.bw-power-face[data-embedded][data-phase=offline] .bw-symbol-ink {stroke:var(--ring);stroke-width:1.95;}
+.bw-power-face[data-embedded][data-phase=pending] .bw-symbol-ink {stroke:var(--ring);}
+.bw-power-face[data-embedded][data-phase=pending][data-animated=true] .bw-symbol-ink {
+  animation:bw-receiver-pulse calc(var(--pace) * 1.35s) ease-in-out infinite;
+}
+@keyframes bw-receiver-pulse {50% {opacity:.62;scale:.91;}}
+.bw-power-face[data-symbol=letter][data-phase=offline] .bw-symbol-detail {display:none;}
+.bw-symbol-list [data-embedded] .bw-symbol-ink {stroke:var(--bw-ink);}
+.bw-symbol-list [data-embedded] .bw-symbol-detail,
+.bw-symbol-list :is([aria-pressed=true],:hover) [data-embedded] .bw-symbol-ink {stroke:var(--bw-accent);}
+.bw-emblem-states [data-embedded] {
+  background:var(--face);
+  border-radius:var(--bw-control);
+}
+.bw-power-face[data-symbol=letter][data-phase=online][data-animated=true] .bw-symbol-detail {
+  transform-box:fill-box;animation:bw-carrier calc(var(--pace) * 1.38s) ease-in-out infinite;
+}
+@keyframes bw-carrier {
+  0%,100%{d:path("M9 17 L9 20 M12.5 16 L12.5 22 M16 19 L16 24 M19.5 17 L19.5 20 M23 17 L23 19");}
+  22%{d:path("M9 12 L9 22 M12.5 15 L12.5 20 M16 18 L16 21 M19.5 13 L19.5 23 M23 16 L23 20");}
+  48%{d:path("M9 17 L9 19 M12.5 12 L12.5 24 M16 18 L16 26 M19.5 16 L19.5 21 M23 12 L23 22");}
+  73%{d:path("M9 15 L9 21 M12.5 16 L12.5 18 M16 19 L16 21 M19.5 12 L19.5 24 M23 16 L23 19");}
+}
+.bw-listener-layer[data-live=true] {
+  & .bw-blue-strand {animation:bw-breeze-blue 3.7s ease-in-out alternate infinite;}
+  & .bw-light-strand {animation:bw-breeze-light 3.1s ease-in-out alternate infinite;}
+  & .bw-gold-strand {animation:bw-breeze-gold 4.4s ease-in-out alternate infinite;}
+}
+@keyframes bw-breeze-blue {to{d:path('M876 316 C1102 384 1148 336 1292 291');}}
+@keyframes bw-breeze-light {to{d:path('M900 325 C1060 415 1162 174 1276 331');}}
+@keyframes bw-breeze-gold {to{d:path('M300 119 C168 142 104 257 -46 221');}}
+
+/* An ink-and-paper edition. Rules, type and a vermilion seal take the
+   place of illuminated surfaces. Number columns stay sans serif. */
+html[data-scene=paper] {
+  --sheet:linear-gradient(155deg,var(--wash),transparent 40%);
+  --rail:linear-gradient(var(--bw-card),var(--bw-base));
+  --art:repeating-linear-gradient(77deg,transparent 0 54px,var(--detail) 55px 57px,transparent 60px 76px);
+  --canvas:repeating-linear-gradient(0deg,var(--wash) 0 .5px,transparent .5px 5px);
+  --tag-radius:4px;--rail-radius:var(--bw-control);--grid-dash:1 5;
+}
+html[data-scene=paper] :is(.bw-titlebar h2,.bw-card h3,.bw-select-outlet,.bw-peek strong,.bw-brand h1,.bw-nav-list button) {
+  font-family:'STZhongsong','Songti SC','SimSun',Georgia,serif;font-weight:700;letter-spacing:.025em;
+}
+html[data-scene=paper] .bw-titlebar h2 {letter-spacing:.09em;}
+html[data-scene=paper] .bw-titlebar h2::after {
+  content:'';display:inline-block;width:10px;height:13px;vertical-align:top;margin:.16em 0 0 .2em;border:2px solid var(--bw-icon);
+  box-shadow:inset 0 0 0 1px var(--bw-card);background:var(--bw-icon);border-radius:2px;
+}
+html[data-scene=paper] .bw-nav-list button {font-size:14px;}
+html[data-scene=paper] .bw-nav-marker::after {width:8px;height:10px;border-radius:80% 0;}
+html[data-scene=paper] .bw-dashboard .bw-line {box-shadow:inset 0 -1px var(--bw-line);}
+html[data-scene=paper] .bw-dashboard .bw-line h3 {font-size:16px;}
+html[data-scene=paper] .bw-tool-tile {border-radius:50% 4px 50% 4px;}
+html[data-scene=paper] .bw-rates strong {font-family:Georgia,'Times New Roman',serif;font-weight:550;}
+html[data-scene=paper] .bw-gateway-tools {box-shadow:inset 0 1px var(--bw-card),inset 0 2px var(--bw-line);}
+html[data-scene=paper] .bw-leaders li button i {height:2px;}
+html[data-scene=paper] main .bw-quick-actions button.bw-card {
+  border-width:var(--bw-outline) 0;border-radius:0;background:none;box-shadow:none;
+}
+.bw-power-face[data-shell=paper] .bw-emblem-trim {stroke-dasharray:27 1 17 5;}
+.bw-power-face[data-phase=online][data-animated=true] {
+  &[data-symbol=paper] .bw-symbol-ink {animation:bw-sway calc(var(--pace) * 6s) ease-in-out infinite;}
+}
+html[data-scene][data-shaped] :is(.bw-nav-marker,.bw-nav-list button,.bw-button,.bw-primary,.vpn-button,.bw-tool-tile) {border-radius:var(--bw-control);}

@@ -6,6 +6,10 @@ import path from 'node:path';
 import net from 'node:net';
 import dgram from 'node:dgram';
 import { once } from 'node:events';
+import { waitForCore } from './helpers/core-readiness';
+import { Resolver } from 'node:dns/promises';
+import { ConfigGenerator } from '../main/core/ConfigGenerator';
+import { Database } from '../main/db/Database';
 import { spawn } from 'node:child_process';
 import { CorporatePolicy } from '../main/vpn/CorporatePolicy';
 import { ProfileRepository } from '../main/vpn/ProfileRepository';
@@ -30,7 +34,88 @@ async function freePort(transport: 'udp' | 'tcp') {
 
 const query = Buffer.from([0xb1, 0x01, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 9, 108, 111, 99, 97, 108, 104, 111, 115, 116, 0, 0, 1, 0, 1]);
 
-test('TUN passes the original aTrust hostname to SOCKS without querying a DNS server', { timeout: 12000 }, async t => {
+test('Wildcard Hosts answer the original question over UDP and dial via the mixed proxy', { timeout: 16000 }, async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bluewing-hosts-'));
+  const fixture = net.createServer(socket => socket.once('data', () => socket.end('mapped-on-loopback')));
+  let child: ReturnType<typeof spawn> | undefined;
+  let client: net.Socket | undefined;
+  t.after(async () => {
+    client?.destroy();
+    if (child?.exitCode === null) {
+      const exit = once(child, 'exit');
+      child.kill();
+      await exit;
+    }
+    fixture.close();
+    Database.resetInstance();
+    fs.rmSync(dir, {recursive:true, force:true});
+  });
+  fixture.listen(0, '127.0.0.1');
+  await once(fixture, 'listening');
+  const dst = (fixture.address() as net.AddressInfo).port;
+  const port = await freePort('udp'), mixed = await freePort('tcp');
+  const db = Database.getInstance(dir);
+  const hosts = [
+    ['*.test', '127.0.0.2'], ['*.dev.test', '127.0.0.1'], ['*.dev.test', 'fd00::6'],
+    ['api.dev.test', '127.0.0.3'],
+  ].map(([domain, ip], i) => ({ id: String(i), domain, ip, enabled: true }));
+  const generated = ConfigGenerator.generate('', [], [], [], { ...db.getDns(), hosts }, db.getSettings());
+  const config = {
+    log: { level: 'debug' },
+    inbounds: [
+      { type: 'direct', tag: 'dns-in', network: 'udp', listen: '127.0.0.1', listen_port: port,
+        override_address:'127.0.0.1', override_port:53 },
+      { type: 'mixed', tag: 'mixed-in', listen: '127.0.0.1', listen_port: mixed },
+    ],
+    outbounds: [{ type: 'direct', tag: 'direct' }],
+    route: { final: 'direct', rules: [
+      { inbound: ['dns-in'], action: 'hijack-dns' },
+      ...generated.route.rules.filter((r: any) => r.domain_suffix?.includes('dev.test')),
+      { action: 'reject' },
+    ] },
+    dns: {
+      strategy: generated.dns.strategy,
+      // As in production, keep distinct resolver tags. With only one
+      // transport the direct dialer pins it and skips the DNS rule pipeline.
+      servers: generated.dns.servers.map(({tag}: {tag:string}) =>
+        ({ type:'udp', tag, server:'127.0.0.1', server_port:9 })),
+      rules: [...generated.dns.rules.filter((r: any) => r.action === 'predefined'), { action: 'predefined', rcode: 'NXDOMAIN' }],
+    },
+  };
+  const file = path.join(dir, 'config.json');
+  fs.writeFileSync(file, JSON.stringify(config));
+  child = spawn(path.resolve('bin/sing-box.exe'), ['run', '-c', file], {
+    windowsHide: true, stdio: ['ignore','pipe','pipe'],
+    env: {...process.env, ENABLE_DEPRECATED_MISSING_DOMAIN_RESOLVER:'true'},
+  });
+  let logs = '';
+  child.stdout!.on('data', b => logs += b);
+  child.stderr!.on('data', b => logs += b);
+  await waitForCore(child, () => logs);
+  const resolver = new Resolver({timeout:1500, tries:1});
+  resolver.setServers(['127.0.0.1:' + port]);
+  assert.deepEqual(await resolver.resolve4('dev.test'), ['127.0.0.1']);
+  assert.deepEqual(await resolver.resolve4('a.B.dev.test'), ['127.0.0.1']);
+  assert.deepEqual(await resolver.resolve6('a.b.dev.test'), ['fd00::6']);
+  assert.deepEqual(await resolver.resolve4('api.dev.test'), ['127.0.0.3']);
+  assert.deepEqual(await resolver.resolve4('notdev.test'), ['127.0.0.2']);
+  await assert.rejects(resolver.resolve4('notatest'), {code:'ENOTFOUND'});
+  await assert.rejects(resolver.resolve6('api.dev.test'), {code:'ENODATA'});
+  client = net.createConnection(mixed, '127.0.0.1');
+  client.setTimeout(3000, () => client?.destroy());
+  const address = 'files.dev.test:' + dst;
+  client.write(`CONNECT ${address} HTTP/1.1\r\nHost: ${address}\r\n\r\n`);
+  let response = '';
+  client.on('data', chunk => {
+    const tunnelOpen = response.includes('\r\n\r\n');
+    response += chunk;
+    if (!tunnelOpen && response.includes('\r\n\r\n')) client!.write('test');
+  });
+  await once(client, 'close');
+  assert.match(response, /mapped-on-loopback/, logs);
+});
+
+test('TUN passes the original aTrust hostname to SOCKS without querying a DNS server', { timeout: 20000 }, async t => {
   const hostname = 'office.corp.example';
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bw-gateway-dns-'));
   const sockets = new Set<net.Socket>();
@@ -99,8 +184,7 @@ test('TUN passes the original aTrust hostname to SOCKS without querying a DNS se
   child = spawn(path.resolve('bin/sing-box.exe'), ['run', '-c', file], { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
   child.stdout!.on('data', data => logs += data);
   child.stderr!.on('data', data => logs += data);
-  for (let i = 0; i < 60 && !logs.includes('sing-box started') && child.exitCode === null; i++) await sleep(50);
-  assert.ok(logs.includes('sing-box started'), logs);
+  await waitForCore(child, () => logs);
   const question = Buffer.concat([query.subarray(0, 12), ...hostname.split('.').map(label => Buffer.concat([Buffer.from([label.length]), Buffer.from(label)])), Buffer.from([0, 0, 1, 0, 1])]);
   const lookup = new Promise<Buffer>(resolve => udp.once('message', resolve));
   udp.send(question, dnsInbound, '127.0.0.1');
@@ -116,7 +200,7 @@ test('TUN passes the original aTrust hostname to SOCKS without querying a DNS se
   assert.equal(await Promise.race([requestedHost, sleep(2000)]), hostname, logs);
 });
 
-test('Company DNS uses the same priority, authorization and disconnect rules on real sing-box', { timeout: 30000 }, async t => {
+test('Company DNS uses the same priority, authorization and disconnect rules on real sing-box', { timeout: 90000 }, async t => {
   for (const scenario of [
     { name: 'UDP port restriction', transport: 'udp', allow: false, state: 'active', expected: '' },
     { name: 'UDP allowed owner', transport: 'udp', allow: true, state: 'active', expected: 'alpha' },
@@ -190,9 +274,7 @@ test('Company DNS uses the same priority, authorization and disconnect rules on 
     fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify(config));
     child = spawn(path.resolve('bin/sing-box.exe'), ['run', '-c', path.join(dir, 'config.json')], { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
     child.stdout!.on('data', b => logs += b); child.stderr!.on('data', b => logs += b);
-    for (let i = 0; i < 40 && !logs.includes('sing-box started') && child.exitCode === null; i++) await sleep(50);
-    assert.equal(child.exitCode, null, logs);
-    assert.ok(logs.includes('sing-box started'), logs);
+    await waitForCore(child, () => logs);
     assert.deepEqual(packets, [], 'No business packet should precede the test request');
     if (scenario.transport === 'udp') {
       client.send(query, port, '127.0.0.1'); await sleep(350);

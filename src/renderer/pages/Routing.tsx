@@ -1,13 +1,22 @@
-import React, { useEffect, useState } from 'react';
+import { Segment } from '../components/Segment';
+import React, { useLayoutEffect, useState } from 'react';
+import { useListMotion } from '../hooks/motion';
 import { ModalShell } from '../components/ModalShell';
 import { Portal } from '../components/Portal';
-import { Plus, Trash2, Pencil, RefreshCw, GitFork, Globe, Slash, ArrowUp, ArrowDown, ArrowUpToLine, GripVertical } from 'lucide-react';
+import { Search, SlidersHorizontal, Trash2, Pencil, RefreshCw, GitFork, Globe, Slash, ArrowUp, ArrowDown, ArrowUpToLine, GripVertical } from 'lucide-react';
 import { RouteRule, RuleHealth, AppSettings, ProxyNode } from '../../types';
 import { toast } from '../components/Toast';
 import { useRouteHealth } from './ProtocolRouting';
 import { RouteRuleEditor } from './RouteRuleEditor';
 import { supportsIndependentConnection } from '../../utils/routingPools';
 
+import { SiteComposer } from './SiteComposer';
+import { isSiteOnly, validSiteRule } from '../../utils/sitePatterns';
+import './sites.css';
+
+const defaultNames: Record<string, string> = {
+  'rule-lan': '局域网直连', 'rule-cn-domains': '国内域名直连', 'rule-cn-ips': '国内 IP 直连', 'rule-adblock': '拦截广告与恶意域名',
+};
 const ruleDragType = 'application/x-bluewing-route-rule';
 const healthText: Record<RuleHealth['reason'], string> = {
   'udp-active': 'TCP 连续异常，新连接已切换至 UDP',
@@ -22,17 +31,19 @@ const healthText: Record<RuleHealth['reason'], string> = {
 
 function getDropSlot(event: React.DragEvent<HTMLDivElement>): number {
   const rows = event.currentTarget.children;
+  const y = event.clientY - event.currentTarget.getBoundingClientRect().top;
   for (let index = 0; index < rows.length; index++) {
-    const { top, height } = rows[index].getBoundingClientRect();
-    if (event.clientY < top + height / 2) return index;
+    const row = rows[index] as HTMLElement;
+    if (y < row.offsetTop + row.offsetHeight / 2) return index;
   }
   return rows.length;
 }
 
 interface RoutingProps {
+  initialHost?: string;
   rules: RouteRule[];
   activeNodeId: string;
-  onSaveRules: (rules: RouteRule[]) => void;
+  onSaveRules: (rules: RouteRule[]) => void | Promise<boolean>;
   settings: AppSettings;
   onUpdateSettings: (settings: Partial<AppSettings>) => void;
   nodes: ProxyNode[];
@@ -40,13 +51,17 @@ interface RoutingProps {
 
 export const Routing: React.FC<RoutingProps> = ({
   rules,
+  initialHost,
   activeNodeId,
   onSaveRules,
   settings,
   onUpdateSettings,
   nodes,
 }) => {
+  const [query, setQuery] = useState('');
+  const [excludedOnly, setExcludedOnly] = useState(false);
   const [isAdding, setIsAdding] = useState(false);
+  const [saving, setSaving] = useState(false);
   const health = useRouteHealth();
   // 关闭动画经 ModalShell(useModalExit)后执行真实关闭
   const requestClose = () => {
@@ -59,17 +74,23 @@ export const Routing: React.FC<RoutingProps> = ({
   const [dropSlot, setDropSlot] = useState<number | null>(null);
 
   // 内置默认规则:可勾选启停,不可删除/编辑
-  const DEFAULT_RULE_IDS = ['rule-lan', 'rule-cn-domains', 'rule-cn-ips', 'rule-adblock'];
-  const isDefaultRule = (ruleId: string) => DEFAULT_RULE_IDS.includes(ruleId);
+  const isDefaultRule = (ruleId: string) => Object.hasOwn(defaultNames, ruleId);
+
+  const applyRules = async (updated: RouteRule[]) => {
+    if (saving) return false;
+    setSaving(true);
+    try { return await onSaveRules(updated) !== false; }
+    finally { setSaving(false); }
+  };
 
   const handleToggleRule = (ruleId: string) => {
     const updated = rules.map((r) => (r.id === ruleId ? { ...r, enabled: !r.enabled } : r));
-    onSaveRules(updated);
+    void applyRules(updated);
   };
 
   const handleDeleteRule = (ruleId: string) => {
     const updated = rules.filter((r) => r.id !== ruleId);
-    onSaveRules(updated);
+    void applyRules(updated);
   };
 
   const handleMoveRule = (fromIndex: number, toIndex: number) => {
@@ -77,7 +98,7 @@ export const Routing: React.FC<RoutingProps> = ({
     const updated = [...rules];
     const [rule] = updated.splice(fromIndex, 1);
     updated.splice(toIndex, 0, rule);
-    onSaveRules(updated);
+    void applyRules(updated);
   };
 
   const clearRuleDrag = () => {
@@ -134,287 +155,173 @@ export const Routing: React.FC<RoutingProps> = ({
 
   const saveRule = (rule: RouteRule) => {
     if (editingRule) {
-      onSaveRules(rules.map(r => r.id === editingRule.id ? rule : r));
+      void applyRules(rules.map(r => r.id === editingRule.id ? rule : r));
       return;
     }
     // Specific websites must be able to override a broad domestic default.
     // Applications honor domestic routes unless explicitly reordered.
     const next = [...rules];
-    const domestic = rules.findIndex(r => r.id === 'rule-cn-domains' || r.id === 'rule-cn-ips');
+    const domestic = rules.findIndex(r => isDefaultRule(r.id));
     next.splice(rule.processName?.length || domestic < 0 ? next.length : domestic, 0, rule);
-    onSaveRules(next);
+    void applyRules(next);
   };
 
+  const visible = rules.map((rule, index) => ({rule, index})).filter(({rule}) => {
+    if (excludedOnly && !(rule.outbound === 'direct' && isSiteOnly(rule))) return false;
+    return !query || [rule.name, ...rule.domains || [], ...rule.ip || [], ...rule.processName || [],
+      nodes.find(n => n.id === rule.outbound)?.name || ''].join('\n').toLowerCase().includes(query.trim().toLowerCase());
+  });
+  const filtered = !!query || excludedOnly;
+  const drag = rules.length > 1 && !filtered && !saving;
+  const list = useListMotion<HTMLDivElement>(JSON.stringify(visible.map(item => item.rule.id)));
+  // Keep the drag source in place until drop. Offsets are measured in the
+  // original list, so an animating row can't move its own hit-test boundary.
+  useLayoutEffect(() => {
+    if (!list.current) return;
+    const rows = Array.from(list.current.children) as HTMLElement[];
+    const from = drag ? rules.findIndex(r => r.id === draggedRuleId) : -1;
+    const slot = dropSlot ?? from;
+    const source = rows[from];
+    const edge = rows[slot]?.offsetTop ?? list.current.offsetHeight;
+    const height = source?.offsetHeight ?? 0;
+    rows.forEach((row,i) => {
+      if (!source) {
+        row.removeAttribute('data-preview');
+        row.style.removeProperty('--preview-y');
+        return;
+      }
+      const delta = i === from ? edge - source.offsetTop - (slot > from ? height : 0)
+        : i >= slot && i < from ? height : i > from && i < slot ? -height : 0;
+      row.setAttribute('data-preview','');
+      row.style.setProperty('--preview-y', delta + 'px');
+    });
+  }, [list, drag, draggedRuleId, dropSlot, rules]);
+  const mode = settings.routingMode;
+  const exclusions = rules.filter(r => r.outbound === 'direct' && isSiteOnly(r) && r.enabled).length;
+  const resetFilter = () => { setExcludedOnly(false); setQuery(''); };
+  const options = [
+    ['rule', '规则分流', GitFork], ['global', '全局代理', Globe], ['direct', '全局直连', Slash],
+  ] as const;
   return (
-    <div className="space-y-4">
-      {/* 1. Routing Mode Header */}
-      <div className="bg-white dark:bg-slate-900 p-5 rounded-2xl border border-slate-200/80 dark:border-slate-800/80 shadow-sm space-y-3">
+    <div className="bw-sites">
+      <div className="bw-titlebar">
         <div>
-          <h3 className="font-bold text-sm text-slate-900 dark:text-slate-100">
-            路由模式 (Routing Mode)
-          </h3>
-          <p className="text-xs text-slate-400">
-            控制网络请求如何根据目标地址、域名或进程进行智能分流
-          </p>
+          <h2>网站分流</h2>
+          <p>{mode === 'rule' ? '按顺序匹配，企业 VPN 资源优先使用企业通道。' :
+            mode === 'global' ? '未匹配规则的公网请求走代理，排除项仍然直连。' :
+              '公网流量直连，代理节点规则将在切回代理后生效。'}</p>
         </div>
-
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-3 pt-1">
-          <button
-            onClick={() => onUpdateSettings({ routingMode: 'rule' })}
-            className={`p-3.5 rounded-xl border text-left flex items-start space-x-3 transition-all ${
-              settings.routingMode === 'rule'
-                ? 'border-blue-600 bg-blue-50/50 dark:bg-blue-900/20 text-blue-600 dark:text-blue-400 shadow-sm'
-                : 'border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800/60 text-slate-600 dark:text-slate-400'
-            }`}
-          >
-            <GitFork className="w-5 h-5 mt-0.5 flex-shrink-0" />
-            <div>
-              <div className="font-bold text-xs">规则分流 (推荐)</div>
-              <div className="text-[11px] opacity-80 mt-0.5">按规则分流，默认国内直连、国外走代理</div>
-            </div>
-          </button>
-
-          <button
-            onClick={() => onUpdateSettings({ routingMode: 'global' })}
-            className={`p-3.5 rounded-xl border text-left flex items-start space-x-3 transition-all ${
-              settings.routingMode === 'global'
-                ? 'border-blue-600 bg-blue-50/50 dark:bg-blue-900/20 text-blue-600 dark:text-blue-400 shadow-sm'
-                : 'border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800/60 text-slate-600 dark:text-slate-400'
-            }`}
-          >
-            <Globe className="w-5 h-5 mt-0.5 flex-shrink-0" />
-            <div>
-              <div className="font-bold text-xs">全局代理 (Global)</div>
-              <div className="text-[11px] opacity-80 mt-0.5">除系统直连规则外全量通过代理</div>
-            </div>
-          </button>
-
-          <button
-            onClick={() => onUpdateSettings({ routingMode: 'direct' })}
-            className={`p-3.5 rounded-xl border text-left flex items-start space-x-3 transition-all ${
-              settings.routingMode === 'direct'
-                ? 'border-blue-600 bg-blue-50/50 dark:bg-blue-900/20 text-blue-600 dark:text-blue-400 shadow-sm'
-                : 'border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800/60 text-slate-600 dark:text-slate-400'
-            }`}
-          >
-            <Slash className="w-5 h-5 mt-0.5 flex-shrink-0" />
-            <div>
-              <div className="font-bold text-xs">全局直连 (Direct)</div>
-              <div className="text-[11px] opacity-80 mt-0.5">普通公网直连，VPN 资源仍按接入配置分流</div>
-            </div>
-          </button>
-        </div>
-        {settings.routingMode === 'rule' && !settings.tunEnabled && nodes.length > 0 && (
-          <label className="flex cursor-pointer items-start gap-2.5 pt-1">
-            <input
-              type="checkbox"
-              className="mt-0.5 h-4 w-4 shrink-0 rounded accent-blue-600"
-              checked={settings.adaptivePublicRouting === true}
-              onChange={event => onUpdateSettings({ adaptivePublicRouting: event.target.checked })}
-            />
-            <span className="text-xs font-medium text-slate-800 dark:text-slate-200">
-              允许自动尝试直连
-              <span className="mt-1 block text-[11px] font-normal text-slate-500 dark:text-slate-400">
-                关闭时，未匹配规则的公网请求直接走代理。开启后会对部分 HTTPS 网站测试直连和代理，首次访问可能变慢，也可能改走直连。
-              </span>
-            </span>
-          </label>
-        )}
+        <Segment value={mode} className="bw-site-modes"  aria-label="分流模式">
+          {options.map(([value,label,Icon]) =>
+            <button key={value} aria-pressed={mode === value} disabled={saving}
+              onClick={() => mode !== value && onUpdateSettings({routingMode:value})}>
+              <Icon size={15}/>{label}
+            </button>)}
+        </Segment>
       </div>
-
-      {/* 2. Custom Routing Rules List */}
-      <div className="bg-white dark:bg-slate-900 p-5 rounded-2xl border border-slate-200/80 dark:border-slate-800/80 shadow-sm space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
-          <div className="min-w-0">
-            <h4 className="font-bold text-sm text-slate-900 dark:text-slate-100">
-              分流规则列表
-            </h4>
-            <p className="text-xs text-slate-400">
-              按网站或 Windows 程序分流。可拖动排序，企业 VPN 资源仍按接入策略处理。
-            </p>
-          </div>
-
-          <div className="flex items-center gap-2 flex-shrink-0">
-            <button
-              onClick={handleUpdateRuleSets}
-              disabled={isUpdatingRuleSets}
-              className="px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-medium flex items-center space-x-1.5 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors disabled:opacity-60 whitespace-nowrap"
-              title="从镜像下载最新的国内外分流规则数据(geosite/geoip)"
-            >
-              <RefreshCw className={`w-4 h-4 ${isUpdatingRuleSets ? 'animate-spin' : ''}`} />
-              <span>{isUpdatingRuleSets ? '更新中...' : '更新规则数据'}</span>
+      <SiteComposer initialHost={initialHost} nodes={nodes} rules={rules} disabled={saving} onEdit={openEditor}
+        onAdd={async entries => {
+          if (!(await applyRules([...entries, ...rules]))) return false;
+          resetFilter();
+          return true;
+        }}/>
+      <section className="bw-card bw-sites-policy" aria-label="分流规则列表">
+        <div className="bw-sites-bar bw-rule-head">
+          <h3>分流规则 <small>{visible.length}</small></h3>
+          <button type="button" className="bw-sites-only" aria-pressed={excludedOnly}
+            onClick={() => setExcludedOnly(!excludedOnly)}>只看排除 · {exclusions}</button>
+          <div className="bw-rule-tools">
+            <label><Search size={15}/><input type="search" placeholder="搜索规则" aria-label="搜索规则"
+              value={query} onChange={e => setQuery(e.target.value)}/></label>
+            <button className="bw-rule-button" title="更新内置分流数据" aria-label="更新规则数据"
+              onClick={handleUpdateRuleSets} disabled={saving || isUpdatingRuleSets}>
+              <RefreshCw size={15} className={isUpdatingRuleSets ? 'animate-spin' : ''}/>
             </button>
-            <button
-              onClick={() => openEditor(null)}
-              className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 dark:bg-blue-500 dark:hover:bg-blue-400 text-white text-xs font-medium flex items-center space-x-1.5 shadow-sm shadow-blue-500/25 transition-colors whitespace-nowrap"
-            >
-              <Plus className="w-4 h-4" />
-              <span>添加规则</span>
+            <button className="bw-button" onClick={() => openEditor(null)} disabled={saving} title="设置多条件规则、端口或独立连接">
+              <SlidersHorizontal size={14}/>高级规则
             </button>
           </div>
         </div>
-
+        {(!visible.length) && <div className="bw-quiet">{filtered ? '没有符合条件的规则' : '从上方添加第一条分流规则'}
+          {filtered && <button className="bw-link" onClick={resetFilter}>显示全部规则</button>}</div>}
         <div
-          className="space-y-2"
+          ref={list} className="bw-sites-list"
           onDragOver={handleRuleDragOver}
-          onDragLeave={(event) => {
-            const next = event.relatedTarget;
-            if (!(next instanceof Node) || !event.currentTarget.contains(next)) setDropSlot(null);
+          onDragLeave={event => {
+            const to = event.relatedTarget;
+            if (!(to instanceof Node) || !event.currentTarget.contains(to)) setDropSlot(null);
           }}
-          onDrop={handleRuleDrop}
-        >
-          {rules.map((rule, index) => {
-            const isProxy = rule.outbound === 'proxy';
-            const isDirect = rule.outbound === 'direct';
-            const isBlock = rule.outbound === 'block';
-            const isDefault = isDefaultRule(rule.id);
-            const target = nodes.find(node => node.id === rule.outbound);
+          onDrop={handleRuleDrop}>
+          {visible.map(({rule, index}) => {
+            const builtin = isDefaultRule(rule.id);
+            const target = nodes.find(n => n.id === rule.outbound);
             const isolated = rule.independentConnection && supportsIndependentConnection(target);
             const status = rule.enabled && isolated ? health.find(h => h.ruleId === rule.id) : undefined;
             const current = status ? nodes.find(n => n.id === status.nodeId) : target;
-
-            return (
-              <div
-                key={rule.id}
-                className={`relative p-3.5 rounded-xl border border-slate-200/80 dark:border-slate-800/80 bg-slate-50/40 dark:bg-slate-800/30 flex items-center justify-between gap-3 ${draggedRuleId === rule.id ? 'opacity-50' : ''}`}
-              >
-                {dropSlot === index && (
-                  <span aria-hidden="true" className="pointer-events-none absolute -top-[5px] inset-x-0 h-0.5 rounded-full bg-blue-500" />
-                )}
-                {index === rules.length - 1 && dropSlot === rules.length && (
-                  <span aria-hidden="true" className="pointer-events-none absolute -bottom-[5px] inset-x-0 h-0.5 rounded-full bg-blue-500" />
-                )}
-                <div className="flex items-center space-x-3 min-w-0 flex-1">
-                  <span
-                    draggable={rules.length > 1}
-                    onDragStart={(event) => {
-                      event.dataTransfer.effectAllowed = 'move';
-                      event.dataTransfer.setData(ruleDragType, rule.id);
-                      setDraggedRuleId(rule.id);
-                    }}
-                    onDragEnd={clearRuleDrag}
-                    title="拖动调整规则顺序"
-                    aria-hidden="true"
-                    className="flex-shrink-0 cursor-grab rounded-md p-1 text-slate-400 hover:bg-slate-100 hover:text-blue-600 active:cursor-grabbing dark:hover:bg-slate-800"
-                  >
-                    <GripVertical className="pointer-events-none w-4 h-4" />
-                  </span>
-                  <input
-                    type="checkbox"
-                    checked={rule.enabled}
-                    aria-label={`启用规则：${rule.name}`}
-                    onChange={() => handleToggleRule(rule.id)}
-                    className="w-4 h-4 rounded text-blue-600 focus:ring-0 flex-shrink-0"
-                  />
-                  <div className="min-w-0">
-                    <h5 className="font-medium text-xs text-slate-800 dark:text-slate-200 flex items-center gap-1.5 min-w-0">
-                      <span className="truncate">{rule.name}</span>
-                      {isDefault && (
-                        <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-slate-200 dark:bg-slate-700 text-slate-500 dark:text-slate-400 flex-shrink-0">
-                          内置
-                        </span>
-                      )}
-                    </h5>
-                    <div className="flex items-center space-x-2 text-[11px] text-slate-400 mt-0.5">
-                      {rule.domains && <span>{rule.domains.length} 域名规则</span>}
-                      {rule.ip && <span>{rule.ip.length} IP 规则</span>}
-                      {!!rule.processName?.length && <span className="truncate">{rule.processName.join('、')}</span>}
-                      {!!rule.processPath?.length && <span>{rule.processPath.length} 个程序路径</span>}
-                      {rule.port && <span>端口: {rule.port}</span>}
-                    </div>
-                    {status && <div role="status" className="mt-1 text-[11px] leading-4 text-amber-700 dark:text-amber-400">
-                      {healthText[status.reason]}
-                    </div>}
-                  </div>
-                </div>
-
-                <div className="flex items-center space-x-3 flex-shrink-0">
-                  <div className="flex items-center gap-0.5" role="group" aria-label={`调整规则顺序：${rule.name}`}>
-                    <button
-                      type="button"
-                      onClick={() => handleMoveRule(index, 0)}
-                      disabled={index === 0}
-                      aria-label={`置顶规则：${rule.name}`}
-                      title="置顶：优先于下方规则匹配"
-                      className="p-1.5 rounded-md text-slate-400 hover:text-blue-600 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
-                    >
-                      <ArrowUpToLine className="w-3.5 h-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleMoveRule(index, index - 1)}
-                      disabled={index === 0}
-                      aria-label={`上移规则：${rule.name}`}
-                      title="上移一位"
-                      className="p-1.5 rounded-md text-slate-400 hover:text-blue-600 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
-                    >
-                      <ArrowUp className="w-3.5 h-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleMoveRule(index, index + 1)}
-                      disabled={index === rules.length - 1}
-                      aria-label={`下移规则：${rule.name}`}
-                      title="下移一位"
-                      className="p-1.5 rounded-md text-slate-400 hover:text-blue-600 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
-                    >
-                      <ArrowDown className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                  {/* Outbound Badge */}
-                  <span
-                    title={current?.name}
-                    className={`max-w-[170px] truncate text-[11px] font-medium px-2.5 py-0.5 rounded-full whitespace-nowrap ${
-                      isProxy
-                        ? 'bg-blue-500/10 text-blue-600 dark:text-blue-400 border border-blue-500/20'
-                        : isDirect
-                        ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20'
-                        : isBlock
-                        ? 'bg-red-500/10 text-red-600 border border-red-500/20'
-                        : 'bg-purple-500/10 text-purple-700 dark:text-purple-300 border border-purple-500/20'
-                    }`}
-                  >
-                    {isProxy ? '跟随当前代理' : isDirect ? '直连' : isBlock ? '阻止' :
-                      !current ? '节点已失效' : (status?.path === 'backup' ? '备用 · ' :
-                        status?.path === 'fresh' || (isolated && rule.independentMode === 'fresh' && !current.rawOutbound) ? '新建 · ' :
-                        isolated ? '独立 · ' : '指定 · ') + current.name}
-                  </span>
-
-                  {!isDefault && (
-                    <>
-                      <button
-                        onClick={() => openEditor(rule)}
-                        className="p-1 rounded-md text-slate-400 hover:text-blue-600 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
-                        title="编辑此规则"
-                      >
-                        <Pencil className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        onClick={() => handleDeleteRule(rule.id)}
-                        title="删除此规则"
-                        className="p-1 rounded-md text-slate-400 hover:text-red-600 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </>
-                  )}
-                </div>
+            const website = isSiteOnly(rule);
+            const kind = ['proxy','direct','block'].includes(rule.outbound) ? rule.outbound : 'node';
+            const destination = kind === 'proxy' ? '走代理' : kind === 'direct' ? (website ? '排除代理' : '直连') :
+              kind === 'block' ? '阻止' : !current ? '节点已失效' : (status?.path === 'backup' ? '备用 · ' :
+                status?.path === 'fresh' || (isolated && rule.independentMode === 'fresh' && !current.rawOutbound) ? '新建 · ' :
+                isolated ? '独立 · ' : '指定 · ') + current.name;
+            const valid = validSiteRule(rule);
+            const patterns = [...rule.domains || [], ...rule.ip || [], ...rule.processName || [], ...rule.processPath || []];
+            const name = builtin ? defaultNames[rule.id] : rule.name;
+            const summary = builtin ? '' : [...patterns.filter(p => p !== name), rule.port && '端口 ' + rule.port,
+              rule.network?.toUpperCase()].filter(Boolean).join(' · ');
+            return <div key={rule.id} className="bw-rule" data-enabled={rule.enabled} data-dragging={draggedRuleId === rule.id}>
+              <span draggable={drag}
+                onDragStart={event => {
+                  const row = event.currentTarget.parentElement!;
+                  const box = row.getBoundingClientRect();
+                  event.dataTransfer.setDragImage(row,event.clientX - box.left,event.clientY - box.top);
+                  event.dataTransfer.effectAllowed = 'move';
+                  event.dataTransfer.setData(ruleDragType, rule.id);
+                  setDraggedRuleId(rule.id);
+                }} onDragEnd={clearRuleDrag} title={drag ? '拖动调整规则顺序' : '显示全部规则后可拖动排序'}
+                aria-hidden="true" className="bw-rule-drag"><GripVertical size={16}/></span>
+              <button type="button" role="switch" aria-checked={rule.enabled}
+                aria-label={`启用规则：${name}`} disabled={saving || !valid && !rule.enabled}
+                onClick={() => handleToggleRule(rule.id)}><i className="bw-switch"/></button>
+              <div className="bw-rule-name">
+                <div><strong title={name}>{name}</strong>{builtin && <small>内置</small>}{!rule.enabled && <small>停用</small>}</div>
+                {!valid ? <span className="bw-caution">格式无效，编辑后重新保存</span>
+                  : summary && <span title={summary}>{summary}</span>}
+                {status && <div role="status" className="bw-caution">{healthText[status.reason]}</div>}
               </div>
-            );
+              <span className="bw-rule-outlet" data-kind={kind} title={destination}>{destination}</span>
+              <div className="bw-rule-sort" role="group" aria-label={`调整规则顺序：${name}`}>
+                <button type="button" className="bw-rule-button" aria-label={`置顶规则：${name}`}
+                  disabled={saving || index === 0} title="置顶" onClick={() => handleMoveRule(index, 0)}><ArrowUpToLine size={15}/></button>
+                <button type="button" className="bw-rule-button" aria-label={`上移规则：${name}`}
+                  disabled={saving || filtered || index === 0} title="上移一位" onClick={() => handleMoveRule(index, index - 1)}><ArrowUp size={15}/></button>
+                <button type="button" className="bw-rule-button" aria-label={`下移规则：${name}`}
+                  disabled={saving || filtered || index === rules.length-1} title="下移一位" onClick={() => handleMoveRule(index, index + 1)}><ArrowDown size={15}/></button>
+              </div>
+              <div className="bw-rule-actions">
+                {!builtin && <>
+                  <button className="bw-rule-button" onClick={() => openEditor(rule)} disabled={saving} title="编辑此规则" aria-label={'编辑规则：' + name}><Pencil size={15}/></button>
+                  <button className="bw-rule-button" onClick={() => handleDeleteRule(rule.id)} disabled={saving} title="删除此规则" aria-label={'删除规则：' + name}><Trash2 size={15}/></button>
+                </>}
+              </div>
+            </div>;
           })}
         </div>
-      </div>
-
-      {/* Add Rule Modal */}
-      {isAdding && (
-        <Portal>
-          <ModalShell overlayClassName="bg-black/60 z-[200]" onClose={requestClose}>
-            <RouteRuleEditor rule={editingRule} nodes={nodes} activeNodeId={activeNodeId} onSave={saveRule}
-              canRecover={settings.clashApiEnabled !== false} />
-          </ModalShell>
-        </Portal>
-      )}
+        <div className="bw-sites-foot">
+          <span>{saving ? '正在应用规则…' : filtered ? '显示全部规则后可拖动排序' : '拖动左侧手柄可调整优先级，越靠上越优先'}</span>
+          {mode === 'rule' && !settings.tunEnabled && nodes.length > 0 &&
+            <label title="对部分未匹配的 HTTPS 请求测试直连和代理，首次访问可能变慢">
+              <input type="checkbox" checked={settings.adaptivePublicRouting === true}
+                onChange={event => onUpdateSettings({adaptivePublicRouting: event.target.checked})}/>允许自动尝试直连
+            </label>}
+        </div>
+      </section>
+      {isAdding && <Portal>
+        <ModalShell overlayClassName="bg-black/60 z-[200]" onClose={requestClose}>
+          <RouteRuleEditor rule={editingRule} nodes={nodes} activeNodeId={activeNodeId} onSave={saveRule}
+            canRecover={settings.clashApiEnabled !== false}/>
+        </ModalShell>
+      </Portal>}
     </div>
   );
 };
-
