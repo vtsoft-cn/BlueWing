@@ -4,6 +4,8 @@
 
 | 需要解决的问题 | 指南 |
 | --- | --- |
+| 观看双端操作演示 | [Windows 录屏](media/windows.mp4?raw=true) · [Android 录屏](media/android.mp4?raw=true) |
+| 在手机上导入订阅、连接企业 VPN 或调整外观 | [Android 使用与构建](../android/README.md) |
 | 连接公司 VPN、选择系统代理或 TUN、检查内网访问 | [连接与排查](guide/connections.md) |
 | 指定网站和程序的出口、处理地址冲突、设置备用线路 | [路由与自动切换](guide/routing.md) |
 | 迁移配置、备份凭据、了解本地数据目录 | [数据与备份](guide/backup.md) |

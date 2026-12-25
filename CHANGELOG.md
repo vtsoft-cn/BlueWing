@@ -2,6 +2,25 @@
 
 [所有发行版本](https://github.com/vtsoft-cn/BlueWing/releases)
 
+## [v1.1.0](https://github.com/vtsoft-cn/BlueWing/releases/tag/v1.1.0)
+
+**✨ 新增**
+
+- 可回看流量峰值，按应用查看实际出口和用量
+- 网站分流和 DNS 地址映射支持通配符
+- 12 套主题、自定义背景和分区透明度
+
+**🚀 优化**
+
+- 首页可直接连接或断开企业 VPN
+- 节点与订阅可跨设备直接导入
+- 运行日志支持按操作查看阶段、耗时和网关收发详情
+
+**🔧 修复**
+
+- 日志量大时界面卡顿
+- 切换应用时流量详情闪烁
+
 ## [v1.0.1](https://github.com/vtsoft-cn/BlueWing/releases/tag/v1.0.1)
 
 **✨ 新增**

@@ -17,6 +17,7 @@
 | --- | --- |
 | 应用逻辑和本地集成 | [自动化测试](../src/__tests__/) |
 | 接入流程 | [VPN 页面](vpn-access-ui-smoke.cjs)、[状态切换](vpn-state-ui-smoke.cjs)、[内核测试](test-vpn-core.cjs) |
+| 主题和动效 | 构建后运行 [桌面交互验收](desktop-ui-smoke.cjs)。[生成 Android 主题资源](render-android.cjs) · [生成品牌图标](render-brand.cjs) |
 | 桌面行为 | [启动](startup-smoke.cjs)、[渲染安全](security-renderer-smoke.cjs)、[备份导入](backup-import-smoke.cjs) |
 | 路由和流量 | [路由页面](routing-ui-smoke.cjs)、[连接恢复](pool-recovery-smoke.cjs)、[流量排行](traffic-ranking-smoke.cjs) |
 | 安装维护 | [网络恢复测试](test-network-maintenance.ps1)、[安装包核验](verify-network-release.cjs) |

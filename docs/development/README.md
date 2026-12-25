@@ -30,6 +30,7 @@ npx electron dist/main/index.js
 | 改动 | 推荐命令 |
 | --- | --- |
 | 桌面端逻辑 | `npm test`、`npm run build` |
+| 首页、主题与交互 | `npm run build` 后运行 `npm run test:desktop:ui` |
 | VPN 路由和 DNS | `npm run test:vpn:integration` |
 | VPN 页面 | `npm run test:vpn:state-ui`、`npm run test:vpn:ui` |
 | 启动和凭据 | `npm run test:startup`、`npm run test:security-ui` |
@@ -40,7 +41,7 @@ npx electron dist/main/index.js
 
 ### GitHub 自动检查
 
-分支推送和拉取请求只改首页 README、更新日志或[工作流](../../.github/workflows/verify.yml)列出的普通文档时，会跳过 Windows 构建。只要同时改了代码、配置或发布材料，就会照常检查。`src/README.md` 随安装包分发，单独修改也会触发构建。
+分支推送和拉取请求只改首页 README、更新日志或[工作流](../../.github/workflows/verify.yml)列出的普通文档或演示图片、视频时，会跳过 Windows 构建。只要同时改了代码、配置或发布材料，就会照常检查。`src/README.md` 随安装包分发，单独修改也会触发构建。
 
 需要补跑时，在 **Actions → Verify Windows build → Run workflow** 选择分支手动运行。标签发版仍执行完整检查。
 
