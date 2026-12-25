@@ -13,6 +13,9 @@ on:
       - 'docs/design/**/*.md'
       - 'docs/development/**/*.md'
       - 'docs/guide/**/*.md'
+      - 'docs/media/*.png'
+      - 'docs/media/*.webp'
+      - 'docs/media/*.mp4'
       - 'docs/review/**/*.md'
   pull_request:
     paths-ignore: *docs-only
