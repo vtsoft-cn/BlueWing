@@ -3,10 +3,20 @@ import { reduceMotion } from '../hooks/motion';
 import { NavigationLens } from '../appearance/NavigationLens';
 import { listenForIconMotion } from '../appearance/iconMotion';
 import {
-  Activity, CheckCircle2, Download, GitFork, Globe, Home, LoaderCircle,
+  Activity, CheckCircle2, Download, GitFork, Globe, Home,
   LayoutGrid, Network, Rss, Server, Settings, Terminal,
 } from 'lucide-react';
 import { BrandMark } from './BrandMark';
+import { useAppUpdates } from '../hooks/useAppUpdates';
+
+function UpdateRing() {
+  const { received = 0, size = 0 } = useAppUpdates();
+  const percent = size ? Math.min(100, received / size * 100) : 0;
+  return <svg viewBox="0 0 20 20" className="bw-update-ring" role="img" aria-label={'已下载 ' + Math.floor(percent) + '%'}>
+    <circle cx="10" cy="10" r="8" opacity=".24"/>
+    <circle cx="10" cy="10" r="8" pathLength="100" strokeDasharray="100" strokeDashoffset={100 - percent}/>
+  </svg>;
+}
 
 const groups = [
   { name: '连接', items: [
@@ -103,9 +113,9 @@ export function Sidebar({ currentTab, onSelectTab, updateBadge }: SidebarProps) 
             onClick={() => onSelectTab(id)}><Icon size={17} strokeWidth={1.8}/>{label}</button>
         )}
         {group.name === '偏好' && updateBadge && (
-          <button type="button" className="bw-update-badge" aria-label={updateBadge + '，查看应用更新'}
+          <button type="button" className="bw-update-badge" data-new={updateBadge === '新版本'} aria-label={updateBadge + '，查看应用更新'}
             title={updateBadge + ' · 查看应用更新'} onClick={() => onSelectTab('about')}>
-            {updateBadge === '下载中' ? <LoaderCircle aria-hidden="true" className="animate-spin"/>
+            {updateBadge === '下载中' ? <UpdateRing/>
               : updateBadge === '待安装' ? <CheckCircle2 aria-hidden="true"/> : <Download aria-hidden="true"/>}
           </button>
         )}
@@ -129,7 +139,9 @@ export function SectionNavigation({currentTab, onSelectTab, updateBadge}: Sideba
       {tabs.map(([id, label]) => <button type="button" key={id} data-target={id}
         aria-current={id === currentTab ? 'page' : undefined} onClick={() => id !== currentTab && onSelectTab(id)}>
         {label}
-        {id === 'about' && currentTab !== 'about' && updateBadge && <i className="bw-update-dot" aria-label={updateBadge}/>}
+        {id === 'about' && updateBadge && <i className="bw-update-dot" title={updateBadge} aria-label={updateBadge}>
+          {updateBadge === '下载中' && <UpdateRing/>}
+        </i>}
       </button>)}
     </nav>
   </div>;

@@ -29,6 +29,11 @@ test('updates: numeric versions, previews, stable channel and no downgrade', () 
     assert.throws(() => parseRelease(entry, '1.0.0'));
 });
 
+test('updates: keep the entire release note for the scrollable details view', () => {
+  const body = '- 更新说明\n'.repeat(550) + '最后一项';
+  assert.equal(parseRelease({ ...release(), body }, '1.0.0')?.notes, body);
+});
+
 test('updates: accept only canonical assets, GitHub delivery URLs and valid digests', () => {
   const original = release(), file = original.assets[0];
   assert.ok(updateRequestAllowed(latestRelease));
@@ -80,7 +85,10 @@ test('updates: checking is metadata-only, stream once, keep ready across cancell
   await Promise.all([manager.download(), manager.download(), manager.check()]);
   assert.equal(requests.length, 2);
   assert.equal(manager.snapshot().phase, 'ready');
-  assert.ok(changes.some(s => s.phase === 'downloading' && s.received));
+  const progress = changes.filter(s => s.phase === 'downloading');
+  assert.equal(progress[0]?.received, 0);
+  assert.ok(progress.some(s => s.received === 8 && s.size === bytes.length));
+  assert.ok(progress.every((s, i) => s.received! >= (progress[i - 1]?.received ?? 0) && s.received! <= s.size!));
   await manager.install();
   assert.equal(manager.snapshot().phase, 'ready');
   assert.deepEqual(launched, []);

@@ -41,6 +41,6 @@ export function parseRelease(data: unknown, current: string): WindowsRelease | u
     throw new Error('Windows 安装包或校验信息不完整，请稍后重试');
   }
   const notes = typeof entry.body === 'string'
-    ? entry.body.slice(0, 3000).replace(/^#{1,6}\s+/gm, '').replace(/\*\*/g, '').trim() : '';
+    ? entry.body.replace(/^#{1,6}\s+/gm, '').replace(/\*\*/g, '').trim() : '';
   return { version: next, notes, size: asset.size, file, url, digest: asset.digest.slice(7).toLowerCase() };
 }

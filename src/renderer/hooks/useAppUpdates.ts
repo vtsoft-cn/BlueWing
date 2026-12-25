@@ -25,8 +25,7 @@ function subscribe(listener: () => void) {
   };
 }
 
-// Progress only repaints the About view. Other pages subscribe to a short,
-// stable label and do not re-render for every network chunk.
+// Keep frequent progress updates local to the progress rings and About.
 function badge() {
   if (!state.version) return '';
   if (state.phase === 'downloading') return '下载中';
