@@ -1,6 +1,12 @@
 # BlueWing Android
 
-在手机上管理公网代理和企业网络。Android 8.0 及以上，支持 ARM64 和 x86_64。当前为本地预览版。
+在手机上统一管理 EasyConnect、aTrust、SoftEther 和代理订阅。支持 Android 8.0 及以上的 ARM64 手机和 x86_64 设备。
+
+[下载 Android APK](https://github.com/vtsoft-cn/BlueWing/releases/latest) · 在 Assets 里选择以 `-Android.apk` 结尾的文件。
+
+**首次安装**　打开下载的 APK，按系统提示完成安装。在「企业」添加公司网关，或在「节点 → 订阅管理」添加 HTTPS 订阅。
+
+**从调试版迁移**　旧调试包与发布包签名不同。如果系统提示签名冲突，请先导出可跨设备导入的节点和订阅，并确认可以重新配置企业 VPN。卸载会删除原安装的密钥，本机加密备份将无法恢复。正式签名版以后可以直接安装同签名的新版本。
 
 [观看 Android 操作录屏（MP4，32 秒）](../docs/media/android.mp4?raw=true) · [返回项目首页](../README.md)
 
@@ -101,4 +107,4 @@ foreach ($mode in 'full','restore','interactions') {
 
 横屏验收先运行 `full` 生成示例数据，再把模拟器转为横屏，以 `-e mode header -e layout landscape` 检查连接区和流量图的位置。测试用的横屏可用宽度为 843 dp、高度为 317 dp。小窗口或大字号下，仍可滚动查看其余内容。
 
-真机发布前仍需在授权环境验证公网和企业隧道、登录与二次验证、证书、DNS 分流、网络切换、主动断开、异常退出与恢复。公开版需单独签名。
+以上是本地离线验收范围。企业网关的认证、证书、DNS 分流、网络切换与异常恢复需要在获授权的环境中另行验证。安装包签名和来源校验见[发版指南](../docs/publishing/README.md)。

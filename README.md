@@ -5,13 +5,14 @@
 <h1 align="center">BlueWing Connect · 青翼连接</h1>
 
 <p align="center">
-  <b>开源企业 VPN 客户端，在 Windows 和 Android 上管理内网接入、代理订阅与应用分流。</b><br>
-  An open-source VPN client for EasyConnect, aTrust and SoftEther with split tunneling and per-app traffic monitoring.
+  <b>一个客户端，统一管理深信服 EasyConnect、aTrust、SoftEther 和代理订阅。</b><br>
+  Windows 上可以同时连接公司和客户的 VPN，访问公网时照常直连或走代理。<br>
+  <sub>Open-source VPN client for Windows and Android. Manage corporate VPNs and proxy subscriptions in one app.</sub>
 </p>
 
 <p align="center">
-  <a href="https://github.com/vtsoft-cn/BlueWing/releases/latest"><b>下载 Windows 版（x64）</b></a>
-  · <a href="android/README.md">Android 预览版</a>
+  <a href="https://github.com/vtsoft-cn/BlueWing/releases/latest"><b>下载 Windows 安装包和 Android APK</b></a>
+  · <a href="#开始使用">快速开始</a>
   · <a href="docs/README.md">使用文档</a>
   · <a href="CHANGELOG.md">更新日志</a>
   · <a href="docs/guide/english.md">English</a>
@@ -29,17 +30,26 @@
   <br><sub>录屏使用本地演示数据。点击预览图可下载高清 MP4。</sub>
 </p>
 
-## 能做什么
+## 企业 VPN 和代理订阅，一起管理
 
-- **同时访问多个内网**　在 Windows 上分别连接公司和客户的 VPN，按网关下发的域名和网段选择隧道。企业域名优先交给对应的企业 DNS 解析。
-- **让指定网站或应用直连**　在「网站分流」输入 `*.example.com` 或 `192.168.*`，选择「排除代理」。也可以按应用指定直连、代理或阻止。
-- **找出谁在占用带宽**　拖动首页曲线回看峰值时的应用排行。在「网络工具 → 流量路径」选中应用，查看它走了哪条线路、用了多少流量。
+公司用 EasyConnect，研发环境用 aTrust，客户提供了 SoftEther 账号。把它们分别存进 **VPN 接入**，再把平时用的代理链接加到 **订阅**。在 Windows 上，连接客户网络时可以保持公司 VPN 在线，切换公网节点也不用重新登录内网。
+
+| 企业 VPN 接入 | 代理订阅 |
+| --- | --- |
+| ![Windows 企业 VPN 列表，EasyConnect 和 SoftEther 同时在线，aTrust 可单独连接](docs/media/windows-vpn.png) | ![Windows 订阅列表，展示节点数量、剩余有效期、流量用量和导入入口](docs/media/windows-subscriptions.png) |
+| 按公司保存网关和登录方式，单独连接、断开或查看内网资源。 | 粘贴链接或导入文件，按订阅定时更新节点。服务商提供用量和到期时间时，卡片会一并显示。 |
+
+**以 Windows 上的一次远程办公为例**
+
+- 从公司 Git 拉代码、登录客户系统时，BlueWing 按域名和网段把请求送进对应的 VPN。企业域名优先使用对应的企业 DNS。
+- 同时开视频会议、查外部文档，可以让会议软件直连、文档网站走代理。网站分流支持 `*.example.com` 和 `192.168.*`。
+- 网络突然变慢时，拖动首页流量曲线，查看高峰时哪些应用在下载。打开「网络工具 → 流量路径」还能看到每个应用的实际线路和用量。
 
 ## 平台与功能
 
-| 功能 | Windows x64 | Android 8.0+ 预览版 |
+| 功能 | Windows x64 | Android 8.0+ |
 | --- | --- | --- |
-| 企业 VPN | 深信服 EasyConnect、aTrust、原生 SoftEther，支持多接入并行。WireGuard 为实验功能 | EasyConnect、aTrust、SoftEther，公网代理与企业 VPN 共用一条系统隧道 |
+| 企业 VPN | 深信服 EasyConnect、aTrust、原生 SoftEther，支持多接入并行。WireGuard 为实验功能 | EasyConnect、aTrust、SoftEther，公网代理和企业 VPN 可切换使用 |
 | 节点与订阅 | 基于 sing-box，支持 VLESS、Hysteria 2 等协议、订阅更新、延迟和带宽测试、备用线路 | VLESS 链接、HTTPS 订阅、收藏、延迟测试 |
 | 智能分流 | 系统代理、TUN、网站和应用规则、通配符 DNS 映射 | 企业域名和网段分流，可排除不走公网代理的应用 |
 | 流量与诊断 | 实时曲线、应用排行、线路明细、连接诊断、运行日志 | 流量曲线、应用排行、连接日志和网关请求详情 |
@@ -66,7 +76,14 @@
 
 ## 开始使用
 
-**Windows**　在[最新正式版](https://github.com/vtsoft-cn/BlueWing/releases/latest)的 Assets 中下载以 `-Setup.exe` 结尾的安装包。安装后按需要选择入口。
+在 [GitHub Releases](https://github.com/vtsoft-cn/BlueWing/releases/latest) 的 **Assets** 中按设备选一个安装包。账号、网关和代理订阅需自行提供。
+
+| 设备 | 下载文件 | 安装后 |
+| --- | --- | --- |
+| Windows x64 | `BlueWing-版本-Setup.exe` | 从「VPN 接入」添加公司网络，或从「订阅」导入代理节点 |
+| Android 8.0 及以上 | `BlueWing-版本-Android.apk` | 在「企业」添加公司 VPN，在「节点 → 订阅管理」添加订阅。支持 ARM64 和 x86_64 |
+
+**Windows 常用操作**
 
 | 你想做什么 | 从这里开始 |
 | --- | --- |
@@ -75,9 +92,9 @@
 | 设置网站或应用的出口 | 进入「网站分流」或「应用分流」。[通配符与优先级](docs/guide/routing.md) |
 | 换电脑或手机 | 在「设置 → 备份」导出配置。文件含节点凭据和订阅地址，请仅在自己的设备间传递。[备份与恢复](docs/guide/backup.md) |
 
-**Android**　目前提供[源码与构建指南](android/README.md)，支持 ARM64 手机和 x86_64 模拟器。手机端切换公网代理与企业 VPN 时，需要先断开当前隧道。
+**Android**　同一时间使用一条系统 VPN 隧道。切换公网代理和企业 VPN 时，按提示断开当前连接。首次安装或从调试版迁移前，请看 [Android 安装说明](android/README.md)。
 
-BlueWing 不提供账号、代理节点或订阅服务。请使用获授权的网关和配置。网关的认证策略可能影响兼容性，详见[本机数据与隐私](PRIVACY.md)。
+请仅使用获授权的配置。部分网关要求特定客户端或可信终端，接入前请确认公司策略。详见[连接与排查](docs/guide/connections.md)和[本机数据与隐私](PRIVACY.md)。
 
 ## 本地开发
 
@@ -95,7 +112,7 @@ npm run build
 npx electron dist/main/index.js
 ```
 
-仓库的 `bin/` 已包含预编译内核、运行库和路由规则，开发桌面端可以直接使用。Release 附件中的桌面源码快照不含这些运行文件。
+仓库的 `bin/` 已包含预编译内核、运行库和路由规则，开发桌面端可以直接使用。Release 附件中的源码快照不含这些运行文件。
 
 ### 调试界面
 
@@ -124,7 +141,7 @@ npx electron dist/main/index.js
 
 修改 Go 代码时，使用 Go 1.26.12，按需运行 `npm run build:routing-core` 或 `npm run build:vpn-core` 重建对应内核。更多测试命令见[开发指南](docs/development/README.md)。
 
-本地打包不会上传文件。推送新版本标签后，GitHub Actions 会自动构建、验证并上传发行附件，详见[发版指南](docs/publishing/README.md)。
+本地打包不会上传文件。推送新版本标签后，GitHub Actions 会构建 Windows 安装包、签署 Android APK，完成校验后统一发布。详见[发版指南](docs/publishing/README.md)。
 
 ## 项目结构
 

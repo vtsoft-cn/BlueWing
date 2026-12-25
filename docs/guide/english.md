@@ -1,8 +1,10 @@
 # BlueWing Connect
 
-[简体中文](../../README.md) · [Windows x64 download](https://github.com/vtsoft-cn/BlueWing/releases/latest) · [Android build guide](../../android/README.md)
+[简体中文](../../README.md) · [Windows installer and Android APK](https://github.com/vtsoft-cn/BlueWing/releases/latest) · [Android guide](../../android/README.md)
 
-BlueWing is an open-source VPN client for Windows and Android. It combines Sangfor EasyConnect, aTrust and SoftEther access with proxy subscriptions, split tunneling and per-app traffic monitoring.
+**Manage Sangfor EasyConnect, aTrust, SoftEther and proxy subscriptions in one open-source client for Windows and Android.**
+
+On Windows you can keep your company VPN and a customer's VPN connected at the same time. Internal requests use the matching corporate tunnel. Public websites can use your regular connection or a proxy node from a subscription.
 
 [![Windows dashboard with active VPNs, live bandwidth and an application traffic ranking](../media/windows-dark.png)](../media/windows.mp4?raw=true)
 
@@ -10,7 +12,7 @@ BlueWing is an open-source VPN client for Windows and Android. It combines Sangf
 
 ## Connect to a company network
 
-1. On Windows, open the latest release and download the file ending in `-Setup.exe`. Android is available as a source preview for Android 8.0 and later.
+1. On Windows, open the latest release and download the file ending in `-Setup.exe`. For Android 8.0 or later, choose the signed `-Android.apk` file for ARM64 or x86_64.
 2. Open **VPN 接入 → 新增接入** on Windows or **企业** on Android. Choose the protocol used by your organization, enter the gateway and sign in.
 3. Check the domains and IP ranges supplied by the gateway. Corporate domains use the corresponding VPN's DNS settings. You can add missing domains or networks to the company profile.
 
