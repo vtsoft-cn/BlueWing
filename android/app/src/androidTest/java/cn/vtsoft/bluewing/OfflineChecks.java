@@ -366,7 +366,11 @@ public final class OfflineChecks extends Instrumentation {
             go(SETTINGS);
             ui(()->check(locate("v"+BuildConfig.VERSION_NAME+"  ·  新版本 "+version)!=null,"update in About row"));
             screenshot("update-badge");tap("关于 BlueWing");
-            ui(()->check(locate("下载更新 · "+version)!=null&&locate(next.notes)!=null,"one-action APK download and notes"));
+            ui(()->check(locate("下载更新 · "+version)!=null&&locate(next.notes)==null,"compact release summary"));
+            tap("更新详情");
+            ui(()->check(locate(next.notes)!=null&&locate("下载 APK")!=null,"separate release notes and APK action"));
+            tap("关闭");
+            ui(()->check(locate("更新详情")!=null&&locate(next.notes)==null,"back to About"));
             tap("自动检查更新");
             check(!new AppUpdates(activity).automatic(),"automatic check preference survived restart");
             tap("自动检查更新");

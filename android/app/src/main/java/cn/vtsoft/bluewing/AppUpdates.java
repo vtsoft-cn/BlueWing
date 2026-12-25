@@ -97,7 +97,7 @@ final class AppUpdates {
         return current.contains("-");
     }
     static Release parse(JSONObject data,String current)throws IOException{
-        String tag=data.optString("tag");
+        String tag=data.optString("tag_name");
         if(!Boolean.FALSE.equals(data.opt("draft"))||!Boolean.FALSE.equals(data.opt("prerelease"))||!TAG.matcher(tag).matches())
             throw new IOException("未找到正式版本");
         if(!newer(tag,current))return null;
@@ -107,7 +107,7 @@ final class AppUpdates {
             JSONObject file=files.optJSONObject(i);
             if(file==null)continue;
             long bytes=file.optLong("size");
-            Release release=new Release(tag,notes.substring(0,Math.min(3000,notes.length())),bytes);
+            Release release=new Release(tag,notes,bytes);
             if(release.file().equals(file.optString("name"))&&release.download().equals(file.optString("browser_download_url"))
                 &&"uploaded".equals(file.optString("state"))&&bytes>0&&bytes<=512L*1024*1024)return release;
         }

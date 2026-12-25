@@ -57,6 +57,17 @@ final class Preferences extends Panel {
             copyText("下载地址",url,false);app.message("没有可用的浏览器，已复制链接");
         }
     }
+    private void details(AppUpdates.Release release){
+        Sheet sheet=new Sheet("更新详情");
+        add(sheet.form,heading("BlueWing "+release.tag));
+        gap(sheet.form,6);
+        add(sheet.form,note("Android  ·  "+Math.round(release.bytes/1048576.0)+" MB"));
+        gap(sheet.form,16);
+        TextView body=add(sheet.form,txt(release.notes.isEmpty()?"此版本暂无更新说明":release.notes,14,s.ink,false));
+        body.setLineSpacing(dp(4),1);body.setTextIsSelectable(true);
+        sheet.primary("下载 APK",()->open(release.download()));
+        sheet.show();
+    }
     private void about(){
         Sheet sheet=new Sheet("关于 BlueWing");
         LinearLayout form=sheet.form;gap(form,10);
@@ -79,9 +90,7 @@ final class Preferences extends Panel {
             if(next!=null){
                 LinearLayout line=add(status,row());
                 flex(line,heading("新版本 "+next.tag));
-                TextView refresh=add(line,link("重新检查",updates::check));
-                refresh.setEnabled(!updates.checking);
-                if(!next.notes.isEmpty()){add(status,txt(next.notes,14,s.ink,false));gap(status,8);}
+                add(line,link("更新详情",()->details(next)));
                 add(status,note("APK · "+Math.round(next.bytes/1048576.0)+" MB，下载后打开文件，按系统提示安装"));
             }else if(updates.checked&&!updates.checking&&updates.error.isEmpty()){
                 add(status,mid(txt("已是最新版本",14,s.good,true)));
