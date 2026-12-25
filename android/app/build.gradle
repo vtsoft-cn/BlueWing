@@ -2,6 +2,17 @@ plugins {
     id 'com.android.application' version '8.9.2'
 }
 
+// Use the same version as the desktop app, including tags prepared by CI.
+// Reserve the last three digits for prereleases so retries keep the same code.
+def appVersion = new groovy.json.JsonSlurper().parse(rootProject.file('../package.json')).version
+def parts = (appVersion =~ /^(\d{1,3})\.(\d{1,2})\.(\d{1,2})(?:-(alpha|beta|rc)\.([1-9]\d{0,2}))?$/)
+if (!parts.matches() || parts[0][1].toInteger() > 209 || (parts[0][5] ?: '0').toInteger() > 299) {
+    throw new GradleException("Version cannot be encoded for Android: ${appVersion}")
+}
+def (_, major, minor, patch, channel, serial) = parts[0]
+def buildIndex = channel ? [alpha: 0, beta: 300, rc: 600][channel] + serial.toInteger() : 999
+def appVersionCode = ((major.toInteger() * 100 + minor.toInteger()) * 100 + patch.toInteger()) * 1000 + buildIndex
+
 android {
     namespace 'cn.vtsoft.bluewing'
     compileSdk 35
@@ -9,12 +20,16 @@ android {
     // Only the native globe and earcup use these source assets directly.
     // Do not pack the retired gallery or a second copy of the theme catalog.
     sourceSets.main.assets.srcDir(layout.buildDirectory.dir('generated/sharedArt'))
+    sourceSets.release.assets.srcDir(layout.buildDirectory.dir('generated/androidNotices'))
 
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
     }
     buildFeatures { buildConfig true }
+    // Compress both JNI libraries for the single APK distributed on GitHub.
+    // Android extracts the device's ABI at install time.
+    packaging { jniLibs { useLegacyPackaging = true } }
     // Optional distribution artifacts use the same resources, bytecode and AAR
     // as the emulator build. Default debug builds keep their usual file name.
     if (providers.gradleProperty('bluewingSplitApks').getOrElse('false').toBoolean()) {
@@ -32,8 +47,8 @@ android {
         minSdk 26
         targetSdk 35
         testInstrumentationRunner 'cn.vtsoft.bluewing.OfflineChecks'
-        versionCode 10
-        versionName '1.1.0-preview.9'
+        versionCode appVersionCode
+        versionName appVersion
     }
 }
 

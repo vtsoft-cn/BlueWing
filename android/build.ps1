@@ -57,7 +57,7 @@ try {
             go test -mod=mod 'github.com/mythologyli/zju-connect/mobile/...'
             Assert-BlueWingBuildStep 'Android mobile tests'
         }
-        gomobile bind '-target=android/arm64,android/amd64' -androidapi 26 `
+        gomobile bind -trimpath '-target=android/arm64,android/amd64' -androidapi 26 `
             '-tags=with_gvisor,with_utls,badlinkname,tfogo_checklinkname0' `
             '-ldflags=-s -w -checklinkname=0 -extldflags=-Wl,-z,max-page-size=16384' `
             -o (Join-Path $libraries 'bluewing-mobile.aar') ./androidbridge github.com/mythologyli/zju-connect/mobile

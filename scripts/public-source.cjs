@@ -3,14 +3,18 @@ const fs = require('node:fs'), path = require('node:path'), os = require('node:o
 const {execFileSync} = require('node:child_process');
 const root = path.resolve(__dirname, '..');
 const files = execFileSync('git',['ls-files','--cached','--others','--exclude-standard','-z'],{cwd:root,encoding:'utf8',maxBuffer:16*1024*1024}).split('\0').filter(Boolean);
+// Include only tracked Android build inputs. Local signing material, APKs,
+// generated libraries and developer-specific SDK paths never belong in source.
+const androidInputs = new Set(execFileSync('git', ['ls-files', '-z', '--', 'android'], {cwd:root,encoding:'utf8'})
+  .split('\0').filter(name=>/^android\/(?:(?:native|app\/src)\/.+\.(?:go|java|xml|json|png|webp|txt)|app\/build\.gradle|build\.ps1|settings\.gradle|README\.md|signing-certificate\.sha256|\.gitignore)$/.test(name)));
 const allowedRoot = /^(src|native|scripts|build|docs|LICENSES|\.github)\//;
 const allowedFile = /^(README\.md|CHANGELOG\.md|LICENSE|COPYRIGHT\.md|THIRD_PARTY_NOTICES\.md|PRIVACY\.md|SECURITY\.md|package(?:-lock)?\.json|tsconfig[^/]*\.json|vite\.config\.ts|postcss\.config\.[cm]?js|tailwind\.config\.js|\.gitignore)$/;
-const excluded = /(^|\/)(\.git|node_modules|\.cache|data|logs|snapshots|\.env[^/]*)(\/|$)|\.(exe|dll|zip|srs|pfx|p12|key|log|bluewingbackup)$/i;
+const excluded = /(^|\/)(\.git|node_modules|\.cache|data|logs|snapshots|\.env[^/]*)(\/|$)|\.(exe|dll|zip|srs|pfx|p12|jks|keystore|dpapi|apk|aar|idsig|key|log|bluewingbackup)$/i;
 const staging = fs.mkdtempSync(path.join(os.tmpdir(),'bluewing-public-source-'));
 try {
   let count = 0;
   for (const file of [...new Set(files)].sort()) {
-    if ((!allowedRoot.test(file) && !allowedFile.test(file)) || excluded.test(file)) continue;
+    if ((!allowedRoot.test(file) && !allowedFile.test(file) && !androidInputs.has(file)) || excluded.test(file)) continue;
     const from = path.join(root,file);
     if (!fs.existsSync(from)) continue;
     if (!fs.lstatSync(from).isFile()) throw new Error('Source snapshot refuses links/non-files: '+file);

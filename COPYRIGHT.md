@@ -14,7 +14,7 @@ BlueWing 的默认许可为 [GNU Affero General Public License v3.0](LICENSE)（
 | BlueWing 自有图标、`scripts/`、`build/` 等其他原创部分 | [AGPL-3.0-only](LICENSE)。引用的第三方素材和工具按各自许可处理。 |
 | `native/vpn/` | 基于 zju-connect，见[上游 AGPL v3 许可](native/vpn/LICENSE)和[维护说明](native/vpn/BLUEWING-FORK.md)。其中的 [SoftEther 实现](native/vpn/client/softether/UPSTREAM.md)保留 [MIT 许可](native/vpn/client/softether/LICENSE-MIT)。 |
 | `native/routing/` | 基于 sing-box，见[上游 GPL-3.0-or-later 及名称使用条款](native/routing/LICENSE)和[维护说明](native/routing/BLUEWING-FORK.md)。其中的 [gVisor](native/routing/third_party/gvisor/LICENSE) 保留 Apache-2.0 许可。 |
-| `android/` | BlueWing 原创部分采用根目录许可。`android/build.ps1` 合并核心源码生成移动库，发布时还需核对实际编入的组件。 |
+| `android/` | BlueWing 原创部分采用根目录许可。`android/build.ps1` 合并核心源码生成移动库，发布时从两种架构的移动库核对依赖。许可见 APK 的 `assets/THIRD_PARTY_NOTICES.txt`，源码索引见合并包内 `android-go-sources.zip` 的 `android-go.json`。 |
 | `bin/`、桌面依赖和其他第三方文件 | 见[第三方声明](THIRD_PARTY_NOTICES.md)、[许可原文](LICENSES/)和[版本清单](LICENSES/inventory.json)。部分预编译文件有单独的分发条件。 |
 
 同一目录中可能包含多种许可。复用某个文件时，请核对文件头、所在组件的许可和来源说明。某个依赖采用 MIT 或 Apache-2.0，并不表示整套 BlueWing 都按该许可提供。

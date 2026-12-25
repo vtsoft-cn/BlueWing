@@ -1,6 +1,6 @@
 # 标签发版与审核清单
 
-## 发一个 Windows 版本
+## 同时发布 Windows 和 Android
 
 从已审核的提交推送一个未使用过的标签。以下版本号仅作示例。标签本身会公开，GitHub 对该提交生成的默认源码压缩包也会包含已跟踪的 `bin/` 文件。
 
@@ -14,10 +14,25 @@ git push origin refs/tags/v1.2.3
 ```
 
 - 正式版使用 `v主.次.补丁`，测试版支持 `-alpha.1`、`-beta.1`、`-rc.1` 等后缀。版本来自标签，流水线只在构建目录中更新包版本。无需手改仓库版本或上传本机安装包。
-- [发版工作流](https://github.com/vtsoft-cn/BlueWing/actions/workflows/release.yml)重新编译两个内核，执行与分支相同的安全检查和回归，构建并验证 Windows x64 安装包。技术检查失败会停止发版。分支推送和 PR 不上传发行文件。
-- [Releases](https://github.com/vtsoft-cn/BlueWing/releases) 中的草稿仅对有写权限的人员可见。工作流上传三个附件，分别为 `BlueWing-版本-Setup.exe`、`BlueWing-版本-Sources.zip` 和 `SHA256SUMS.txt`。工作流不将安装包上传到公共 Actions 构建产物。来源证明会公开文件名和摘要。
+- [发版工作流](https://github.com/vtsoft-cn/BlueWing/actions/workflows/release.yml)重新编译两个内核，执行与分支相同的安全检查和回归，构建并验证 Windows x64 安装包和已签名的 Android APK。技术检查失败会停止发版。分支推送和 PR 不上传发行文件。
+- [Releases](https://github.com/vtsoft-cn/BlueWing/releases) 中的草稿仅对有写权限的人员可见。工作流上传四个附件，分别为 `BlueWing-版本-Setup.exe`、`BlueWing-版本-Android.apk`、`BlueWing-版本-Sources.zip` 和 `SHA256SUMS.txt`。工作流不将安装包上传到公共 Actions 构建产物。来源证明会公开文件名和摘要。
 - 有缺项时，工作流在摘要和草稿中列出缺项并停在草稿。材料通过且来源证明生成成功时，自动公开正式版或标为 Pre-release 的测试版。绿色检查本身不代表已公开。
 - 上传中断可在 Actions 对同一次运行点 **Re-run failed jobs**。只允许续传同一提交生成的草稿。已发布版本和手工草稿不会被覆盖。修改代码或补齐材料后请提交并使用新标签，旧标签不会自动读取新提交。
+
+## Android 签名
+
+Android 包含 ARM64 和 x86_64 两种架构。构建从根目录 `package.json` 读取版本，标签任务会先写入对应版本号。版本代码按主版本、次版本、补丁和预发布顺序生成，同一标签重跑不变。
+
+正式签名使用仓库的两项 Actions Secrets。
+
+| 名称 | 内容 |
+| --- | --- |
+| `BLUEWING_ANDROID_KEYSTORE_BASE64` | 专用 PKCS#12 密钥库的 Base64，签名别名为 `bluewing` |
+| `BLUEWING_ANDROID_STORE_PASSWORD` | 密钥库和私钥使用的密码 |
+
+只有标签任务的签名步骤接收密钥。请在仓库外备份密钥库和密码。换签会影响覆盖升级，请保留[证书 SHA-256 指纹](../../android/signing-certificate.sha256)以便核验。不要把密钥内容写进代码或日志。
+
+手动运行 **Verify Windows build** 并勾选材料检查，会构建两个平台的安装包。Android 使用一次性测试签名，验证应用包名、版本、架构、对齐和许可证后丢弃测试包。正式发版时，缺少密钥、证书不匹配或构建失败都会中止发布。
 
 ## 生成第三方材料
 

@@ -65,7 +65,7 @@ const digest = data => 'sha256:' + createHash('sha256').update(data).digest('hex
 
 test('both source archives and their evidence are covered by the release file list', () => {
   const files = filesFor('1.2.3');
-  for (const file of ['component-evidence.json','third-party-sources.zip','go-dependency-sources.zip']) {
+  for (const file of ['component-evidence.json','third-party-sources.zip','go-dependency-sources.zip','android-go-sources.zip']) {
     assert.equal(files[file], 'release-evidence/' + file);
   }
   assert.equal(new Set(Object.values(files)).size, Object.keys(files).length);
@@ -97,10 +97,11 @@ test('module identity follows replacements and preserves different versions', ()
   assert.throws(() => moduleKey({...actual,Sum:''}));
 });
 
-test('release tags produce Windows versions and predictable installer names', () => {
+test('release tags produce matching Windows and Android installer names', () => {
   for (const version of ['1.0.1', '1.0.1-rc.1', '2.0.0-beta.2', '0.1.0-alpha.1']) {
     assert.equal(versionFromTag('v' + version), version);
     assert.ok(filesFor(version)[`BlueWing-${version}-Setup.exe`]);
+    assert.equal(filesFor(version)[`BlueWing-${version}-Android.apk`], 'release-ci/BlueWing-Android.apk');
   }
   for (const tag of ['1.2.3', 'v1', 'v01.0.0', 'v1.0.0-rc.0', 'v2.3.65536', 'v1.2.3/a', 'v1.2.3;dir']) {
     assert.throws(() => versionFromTag(tag));
@@ -181,18 +182,24 @@ test('compact downloads preserve every attested file and reject changed inputs',
     fs.writeFileSync(path.join(dir,'SHA256SUMS.txt'), sums(inputs));
     const out = path.join(dir, 'public');
     const files = compactAssets('v1.2.3',dir,out);
-    assert.deepEqual(files, ['BlueWing-1.2.3-Setup.exe','BlueWing-1.2.3-Sources.zip','SHA256SUMS.txt']);
-    const [installer, archive, manifest] = files;
+    assert.deepEqual(files, ['BlueWing-1.2.3-Setup.exe','BlueWing-1.2.3-Android.apk','BlueWing-1.2.3-Sources.zip','SHA256SUMS.txt']);
+    const [installer, android, archive, manifest] = files;
+    assert.equal(fs.readFileSync(path.join(out,android), 'utf8'), android);
     const zip = path.join(out, archive);
     assert.equal(fs.readFileSync(path.join(out,manifest), 'utf8'),
-      sums([installer]) + digest(fs.readFileSync(zip)).slice(7) + '  ' + archive + '\n');
+      sums([installer, android]) + digest(fs.readFileSync(zip)).slice(7) + '  ' + archive + '\n');
     const unpacked = path.join(dir, 'unpacked');
     fs.mkdirSync(unpacked);
     execFileSync('tar.exe', ['-xf',zip,'-C',unpacked]);
-    const expected = [...inputs.slice(1), 'SHA256SUMS.txt', 'provenance.jsonl'];
+    const expected = [...inputs.slice(2), 'SHA256SUMS.txt', 'provenance.jsonl'];
     assert.deepEqual(fs.readdirSync(unpacked).sort(), expected.sort());
     for (const name of expected) assert.deepEqual(fs.readFileSync(path.join(unpacked,name)), fs.readFileSync(path.join(dir,name)));
-    fs.writeFileSync(path.join(dir,inputs[1]),'changed');
+    fs.unlinkSync(path.join(dir, android));
+    assert.throws(() => compactAssets('v1.2.3',dir,out), /ENOENT/);
+    fs.writeFileSync(path.join(dir, android), 'changed');
+    assert.throws(() => compactAssets('v1.2.3',dir,out), /files changed/);
+    fs.writeFileSync(path.join(dir, android), android);
+    fs.writeFileSync(path.join(dir, inputs[2]), 'changed');
     assert.throws(() => compactAssets('v1.2.3',dir,out), /files changed/);
   } finally { fs.rmSync(dir, {recursive:true, force:true}); }
 });

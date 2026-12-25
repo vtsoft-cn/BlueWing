@@ -1,4 +1,4 @@
-name: Release Windows installer
+name: Release Windows and Android
 run-name: Release BlueWing ${{ github.ref_name }}
 
 on:
@@ -14,7 +14,7 @@ jobs:
   windows:
     if: github.event.created && !github.event.deleted && !github.event.forced
     runs-on: windows-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
     permissions:
       contents: write
       id-token: write
@@ -42,8 +42,19 @@ jobs:
         run: node scripts/dist-wrapper.js --win nsis --x64 --publish never --config.directories.output=release-ci --config.npmRebuild=false
       - name: Verify packaged files, licenses, cores and version
         run: node scripts/verify-network-release.cjs release-ci BlueWingConnect-Setup.exe
+      - name: Build and lint the universal Android APK
+        shell: pwsh
+        run: ./scripts/build-android-ci.ps1
       - name: Export source for this build
         run: npm run public:source
+      - name: Sign Android and check the pinned certificate
+        shell: pwsh
+        env:
+          BLUEWING_ANDROID_KEYSTORE_BASE64: ${{ secrets.BLUEWING_ANDROID_KEYSTORE_BASE64 }}
+          BLUEWING_ANDROID_STORE_PASSWORD: ${{ secrets.BLUEWING_ANDROID_STORE_PASSWORD }}
+        run: |
+          $env:JAVA_HOME = $env:JAVA_HOME_21_X64
+          ./scripts/sign-android.ps1
       - name: Prepare release files and SHA-256 checksums
         run: node scripts/github-release.cjs prepare
       - name: Attest each release file

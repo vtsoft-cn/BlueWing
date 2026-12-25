@@ -22,7 +22,7 @@ on:
   workflow_dispatch:
     inputs:
       materials:
-        description: 'Verify source archives and offline rebuilds without publishing'
+        description: 'Verify sources, offline rebuilds and both installers without publishing'
         type: boolean
         default: false
 permissions:
@@ -30,7 +30,7 @@ permissions:
 jobs:
   windows:
     runs-on: windows-latest
-    timeout-minutes: 45
+    timeout-minutes: 75
     env:
       GOTOOLCHAIN: go1.26.12
       GOPROXY: https://proxy.golang.org,direct
@@ -52,5 +52,11 @@ jobs:
           node scripts/dist-wrapper.js --win nsis --x64 --publish never --config.directories.output=release-ci --config.npmRebuild=false
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           node scripts/verify-network-release.cjs release-ci BlueWingConnect-Setup.exe --require-notices
+      - name: Build and verify the Android APK with a disposable test key
+        if: github.event_name == 'workflow_dispatch' && inputs.materials
+        shell: pwsh
+        run: |
+          ./scripts/build-android-ci.ps1
+          ./scripts/sign-android.ps1 -SmokeTest
       - if: github.event_name != 'workflow_dispatch' || !inputs.materials
         run: node scripts/dist-wrapper.js --dir --config.directories.output=release-ci --config.npmRebuild=false

@@ -20,6 +20,7 @@ function sourceFiles(version) {
     'vpn-core-sources.zip': 'bin/vpn-core-sources.zip',
     'routing-core-sources.zip': 'bin/routing-core-sources.zip',
     'go-dependency-sources.zip': 'release-evidence/go-dependency-sources.zip',
+    'android-go-sources.zip': 'release-evidence/android-go-sources.zip',
     'third-party-sources.zip': 'release-evidence/third-party-sources.zip',
     'component-evidence.json': 'release-evidence/component-evidence.json',
     'inventory.json': 'LICENSES/inventory.json',
@@ -30,6 +31,7 @@ function sourceFiles(version) {
 function filesFor(version) {
   return {
     [`BlueWing-${version}-Setup.exe`]: 'release-ci/BlueWingConnect-Setup.exe',
+    [`BlueWing-${version}-Android.apk`]: 'release-ci/BlueWing-Android.apk',
     ...sourceFiles(version),
   };
 }
@@ -53,15 +55,16 @@ function prepare(tag, sha) {
 }
 
 // Keep the exact subjects covered by the attestation, including their original names.
-// Only the installer, combined sources and an outer checksum list appear on Releases.
+// Publish both installers, combined sources and an outer checksum list.
 function compactAssets(tag, dir, out, installer) {
   const version = versionFromTag(tag);
   installer ??= `BlueWing-${version}-Setup.exe`;
   assert.match(installer, /^[A-Za-z0-9][A-Za-z0-9_.-]*-Setup\.exe$/);
+  const android = `BlueWing-${version}-Android.apk`;
   const sources = Object.keys(sourceFiles(version));
   const manifest = 'SHA256SUMS.txt';
   const proof = 'provenance.jsonl';
-  assert.equal(fs.readFileSync(path.join(dir, manifest), 'utf8'), checksums(dir, [installer, ...sources]),
+  assert.equal(fs.readFileSync(path.join(dir, manifest), 'utf8'), checksums(dir, [installer, android, ...sources]),
     'Attested release files changed');
   assert.ok(fs.statSync(path.join(dir, proof)).size > 0, 'Missing GitHub build provenance');
   fs.mkdirSync(out);
@@ -71,8 +74,8 @@ function compactAssets(tag, dir, out, installer) {
   execFileSync('tar.exe', ['-a', '-cf', zip, '-C', dir, ...members], {windowsHide: true});
   const entries = execFileSync('tar.exe', ['-tf', zip], {windowsHide: true, encoding: 'utf8'});
   assert.deepEqual(entries.trim().split(/\r?\n/).sort(), members.sort(), 'Incomplete source archive');
-  fs.copyFileSync(path.join(dir, installer), path.join(out, installer));
-  const downloads = [installer, archive];
+  for (const file of [installer, android]) fs.copyFileSync(path.join(dir, file), path.join(out, file));
+  const downloads = [installer, android, archive];
   fs.writeFileSync(path.join(out, manifest), checksums(out, downloads));
   return [...downloads, manifest];
 }

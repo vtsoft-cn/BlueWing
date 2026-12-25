@@ -4,3 +4,10 @@ build/
 app/libs/
 *.jks
 *.keystore
+*.p12
+*.pfx
+*.dpapi
+keystore.properties
+signing.properties
+*.apk
+*.idsig

@@ -2,13 +2,15 @@
 
 ## 生成和复核
 
-从发版页下载以 `-Sources.zip` 结尾的合并包。外部 `SHA256SUMS.txt` 列出安装包和合并包的摘要。将合并包解压到单独的目录，其中的同名清单记录原始安装包和各项材料的摘要，`provenance.jsonl` 保存这些原始文件的构建来源证明。可在解压目录执行 `gh attestation verify 安装包路径 --bundle provenance.jsonl --repo vtsoft-cn/BlueWing`。下文提到的各个源码包都在该目录内。
+从发版页下载以 `-Sources.zip` 结尾的合并包。外部 `SHA256SUMS.txt` 列出 Windows 安装包、Android APK 和合并包的摘要。将合并包解压到单独的目录，其中的同名清单记录原始安装包和各项材料的摘要，`provenance.jsonl` 保存这些原始文件的构建来源证明。可在解压目录执行 `gh attestation verify 安装包路径 --bundle provenance.jsonl --repo vtsoft-cn/BlueWing`。下文提到的各个源码包都在该目录内。
 
 在 Windows x64 上安装 Node 24、Go 1.26.12、PowerShell 7、Python 3、Git，使用系统的 tar.exe 和 curl.exe。先按项目脚本构建两个内核并运行 `npm run licenses:inventory`，再运行 `npm run release:materials`。上游输入默认缓存在 `temp/oss-sources/`。使用 `npm run release:materials -- --offline` 需要所有依赖、工具链、固定输入和规则数据已在本机就绪。
 
 标签构建会自动执行相同校验。仅验证不发版时，在 Actions → Verify Windows build → Run workflow 勾选来源检查。修改第三方文件后，先核对上游原件与版本，再更新 `scripts/release-inputs.json` 中的 URL 和摘要。遇到上游变更时不要直接接受新摘要。
 
 - `component-evidence.json` 记录两个源码包的 SHA-256、DLL 对应关系、Wintun API、模块数量和重建结果。
+- `android-go-sources.zip` 中的 `android-go.json` 列出 APK 两种架构的内核、对应依赖和来源。公共依赖复用 `go-dependency-sources.zip`，Android 独有的版本保存在补充包的 `proxy/` 下。内核改动、Android 源码和构建脚本随主源码快照提供。APK 和补充包均包含 `THIRD_PARTY_NOTICES.txt`。
+- 使用 Android SDK 的 `apksigner verify --verbose --print-certs 安装包路径`，可与[公开证书摘要](../../android/signing-certificate.sha256)核对。
 - `third-party-sources.zip` 中的 `release-inputs.json` 记录锁定的下载地址和 SHA-256。按组件收录源码、构建配方和规则输入。文件名相同但版本不同的依赖必须各自保留。
 - 将 `go-dependency-sources.zip` 解压到空目录，把 `vpn-core-sources.zip` 和 `routing-core-sources.zip` 放在该目录内，运行 `node rebuild-offline.cjs`。脚本只从本地 Go 模块代理加载，使用归档里的 go.sum，在空缓存中重建并核对两个 EXE 的 SHA-256。Go 工具链由使用者提供。
 
