@@ -18,6 +18,8 @@ On Windows you can keep your company VPN and a customer's VPN connected at the s
 
 Windows can keep multiple corporate VPNs active at the same time. Android uses one VPN tunnel at a time. Gateway policies, including trusted-device requirements, may require the official client. BlueWing does not provide accounts, proxy servers or subscription services.
 
+To update the app, select the download icon beside **设置** on Windows or follow the notification dot on Android to **设置 → 关于 BlueWing**. You can turn off automatic version checks there. Downloads and installation require your confirmation.
+
 ## Route and inspect traffic
 
 - **Split tunneling on Windows** — Use the system proxy or TUN mode. Under **网站分流**, select **排除代理** to bypass the public proxy for a site or network. `example.com` matches one host, `*.example.com` includes the root domain and all subdomains, and `192.168.*` covers `192.168.0.0/16`.

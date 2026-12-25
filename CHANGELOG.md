@@ -7,6 +7,7 @@
 **✨ 新增**
 
 - 提供 Android APK，在手机上管理 EasyConnect、aTrust、SoftEther 和代理订阅
+- Windows 和 Android 可在「设置 → 关于」检查并下载新版本
 - 可回看流量峰值，按应用查看实际出口和用量
 - 网站分流和 DNS 地址映射支持通配符
 - 12 套主题、自定义背景和分区透明度

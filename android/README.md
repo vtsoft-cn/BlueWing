@@ -6,6 +6,8 @@
 
 **首次安装**　打开下载的 APK，按系统提示完成安装。在「企业」添加公司网关，或在「节点 → 订阅管理」添加 HTTPS 订阅。
 
+**更新应用**　底栏「设置」出现提示点时，打开「设置 → 关于 BlueWing」，点「下载更新」，用浏览器下载 APK 后打开并按系统提示安装。这里也可以手动检查或关闭自动检查。
+
 **从调试版迁移**　旧调试包与发布包签名不同。如果系统提示签名冲突，请先导出可跨设备导入的节点和订阅，并确认可以重新配置企业 VPN。卸载会删除原安装的密钥，本机加密备份将无法恢复。正式签名版以后可以直接安装同签名的新版本。
 
 [观看 Android 操作录屏（MP4，32 秒）](../docs/media/android.mp4?raw=true) · [返回项目首页](../README.md)
@@ -77,7 +79,7 @@ gradle -p android :app:assembleDebugAndroidTest :app:lintDebug
 $serial = 'emulator-5554'
 adb -s $serial install -r android/app/build/outputs/apk/debug/app-debug.apk
 adb -s $serial install -r android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
-foreach ($mode in 'full','restore','interactions') {
+foreach ($mode in 'full','restore','interactions','updates') {
     adb -s $serial shell am instrument -w -e isolated yes -e mode $mode cn.vtsoft.bluewing.test/cn.vtsoft.bluewing.OfflineChecks
 }
 ```
@@ -86,6 +88,7 @@ foreach ($mode in 'full','restore','interactions') {
 | --- | --- |
 | `full` | 订阅刷新、备份、流量排行、日志、主题和文字对比度 |
 | `restore` | 在 `full` 之后重新启动进程，核对主题和配置 |
+| `updates` | 用本地数据验证正式版比较、提示点、更新详情和偏好保存，不访问 GitHub |
 | `interactions` | 导航、开关、接入编辑、模拟验证码和自定义主题 |
 | `preview` | 拖动外观滑杆，检查顶部预览、保存和返回首页后的效果 |
 | `experience` | 在 `full` 后验证首页操作、企业详情、拖动图表、预览按钮与自定义玻璃 |
