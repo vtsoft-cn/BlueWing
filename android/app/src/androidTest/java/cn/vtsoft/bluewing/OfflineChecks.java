@@ -346,10 +346,42 @@ public final class OfflineChecks extends Instrumentation {
         float at=activity.playhead.seconds();rest(260);check(activity.playhead.seconds()-at>.36f,"home retains preview tempo");
         look(obj());
     }
+    private void updateChecks()throws Exception{
+        String version="v209.98.1",file="BlueWing-209.98.1-Android.apk";
+        JSONObject apk=obj("state","uploaded","size",43000000,"name",file,"browser_download_url",
+            "https://github.com/vtsoft-cn/BlueWing/releases/download/"+version+"/"+file);
+        JSONObject data=obj("tag_name",version,"draft",false,"prerelease",false,
+            "body","**优化**\n\n- 改进应用分流体验","assets",new JSONArray().put(apk));
+        check(AppUpdates.newer("v1.10.0","1.9.9")&&AppUpdates.newer("v1.2.0","1.2.0-rc.1"),"numeric stable version");
+        check(AppUpdates.parse(data,"209.99.0")==null&&AppUpdates.parse(data,"209.98.1")==null,"no Android downgrade");
+        AppUpdates.Release next=AppUpdates.parse(data,"1.0.0");
+        check(next!=null&&next.download().endsWith("/"+version+"/"+file),"direct Android download URL");
+        data.put("prerelease",true);
+        try{AppUpdates.parse(data,"1.0.0");throw new AssertionError("preview offered");}catch(IOException expected){}
+        data.put("prerelease",false);apk.put("browser_download_url","https://example.invalid/"+file);
+        try{AppUpdates.parse(data,"1.0.0");throw new AssertionError("foreign APK accepted");}catch(IOException expected){}
+        try{
+            ui(()->activity.updates.accept(next));
+            ui(()->check(locate("设置，新版本 "+version)!=null,"visible Settings update indicator"));
+            go(SETTINGS);
+            ui(()->check(locate("v"+BuildConfig.VERSION_NAME+"  ·  新版本 "+version)!=null,"update in About row"));
+            screenshot("update-badge");tap("关于 BlueWing");
+            ui(()->check(locate("下载更新 · "+version)!=null&&locate(next.notes)!=null,"one-action APK download and notes"));
+            tap("自动检查更新");
+            check(!new AppUpdates(activity).automatic(),"automatic check preference survived restart");
+            tap("自动检查更新");
+            ui(()->activity.updates.accept(null));
+            ui(()->check(locate("检查更新")!=null&&locate("已是最新版本")!=null,"manual check when current"));
+            tap("关闭");go(HOME);
+        }finally{
+            ui(()->{activity.updates.automatic(true);activity.updates.accept(null);});
+        }
+    }
     private void renderChecks()throws Exception{
         startApp();
         check(Skin.DEFAULT.equals(activity.skin.id)&&"system".equals(activity.skin.mode),"default follows desktop");
         check(new ArrayList<>(Skin.catalog.keySet()).equals(java.util.Arrays.asList("letter","alpine","aero","paper","matrix","orbit","warp","abyss","city","eclipse","vinyl","minimal")),"desktop theme order");
+        updateChecks();
         screenshot("offline");demo(true);checkToolbar("BlueWing");screenshot("home");
         tap("节点");checkToolbar("节点与订阅");screenshot("nodes");tap("订阅管理");screenshot("subscriptions");tap("节点列表");
         tap("企业 VPN");checkToolbar("企业 VPN");screenshot("enterprise");
@@ -1122,6 +1154,7 @@ public final class OfflineChecks extends Instrumentation {
             String action=args.getString("mode","full");
             switch(action){
                 case "full"->{Skin.save(c,"current",obj());repository();renderChecks();}
+                case "updates"->{startApp();updateChecks();}
                 case "restore"->restore();
                 case "mixed"->mixedScenes();
                 case "experience"->experience();

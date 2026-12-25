@@ -21,6 +21,7 @@ final class BottomBar extends SlideTrack {
     private final Tab[] tabs=new Tab[NAMES.length];
     private final Paint label=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.SUBPIXEL_TEXT_FLAG);
     private final Paint edge=new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint badge=new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Glass glass;
     private final Glyph glyph;
     private final Path clip=new Path(),track=new Path();
@@ -55,6 +56,12 @@ final class BottomBar extends SlideTrack {
             tabs[i]=new Tab(i);
             addView(tabs[i],new LinearLayout.LayoutParams(0,LayoutParams.MATCH_PARENT,1));
         }
+        updateBadge();
+    }
+    void updateBadge(){
+        int i=MainActivity.SETTINGS;
+        tabs[i].setContentDescription(app.updates.latest==null?NAMES[i]:NAMES[i]+"，新版本 "+app.updates.latest.tag);
+        invalidate();
     }
 
     private final class Tab extends View {
@@ -89,6 +96,12 @@ final class BottomBar extends SlideTrack {
             glyph.draw(c,ICONS[index],lit?glass.ink:tint,t);
             c.restore();
             c.drawText(name,left+iconSize+gap,textY,label);
+            if(index==MainActivity.SETTINGS&&app.updates.latest!=null){
+                float x=Math.min(getRight()-5*density,left+iconSize+gap+width+3*density);
+                float y=(getHeight()-iconSize)/2f;
+                badge.setColor(s.card);c.drawCircle(x,y,4.1f*density,badge);
+                badge.setColor(s.bad);c.drawCircle(x,y,3.2f*density,badge);
+            }
         }
     }
 

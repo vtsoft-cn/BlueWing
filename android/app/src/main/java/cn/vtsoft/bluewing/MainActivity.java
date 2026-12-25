@@ -28,6 +28,11 @@ public final class MainActivity extends Activity {
     private SystemFrame root;
     private FrameLayout stage;
     private BottomBar nav;
+    AppUpdates updates;
+    void updateChanged(){
+        if(nav!=null)nav.updateBadge();
+        if(screen instanceof Preferences settings)settings.updateVersion();
+    }
     private Animator reveal;
     private ValueAnimator tabSlide;
     private boolean deferredRefresh;
@@ -90,6 +95,7 @@ public final class MainActivity extends Activity {
     void message(String message){if(alive())Toast.makeText(this,message,Toast.LENGTH_SHORT).show();}
     @Override protected void onCreate(Bundle state){
         super.onCreate(state);
+        updates=new AppUpdates(this);
         if(state!=null){
             themeTab=state.getInt("themeTab");
             page=state.getInt("page");subscriptions=state.getBoolean("subscriptions");
@@ -519,6 +525,7 @@ public final class MainActivity extends Activity {
     }
     @Override protected void onResume(){
         super.onResume();foreground=true;MAIN.removeCallbacks(clock);clock.run();
+        updates.resume();
         if(pending!=null&&pending!=shown)verify();
         checkStopAction();
     }
@@ -526,9 +533,10 @@ public final class MainActivity extends Activity {
         super.onWindowFocusChanged(focused);playhead.focus(focused);
     }
     @Override protected void onPause(){
-        foreground=false;MAIN.removeCallbacks(clock);super.onPause();
+        foreground=false;MAIN.removeCallbacks(clock);updates.pause();super.onPause();
     }
     @Override protected void onDestroy(){
+        updates.pause();
         stopTabSlide();
         if(reveal!=null)reveal.cancel();
         MAIN.removeCallbacks(clock);
