@@ -205,6 +205,34 @@ if (!process.versions.electron) {
       assert.equal((await railPaint()).find(row=>row[0]==='nodes')[2],idle[2],scene+' pointer exit');
     }
     await checkMenuPreview('initial');
+    async function checkBrandFlight(parent) {
+      const ref = 'document.querySelector("'+parent+' .bw-brand-mark")';
+      const wing = ref+'.querySelector("[data-part=wing]")';
+      const flying = wing+'.getAnimations().some(a=>a.effect.getTiming().iterations===Infinity)';
+      const position=await js(ref+'.getBoundingClientRect().toJSON()');
+      const idle = await js('getComputedStyle('+wing+').getPropertyValue("d")');
+      assert.ok(idle.startsWith('path(') && !await js(flying), 'Brand must start at rest');
+      const hover=()=>page.sendInputEvent({type:'mouseMove',x:Math.round(position.x+position.width/2),y:Math.round(position.y+position.height/2)});
+      const leave=()=>page.sendInputEvent({type:'mouseMove',x:550,y:38});
+      hover();
+      await ready(flying);
+      const moving=await js('(()=>{const a='+wing+'.getAnimations()[0];a.pause();a.currentTime=301;return getComputedStyle('+wing+').getPropertyValue("d")})()');
+      assert.notEqual(moving,idle,'The actual wing outline should change on hover');
+      assert.deepEqual(await js(ref+'.getBoundingClientRect().toJSON()'),position,'Stationary logo frame');
+      leave();
+      await ready('!'+ref+'.querySelector("svg").getAnimations({subtree:true}).length');
+      assert.equal(await js('getComputedStyle('+wing+').getPropertyValue("d")'),idle);
+      hover();await ready(flying);
+      await js('document.documentElement.setAttribute("data-reduce-motion","true")');
+      await ready('!'+flying);
+      leave();await ready('!'+ref+'.matches(":hover")');
+      hover();await ready(ref+'.matches(":hover")');
+      assert.equal(await js(flying),false,'Reduced motion must suppress logo animation');
+      leave();await ready('!'+ref+'.matches(":hover")');
+      await js('document.documentElement.removeAttribute("data-reduce-motion")');
+    }
+    await checkBrandFlight('.bw-brand');
+    console.log('PASS logo wing movement on hover, stable layout, return and reduced motion');
     console.log('PASS pointer preview and exit with stationary current page');
     const exerciseIcons = () => js(`[...document.querySelectorAll(".bw-nav-list button")].map(button => {
       button.dispatchEvent(new PointerEvent('pointerover', {bubbles:true, pointerType:'mouse'}));

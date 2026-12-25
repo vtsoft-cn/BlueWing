@@ -12,7 +12,7 @@ if (!process.versions.electron) {
   fs.writeFileSync(path.join(work, 'fixture.html'),
     '<!doctype html><html lang="zh" class="dark"><meta charset="utf-8"><link rel="stylesheet" href="style.css"><div id="root"></div><script src="fixture.js"></script></html>');
   require('esbuild').buildSync({
-    loader:{'.png':'dataurl','.svg':'dataurl'},
+    loader:{'.png':'dataurl','.svg':'text'},
     stdin:{loader:'tsx', resolveDir:root, contents:`
       import React from 'react';
       import {createRoot} from 'react-dom/client';

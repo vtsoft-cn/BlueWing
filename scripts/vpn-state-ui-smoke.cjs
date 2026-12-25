@@ -25,7 +25,7 @@ createRoot(document.getElementById('root')!).render(<Fixture/>);
 require('esbuild').buildSync({
   entryPoints: [path.join(out, 'renderer.tsx')], bundle: true,
   outfile: path.join(out, 'renderer.js'), platform: 'browser', format: 'iife',
-  loader: { '.png': 'dataurl' }, define: { 'process.env.NODE_ENV': '"production"' },
+  loader: { '.png': 'dataurl', '.svg': 'text' }, define: { 'process.env.NODE_ENV': '"production"' },
 });
 fs.writeFileSync(path.join(out, 'index.html'), '<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="renderer.css"></head><body><div id="root"></div><script src="renderer.js"></script></body></html>');
 fs.writeFileSync(path.join(out, 'main.cjs'), String.raw`

@@ -1,6 +1,6 @@
 /* Keep actual application icons, warning and destructive controls intact.
    Only decorative icons and positive state hints share the theme palette. */
-html[data-scene] :is(.bw-brand,.bw-about) > img {
+html[data-scene] .bw-brand-mark {
   filter: hue-rotate(var(--bw-logo-hue)) saturate(var(--bw-logo-color)) drop-shadow(0 2px 5px color-mix(in srgb,var(--bw-icon) 23%,transparent));
   transition: filter .3s;
 }

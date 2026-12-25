@@ -94,7 +94,7 @@ require('esbuild').buildSync({
   outfile: path.join(out, 'preview.js'),
   platform: 'browser',
   format: 'iife',
-  loader: { '.png': 'dataurl' },
+  loader: { '.png': 'dataurl', '.svg': 'text' },
   define: { 'process.env.NODE_ENV': '"production"' },
 });
 fs.writeFileSync(

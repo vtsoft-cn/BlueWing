@@ -16,14 +16,19 @@
   <g fill="none" stroke="url(#shell)" stroke-width="5.9" stroke-linecap="round" stroke-linejoin="round">
     <path d="M32 32A31 31 0 1 1 88 53M63 4Q48 19 49 38M63 4Q78 18 77 38M39 17Q59 30 87 17" />
     <path d="M16 76C-8 101 25 104 68 85C110 66 101 42 67 56"/>
+    <path data-part="trail" d="M16 76C-8 101 25 104 68 85C110 66 101 42 67 56" pathLength="100" stroke-dasharray="7 100" opacity="0" stroke="#ecffff"/>
   </g>
-  <path fill="url(#sail)" d="M61 54C54 28 28 21 16 2C7 20 18 40 38 54Z"/>
+  <g data-part="bird" transform-origin="52 56">
+  <path data-part="back" fill="url(#sail)" d="M61 54C54 28 28 21 16 2C7 20 18 40 38 54Z"/>
   <path fill="#144bb9" d="M77 38L94 43L76 52Z"/>
   <path fill="url(#breast)" d="M12 85C41 74 40 29 66 29Q79 29 82 44C72 54 81 85 12 85Z"/>
   <path fill="url(#light)" d="M23 85C53 78 54 42 82 44C73 55 80 84 23 85Z"/>
-  <path fill="url(#sail)" d="M2 21C23 37 45 28 53 49C60 67 37 83 10 85L30 71Q14 70 7 54L21 55Q1 46 2 21Z"/>
-  <path fill="#2152ed" opacity=".65" d="M7 54C19 58 36 53 43 65Q28 78 7 54Z"/>
+  <path data-part="wing" fill="url(#sail)" d="M2 21C23 37 45 28 53 49C60 67 37 83 10 85L30 71Q14 70 7 54L21 55Q1 46 2 21Z"/>
+  <path data-part="feather" fill="#2152ed" opacity=".65" d="M7 54C19 58 36 53 43 65Q28 78 7 54Z"/>
+  <g data-part="eye" transform-origin="70 38">
   <circle cx="70" cy="38" r="4.3" fill="#09264c"/>
   <circle cx="71.5" cy="36.5" r="1.5" fill="#fff"/>
+  </g>
+  </g>
   <circle cx="84" cy="81" r="10.4" fill="#1260d9" stroke="#12dfcf" stroke-width="5.2"/>
 </svg>

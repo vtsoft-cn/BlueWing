@@ -6,7 +6,7 @@ import {
   Activity, GitFork, Globe, Home,
   LayoutGrid, Network, Rss, Server, Settings, Terminal,
 } from 'lucide-react';
-import logo from '../../images/compact.svg';
+import { BrandMark } from './BrandMark';
 
 const groups = [
   { name: '连接', items: [
@@ -88,7 +88,7 @@ export function Sidebar({ currentTab, onSelectTab }: SidebarProps) {
   useLayoutEffect(() => listenForIconMotion(root.current!), [root]);
   return <aside className="bw-sidebar">
     <div className="bw-brand drag-region">
-      <img src={logo} alt="" draggable={false} />
+      <BrandMark size={35}/>
       <h1>BlueWing<span>Connect</span></h1>
     </div>
     <nav aria-label="主导航" className="no-drag">

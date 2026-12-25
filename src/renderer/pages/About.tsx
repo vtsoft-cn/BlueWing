@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { ArrowUpRight, BookOpen, Github, ShieldCheck, Tag } from 'lucide-react';
-import logo from '../../images/compact.svg';
+import { BrandMark } from '../components/BrandMark';
 import { toast } from '../components/Toast';
 
 const project = 'https://github.com/vtsoft-cn/BlueWing';
@@ -15,7 +15,7 @@ export function About({ coreVersion }: { coreVersion: string }) {
     window.electronAPI?.system?.getAppVersion?.().then(setVersion).catch(() => {});
   }, []);
   return <section className="bw-card bw-about">
-    <img alt="" width={94} height={94} src={logo} draggable={false}/>
+    <BrandMark size={94}/>
     <h2>BlueWing Connect</h2>
     <p>{version && 'v' + version + ' · '}Windows</p>
     <div className="bw-about-links">

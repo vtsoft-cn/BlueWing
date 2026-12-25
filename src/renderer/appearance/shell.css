@@ -48,7 +48,8 @@ html.dark {
   display: flex; align-items: center; gap: 10px; padding: 0 10%; min-height: 68px;
   height: clamp(68px, 9vh, 94px); color: var(--bw-ink);
 }
-.bw-brand img { width: 35px; height: 35px; object-fit: contain; }
+.bw-brand-mark { display: block; flex: none; }
+.bw-brand-mark > svg { width: 100%; height: 100%; overflow: visible; pointer-events: none; }
 .bw-brand h1 { font-size: 20px; line-height: 1.15; letter-spacing: -.7px; font-weight: 720; }
 .bw-brand h1 span { display: block; font-weight: 550; font-size: 10.5px; color: var(--bw-muted); letter-spacing: .8px; }
 .bw-sidebar nav { flex: 1; min-height: 0; overflow: auto; padding: 0 7% 10px; overscroll-behavior: contain; }
