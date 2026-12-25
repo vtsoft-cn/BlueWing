@@ -36,19 +36,37 @@ const query = Buffer.from([0xb1, 0x01, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 9, 108, 111
 
 test('Wildcard Hosts answer the original question over UDP and dial via the mixed proxy', { timeout: 16000 }, async t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bluewing-hosts-'));
-  const fixture = net.createServer(socket => socket.once('data', () => socket.end('mapped-on-loopback')));
+  const peers = new Set<net.Socket>();
+  let closing = false;
+  let serverError: Error | undefined;
+  const fixture = net.createServer(socket => {
+    peers.add(socket);
+    socket.once('close', () => peers.delete(socket));
+    socket.on('error', (error: NodeJS.ErrnoException) => {
+      // On Windows the proxy can reset an idle peer after receiving the reply.
+      // Keep early resets and all other server errors attached to this test.
+      if (error.code === 'ECONNRESET' && (closing || socket.writableEnded)) return;
+      serverError ??= error;
+    });
+    socket.once('data', () => socket.end('mapped-on-loopback'));
+  });
   let child: ReturnType<typeof spawn> | undefined;
   let client: net.Socket | undefined;
   t.after(async () => {
+    closing = true;
+    const closed = fixture.listening ? once(fixture, 'close') : undefined;
+    if (closed) fixture.close();
     client?.destroy();
-    if (child?.exitCode === null) {
-      const exit = once(child, 'exit');
+    for (const peer of peers) peer.destroy();
+    if (child?.exitCode === null && child.signalCode === null) {
+      const exit = once(child, 'close');
       child.kill();
       await exit;
     }
-    fixture.close();
+    await closed;
     Database.resetInstance();
     fs.rmSync(dir, {recursive:true, force:true});
+    assert.ifError(serverError);
   });
   fixture.listen(0, '127.0.0.1');
   await once(fixture, 'listening');
