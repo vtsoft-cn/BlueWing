@@ -6,14 +6,43 @@ android {
     namespace 'cn.vtsoft.bluewing'
     compileSdk 35
 
+    // Only the native globe and earcup use these source assets directly.
+    // Do not pack the retired gallery or a second copy of the theme catalog.
+    sourceSets.main.assets.srcDir(layout.buildDirectory.dir('generated/sharedArt'))
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    buildFeatures { buildConfig true }
+    // Optional distribution artifacts use the same resources, bytecode and AAR
+    // as the emulator build. Default debug builds keep their usual file name.
+    if (providers.gradleProperty('bluewingSplitApks').getOrElse('false').toBoolean()) {
+        splits {
+            abi {
+                enable true
+                reset()
+                include 'arm64-v8a', 'x86_64'
+                universalApk true
+            }
+        }
+    }
     defaultConfig {
         applicationId 'cn.vtsoft.bluewing'
         minSdk 26
         targetSdk 35
-        versionCode 5
-        versionName '0.4.1'
+        testInstrumentationRunner 'cn.vtsoft.bluewing.OfflineChecks'
+        versionCode 10
+        versionName '1.1.0-preview.9'
     }
 }
+
+def sharedArtwork = tasks.register('copySharedArtwork', Sync) {
+    from('../../src/renderer/appearance/artwork') { include 'land.json' }
+    from('../../src/renderer/appearance/desktop-art') { include 'listener.png' }
+    into(layout.buildDirectory.dir('generated/sharedArt'))
+}
+tasks.named('preBuild').configure { dependsOn(sharedArtwork) }
 
 dependencies {
     implementation files('libs/bluewing-mobile.aar')

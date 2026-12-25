@@ -13,6 +13,11 @@ import (
 	"github.com/gofrs/uuid/v5"
 )
 
+func BlueWingValidateProfile(profile string) error {
+	_, err := blueWingProxyConfig(profile, "")
+	return err
+}
+
 func blueWingProxyConfig(profile, resolvers string) (string, error) {
 	link, err := url.Parse(strings.TrimSpace(profile))
 	if err != nil || link.Scheme != "vless" || link.User == nil || link.Hostname() == "" {

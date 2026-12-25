@@ -1,5 +1,7 @@
 package cn.vtsoft.bluewing;
 
+import static cn.vtsoft.bluewing.Profiles.*;
+
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
@@ -8,227 +10,315 @@ import android.content.Intent;
 import android.net.ConnectivityManager;
 import android.net.LinkProperties;
 import android.net.VpnService;
-import android.os.Handler;
-import android.os.Looper;
+import android.os.Build;
 import android.os.ParcelFileDescriptor;
-
+import android.os.SystemClock;
+import android.system.OsConstants;
+import org.json.JSONObject;
+import java.io.IOException;
 import java.net.InetAddress;
+import java.net.InetSocketAddress;
 import java.util.StringJoiner;
-import java.util.function.Consumer;
-
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.TimeUnit;
 import mobile.Mobile;
 import mobile.Session;
-import proxymobile.Platform;
 import proxymobile.Proxy;
 import proxymobile.Proxymobile;
 
+/** One foreground service owns Android's only VPN. New work waits for the
+ * previous native tunnel, outstanding prompts and callbacks to be released. */
 public final class CompanyVpnService extends VpnService {
-    static final String CONNECT = "cn.vtsoft.bluewing.CONNECT";
-    static final String CONNECT_PROXY = "cn.vtsoft.bluewing.CONNECT_PROXY";
-    static final String DISCONNECT = "cn.vtsoft.bluewing.DISCONNECT";
-    static final String DISCONNECTING = "正在断开";
-    static volatile String currentStatus = "未连接";
-    static volatile Consumer<String> statusListener;
-    private static final String CHANNEL = "company-vpn";
-    private static final int NOTIFICATION_ID = 1;
-    private volatile Session activeSession;
-    private volatile Proxy activeProxy;
-    private final Handler main = new Handler(Looper.getMainLooper());
-    private Thread connectionThread;
-    private boolean closing;
-    private boolean destroyed;
+    static final String CONNECT="cn.vtsoft.bluewing.CONNECT";
+    static final String DISCONNECT="cn.vtsoft.bluewing.DISCONNECT";
+    private static final String CHANNEL="bluewing-connection";
+    private static final int NOTICE=11;
+    private static final ExecutorService WORKER=Executors.newSingleThreadExecutor(r->new Thread(r,"BlueWing-tunnel"));
+    private static final ExecutorService CLEANER=Executors.newSingleThreadExecutor(r->new Thread(r,"BlueWing-disconnect"));
+    private static final ScheduledExecutorService COUNTERS=Executors.newSingleThreadScheduledExecutor();
+    static volatile Runnable listener;
+    static volatile String phase="未连接", failure="", kind="", target="", title="", resources="";
+    static volatile long started;
+    static volatile Challenge pending;
+    static volatile Traffic.Frame traffic=Traffic.EMPTY;
+    static boolean busy(){return !phase.equals("未连接")&&!phase.equals("连接失败");}
+    static boolean online(){return phase.equals("已连接");}
+    static boolean is(String array,String id){return busy()&&array.equals(kind)&&target.equals(id);}
+    private static void changed(){Runnable callback=listener;if(callback!=null)callback.run();}
 
-    @Override public int onStartCommand(Intent intent, int flags, int startId) {
-        if (intent == null || DISCONNECT.equals(intent.getAction())) {
-            disconnect();
+    static final class Challenge {
+        final String kind,caption;
+        final byte[] image;
+        final long deadline=SystemClock.elapsedRealtime()+120000;
+        private final CountDownLatch latch=new CountDownLatch(1);
+        private volatile String value;
+        Challenge(String type,String prompt,byte[] data){kind=type;caption=prompt;image=data==null?null:data.clone();}
+        synchronized void answer(String input){
+            if(latch.getCount()==0)return;
+            value=input;latch.countDown();
+        }
+        String await()throws Exception {
+            if(!latch.await(120,TimeUnit.SECONDS))throw new IOException("本轮验证已过期，请重新连接");
+            if(value==null)throw new IOException("已取消验证");
+            return value;
+        }
+    }
+
+    private Attempt active;
+    private boolean destroyed;
+    private int lastStart;
+
+    @Override public int onStartCommand(Intent intent,int flags,int startId){
+        lastStart=startId;
+        if(intent==null||!CONNECT.equals(intent.getAction())){
+            if(active==null)stopSelfResult(startId);
+            else if(intent==null||!intent.hasExtra("session")
+                    ||(is(VPN,intent.getStringExtra("id"))&&started==intent.getLongExtra("session",-1)))disconnect();
             return START_NOT_STICKY;
         }
-        boolean publicProxy = CONNECT_PROXY.equals(intent.getAction());
-        if (closing || (!publicProxy && !CONNECT.equals(intent.getAction()))
-                || activeSession != null || activeProxy != null) {
+        String requested=intent.getStringExtra("kind"),id=intent.getStringExtra("id");
+        if((!VPN.equals(requested)&&!NODES.equals(requested))||id==null||id.isEmpty()){
+            if(active==null)stopSelfResult(startId);
             return START_NOT_STICKY;
         }
-        if (VpnService.prepare(this) != null) {
-            updateStatus("需要授权 Android VPN 接入");
-            stopSelf();
-            return START_NOT_STICKY;
+        if(active!=null){
+            if(is(requested,id)&&!active.cancelled)return START_NOT_STICKY;
+            active.cancel();
         }
-        showNotification(publicProxy);
-        if (publicProxy) {
-            String link = intent.getStringExtra("profile");
-            intent.removeExtra("profile");
-            Proxy proxy = Proxymobile.newProxy();
-            activeProxy = proxy;
-            updateStatus("正在启动公网代理");
-            connectionThread = new Thread(() -> connectProxy(proxy, link), "bluewing-proxy");
-            connectionThread.start();
-            return START_NOT_STICKY;
-        }
-        String password = intent.getStringExtra("password");
-        intent.removeExtra("password");
-        Session session = Mobile.newSession();
-        activeSession = session;
-        updateStatus("正在连接");
-        connectionThread = new Thread(() -> connect(session, intent, password), "bluewing-vpn");
-        connectionThread.start();
+        Attempt run=new Attempt(requested,id);
+        active=run;
+        kind=requested;target=id;
+        title=str(find(kind,target),"name");
+        failure="";resources="";started=0;traffic=Traffic.EMPTY;pending=null;
+        render(run,"正在连接");
+        WORKER.execute(run);
         return START_NOT_STICKY;
     }
 
-    private void connectProxy(Proxy proxy, String link) {
-        try {
-            proxy.start(link, underlyingResolvers(), new Platform() {
-                @Override public boolean protectProxySocket(int fd) {
-                    return protect(fd);
-                }
+    private void render(Attempt run,String state){
+        if(destroyed||active!=run)return;
+        phase=state;
+        if(state.equals("已连接"))started=SystemClock.elapsedRealtime();
+        NotificationManager manager=getSystemService(NotificationManager.class);
+        manager.createNotificationChannel(new NotificationChannel(CHANNEL,"BlueWing 连接",NotificationManager.IMPORTANCE_LOW));
+        int flags=PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE;
+        PendingIntent stop=online()&&VPN.equals(kind)
+            ?PendingIntent.getActivity(this,3,new Intent(this,MainActivity.class).setAction(DISCONNECT)
+                .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP|Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                .putExtra("id",target).putExtra("session",started),flags)
+            :PendingIntent.getService(this,1,new Intent(this,CompanyVpnService.class).setAction(DISCONNECT),flags);
+        PendingIntent open=PendingIntent.getActivity(this,2,new Intent(this,MainActivity.class)
+                .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP|Intent.FLAG_ACTIVITY_SINGLE_TOP),PendingIntent.FLAG_IMMUTABLE);
+        startForeground(NOTICE,new Notification.Builder(this,CHANNEL)
+            .setSmallIcon(R.drawable.status_wing).setContentTitle("BlueWing · "+state)
+            .setContentText(title).setContentIntent(open).setOnlyAlertOnce(true)
+            .setOngoing(true).setVisibility(Notification.VISIBILITY_PRIVATE).setCategory(Notification.CATEGORY_SERVICE)
+            .addAction(new Notification.Action.Builder(null,"断开",stop).build()).build());
+        changed();
+    }
 
-                @Override public int openProxyTun() throws Exception {
-                    if (activeProxy != proxy) throw new IllegalStateException("连接已取消");
-                    try (ParcelFileDescriptor tun = new Builder().setSession("BlueWing 公网代理")
-                            .setMtu(1400).addAddress("172.19.0.1", 30).addAddress("fdfe:dcba:9876::1", 126)
-                            .addRoute("0.0.0.0", 0).addRoute("::", 0).addDnsServer("172.19.0.2").establish()) {
-                        if (tun == null) throw new IllegalStateException("系统未建立 VPN 接口");
-                        if (activeProxy != proxy) throw new IllegalStateException("连接已取消");
-                        return tun.detachFd();
-                    }
-                }
-            });
-            main.post(() -> {
-                if (activeProxy == proxy) updateStatus("公网代理已启动");
-            });
-        } catch (Exception error) {
-            main.post(() -> {
-                if (activeProxy == proxy) {
-                    updateStatus("公网代理启动失败，请检查节点链接与系统授权");
-                    disconnect();
-                }
-            });
+    private void finish(Attempt run,String problem){
+        if(active!=run||destroyed)return;
+        active=null;pending=null;
+        if(run.cancelled&&VPN.equals(run.list)&&started!=0){
+            android.widget.Toast.makeText(this,"已断开「"+title+"」",android.widget.Toast.LENGTH_SHORT).show();
         }
+        failure=run.cancelled?"":problem;
+        phase=failure.isEmpty()?"未连接":"连接失败";
+        started=0;changed();
+        stopForeground(STOP_FOREGROUND_REMOVE);
+        stopSelfResult(lastStart);
     }
-
-    private void connect(Session session, Intent config, String password) {
-        try {
-            String routes = Mobile.normalizeRoutes(config.getStringExtra("routes"));
-            String suffixes = config.getStringExtra("suffixes");
-            String publicResolvers = "";
-            if (!suffixes.isEmpty()) {
-                publicResolvers = underlyingResolvers();
-                if (publicResolvers.isEmpty()) throw new IllegalStateException("当前网络没有可用的 DNS");
-            }
-            session.connect(config.getStringExtra("host"), config.getIntExtra("port", 443),
-                config.getStringExtra("hub"), config.getStringExtra("username"), password,
-                config.getStringExtra("ca"), this::protect);
-            Builder builder = new Builder().setSession("BlueWing 企业接入")
-                .setMtu(1400).addAddress(session.address(), 32)
-                .allowFamily(android.system.OsConstants.AF_INET6);
-            for (String route : routes.split("\\n")) {
-                String[] cidr = route.split("/");
-                builder.addRoute(cidr[0], Integer.parseInt(cidr[1]));
-            }
-            if (!suffixes.isEmpty()) {
-                String dns = Mobile.virtualDNSAddress();
-                builder.addDnsServer(dns).addRoute(dns, 32).addRoute(session.dns(), 32);
-            }
-            if (activeSession != session) return;
-            try (ParcelFileDescriptor tun = builder.establish()) {
-                if (tun == null) throw new IllegalStateException("系统未建立 VPN 接口");
-                if (activeSession != session) return;
-                main.post(() -> {
-                    if (activeSession == session) updateStatus("已连接 · 公司网段走 VPN");
-                });
-                session.forward(tun.detachFd(), suffixes, publicResolvers);
-            }
-        } catch (Exception error) {
-            main.post(() -> {
-                if (activeSession == session) updateStatus("连接已停止，请检查网关、证书和接入配置");
-            });
-        } finally {
-            session.close();
-            main.post(() -> {
-                if (activeSession == session) disconnect();
-            });
+    private void disconnect(){
+        Attempt run=active;
+        if(run==null||run.cancelled)return;
+        run.cancel();pending=null;render(run,"正在断开");
+    }
+    @Override public void onRevoke(){MAIN.post(this::disconnect);}
+    @Override public void onDestroy(){
+        destroyed=true;
+        if(active!=null){
+            active.cancel();active=null;
+            pending=null;phase="未连接";started=0;changed();
         }
-    }
-
-    private String underlyingResolvers() {
-        ConnectivityManager manager = getSystemService(ConnectivityManager.class);
-        LinkProperties properties = manager.getLinkProperties(manager.getActiveNetwork());
-        StringJoiner resolvers = new StringJoiner(" ");
-        if (properties != null) {
-            for (InetAddress address : properties.getDnsServers()) {
-                if (!address.isAnyLocalAddress() && !address.isLoopbackAddress()) {
-                    resolvers.add(address.getHostAddress());
-                }
-            }
-        }
-        return resolvers.toString();
-    }
-
-    @Override public void onRevoke() {
-        main.post(this::disconnect);
-    }
-
-    @Override public void onDestroy() {
-        destroyed = true;
-        disconnect();
         super.onDestroy();
     }
+    private String resolvers(){
+        ConnectivityManager manager=getSystemService(ConnectivityManager.class);
+        LinkProperties link=manager.getLinkProperties(manager.getActiveNetwork());
+        StringJoiner result=new StringJoiner(" ");
+        if(link!=null)for(InetAddress ip:link.getDnsServers())
+            if(!ip.isAnyLocalAddress()&&!ip.isLoopbackAddress())result.add(ip.getHostAddress());
+        return result.toString();
+    }
 
-    private void disconnect() {
-        if (closing) return;
-        Session session = activeSession;
-        activeSession = null;
-        Proxy proxy = activeProxy;
-        activeProxy = null;
-        Thread worker = connectionThread;
-        connectionThread = null;
-        if (worker == null) {
-            if (!destroyed) stopSelf();
-            return;
+    private final class Attempt implements Runnable,mobile.Platform,proxymobile.Platform {
+        final String list,key,trace;
+        final CountDownLatch stop=new CountDownLatch(1);
+        volatile boolean cancelled;
+        volatile Session session;
+        volatile Proxy proxy;
+        volatile Challenge challenge;
+        ScheduledFuture<?> meter;
+        long since;
+        JSONObject config;
+        Attempt(String list,String key){this.list=list;this.key=key;this.trace=(list.equals(VPN)?"企业":"代理")+" · "+id().substring(0,6);}
+        void log(String text){Journal.log(CompanyVpnService.this,trace,text);}
+        void status(String value){
+            MAIN.post(()->{if(!cancelled)render(this,value);});
         }
-        closing = true;
-        boolean showDisconnected = currentStatus.startsWith("正在") || currentStatus.startsWith("已连接")
-            || currentStatus.equals("公网代理已启动");
-        if (showDisconnected) updateStatus(DISCONNECTING);
-        new Thread(() -> {
-            if (session != null) session.close();
-            if (proxy != null) proxy.close();
-            try {
-                worker.join();
-            } catch (InterruptedException error) {
-                Thread.currentThread().interrupt();
-                return;
-            }
-            main.post(() -> {
-                if (showDisconnected) updateStatus("未连接");
-                if (!destroyed) {
-                    stopForeground(STOP_FOREGROUND_REMOVE);
-                    stopSelf();
+        void cancel(){
+            cancelled=true;
+            Challenge prompt=challenge;
+            if(prompt!=null)prompt.answer(null);
+            stop.countDown();
+            CLEANER.execute(this::close);
+        }
+        void close(){
+            Session s=session;if(s!=null)s.close();
+            Proxy p=proxy;if(p!=null)p.close();
+        }
+        void check()throws IOException{if(cancelled)throw new IOException("已取消连接");}
+        @Override public void run(){
+            String problem="";
+            since=SystemClock.elapsedRealtime();
+            try{
+                load(CompanyVpnService.this);
+                check();
+                config=find(list,key);
+                if(config==null)throw new IOException("该配置已删除，请重新选择");
+                String dns=resolvers();
+                log("开始 · "+str(config,"name")+" · "+str(config,list.equals(VPN)?"host":"server")+":"+config.getInt("port"));
+                if(list.equals(NODES)){
+                    proxy=Proxymobile.newProxy();check();
+                    proxy.start(Transfer.link(config,false),dns,this);check();
+                    report("ready","公网代理已启动 · IPv4 / IPv6");
+                    stop.await();
+                }else connectCompany(dns);
+            }catch(Exception|LinkageError e){
+                if(!cancelled){
+                    problem=Journal.describe(e);
+                    String secret=str(config,"password");
+                    if(!secret.isEmpty())problem=problem.replace(secret,"[密码]");
+                    Journal.error(CompanyVpnService.this,trace,problem);
                 }
+            }finally{
+                if(meter!=null)meter.cancel(false);
+                try{close();}finally{
+                    if(session!=null)Mobile.releaseBridge();
+                    log((cancelled?"已断开":"会话结束")+" · "+(SystemClock.elapsedRealtime()-since)+" ms");
+                    final String issue=problem;
+                    MAIN.post(()->finish(this,issue));
+                }
+            }
+        }
+        private String normalize(String user,String auto,boolean networks)throws Exception{
+            java.util.Set<String> values=new java.util.LinkedHashSet<>();
+            if(!user.isEmpty())values.addAll(java.util.Arrays.asList(user.split("\n")));
+            if(!auto.isEmpty())values.addAll(java.util.Arrays.asList(auto.split("\n")));
+            String joined=String.join("\n",values);
+            if(joined.trim().isEmpty())return "";
+            return networks?Mobile.normalizeRoutes(joined):Mobile.normalizeSuffixes(joined);
+        }
+        private void connectCompany(String dns)throws Exception{
+            session=Mobile.newSession();check();
+            status("正在认证");
+            session.connect(config.getString("protocol"),config.getString("host"),config.getInt("port"),
+                str(config,"domain"),config.getString("user"),config.getString("password"),str(config,"ca"),
+                config.optBoolean("radius"),current().optBoolean("http",true),this);
+            check();
+            boolean auto=config.optBoolean("auto",true);
+            String routes=normalize(str(config,"routes"),auto?session.gatewayRoutes():"",true);
+            String suffixes=normalize(str(config,"suffixes"),auto?session.gatewaySuffixes():"",false);
+            if(routes.isEmpty())throw new IOException("网关没有下发可用的私网网段。请编辑此接入，补充公司网段后重试。");
+            Builder builder=new Builder().setSession("BlueWing · "+str(config,"name"))
+                .setMtu(1400).addAddress(session.address(),32).allowFamily(OsConstants.AF_INET6);
+            for(String entry:routes.split("\n")){
+                String[] cidr=entry.split("/");
+                builder.addRoute(cidr[0],Integer.parseInt(cidr[1]));
+            }
+            if(!suffixes.isEmpty()){
+                if(dns.isEmpty())throw new IOException("当前网络未提供 DNS，无法分流查询");
+                String server=session.dns(),virtual=Mobile.virtualDNSAddress();
+                builder.addDnsServer(virtual).addRoute(virtual,32).addRoute(server,32);
+                log("企业 DNS · "+server+" · 公网 DNS · "+dns);
+            }
+            String details=routes+(suffixes.isEmpty()?"":"\n\n"+suffixes);
+            log("生效网段与域名\n"+details);
+            MAIN.post(()->{if(active==this&&!cancelled)resources=details;});
+            check();
+            try(ParcelFileDescriptor fd=builder.establish()){
+                if(fd==null)throw new IOException("未获得 Android VPN 授权");
+                check();
+                session.forward(fd.detachFd(),suffixes,dns);
+                if(!cancelled)throw new IOException("企业网关已关闭隧道");
+            }
+        }
+        @Override public int openProxyTun()throws Exception{
+            check();
+            Builder builder=new Builder().setSession("BlueWing · "+str(config,"name"))
+                .setMtu(1400).addAddress("172.19.0.1",30).addAddress("fdfe:dcba:9876::1",126)
+                .addRoute("0.0.0.0",0).addRoute("::",0).addDnsServer("172.19.0.2");
+            org.json.JSONArray bypass=current().optJSONArray("bypass");
+            if(bypass!=null)for(int i=0;i<bypass.length();i++){
+                try{builder.addDisallowedApplication(bypass.getString(i));}
+                catch(android.content.pm.PackageManager.NameNotFoundException ignored){log("已卸载 · "+bypass.getString(i));}
+            }
+            try(ParcelFileDescriptor fd=builder.establish()){
+                if(fd==null)throw new IOException("未获得 Android VPN 授权");
+                check();
+                return fd.detachFd();
+            }
+        }
+        @Override public boolean protect(int fd){return !cancelled&&CompanyVpnService.this.protect(fd);}
+        @Override public boolean protectProxySocket(int fd){return protect(fd);}
+        @Override public int owner(int proto,String local,int src,String remote,int dst){
+            if(Build.VERSION.SDK_INT<29||cancelled)return -1;
+            try{
+                return getSystemService(ConnectivityManager.class).getConnectionOwnerUid(proto,
+                    new InetSocketAddress(local,src),new InetSocketAddress(remote,dst));
+            }catch(RuntimeException unavailable){return -1;}
+        }
+        @Override public void report(String step,String message){
+            if(cancelled)return;
+            log(step+" · "+message);
+            if(step.equals("authenticated"))status("建立隧道");
+            if(step.equals("ready")){
+                Traffic samples=new Traffic(SystemClock.elapsedRealtime());
+                status("已连接");
+                meter=COUNTERS.scheduleWithFixedDelay(()->{
+                    if(cancelled)return;
+                    try{
+                        String counters=proxy!=null?proxy.stats():session.stats();
+                        Traffic.Frame next=samples.sample(SystemClock.elapsedRealtime(),counters);
+                        MAIN.post(()->{if(active==this&&!cancelled)traffic=next;});
+                    }catch(Exception e){log("流量统计 · "+Journal.describe(e));}
+                },1,1,TimeUnit.SECONDS);
+            }
+        }
+        @Override public String challenge(String type,String prompt,byte[] data)throws Exception{
+            check();
+            Challenge request=new Challenge(type,prompt,data);
+            challenge=request;
+            check();
+            log("需要验证 · "+type);
+            MAIN.post(()->{
+                if(active==this&&!cancelled&&challenge==request){pending=request;render(this,"等待验证");}
             });
-        }, "bluewing-disconnect").start();
-    }
-
-    private void updateStatus(String status) {
-        currentStatus = status;
-        Consumer<String> listener = statusListener;
-        if (listener != null) listener.accept(status);
-    }
-
-    private void showNotification(boolean publicProxy) {
-        NotificationManager manager = getSystemService(NotificationManager.class);
-        manager.createNotificationChannel(new NotificationChannel(
-            CHANNEL, "BlueWing VPN", NotificationManager.IMPORTANCE_LOW));
-        int pendingFlags = PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT;
-        PendingIntent open = PendingIntent.getActivity(this, 0,
-            new Intent(this, MainActivity.class), pendingFlags);
-        PendingIntent disconnect = PendingIntent.getService(this, 1,
-            new Intent(this, CompanyVpnService.class).setAction(DISCONNECT), pendingFlags);
-        startForeground(NOTIFICATION_ID, new Notification.Builder(this, CHANNEL)
-            .setSmallIcon(android.R.drawable.ic_lock_lock)
-            .setContentTitle(publicProxy ? "BlueWing 公网代理" : "BlueWing 企业接入")
-            .setContentText(publicProxy ? "公网流量通过代理节点" : "公司网段通过 VPN 接入")
-            .setContentIntent(open)
-            .addAction(new Notification.Action.Builder(null, "断开", disconnect).build())
-            .setOngoing(true).build());
+            try{return request.await();}
+            finally{
+                challenge=null;
+                MAIN.post(()->{
+                    if(active==this&&pending==request){pending=null;if(!cancelled)render(this,"正在认证");}
+                });
+            }
+        }
+        @Override public void recordHTTP(String payload){
+            if(!cancelled)Journal.http(CompanyVpnService.this,trace,payload);
+        }
     }
 }

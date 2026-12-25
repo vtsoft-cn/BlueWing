@@ -2,32 +2,52 @@ package mobile
 
 import (
 	"context"
-	"crypto/tls"
 	"crypto/x509"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/netip"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 
+	"github.com/mythologyli/zju-connect/client"
+	"github.com/mythologyli/zju-connect/client/atrust"
+	"github.com/mythologyli/zju-connect/client/atrust/auth"
+	easy "github.com/mythologyli/zju-connect/client/easyconnect"
 	"github.com/mythologyli/zju-connect/client/softether"
+	bridge "github.com/mythologyli/zju-connect/internal/bluewing"
+	"github.com/mythologyli/zju-connect/mobile/traffic"
 )
 
-// SocketProtector keeps the VPN server connection outside the Android tunnel.
-type SocketProtector interface {
+type Platform interface {
 	Protect(fd int32) bool
+	Owner(protocol int32, local string, localPort int32, remote string, remotePort int32) int32
+	Challenge(kind, title string, image []byte) (string, error)
+	RecordHTTP(payload string)
+	Report(step, message string)
 }
 
-// Session owns one provider connection and its Android packet interface.
+type protectedDialer struct{ *net.Dialer }
+
+func (protectedDialer) ExcludeIP(net.IP) {}
+
 type Session struct {
 	ctx           context.Context
 	cancel        context.CancelFunc
 	mu            sync.Mutex
-	client        *softether.Client
+	client        client.Client
+	closeClient   func()
 	protectedDial dnsDial
+	meter         *traffic.Meter
+	platform      Platform
+	once          sync.Once
+	tunnel        io.ReadWriteCloser
 }
 
 func NewSession() *Session {
@@ -35,47 +55,151 @@ func NewSession() *Session {
 	return &Session{ctx: ctx, cancel: cancel}
 }
 
-func (s *Session) Connect(host string, port int, hub, user, password, caPEM string, protector SocketProtector) error {
-	if protector == nil || port < 1 || port > 65535 {
-		return errors.New("a socket protector and valid gateway port are required")
+// Android allows one BlueWing TUN. Its service serializes shutdown and
+// connection setup so that the authentication bridge belongs to one attempt.
+func (s *Session) Connect(protocol, host string, port int, domain, user, password, caPEM string, radius, full bool, platform Platform) error {
+	if platform == nil || port < 1 || port > 65535 || host == "" || user == "" {
+		return errors.New("a valid VPN profile is required")
 	}
-	tlsConfig := &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12}
-	if caPEM != "" {
-		roots := x509.NewCertPool()
-		if !roots.AppendCertsFromPEM([]byte(caPEM)) {
-			return errors.New("invalid gateway CA certificate")
-		}
-		tlsConfig.RootCAs = roots
+	if caPEM != "" && !x509.NewCertPool().AppendCertsFromPEM([]byte(caPEM)) {
+		return errors.New("invalid gateway CA certificate")
 	}
-	dialer := &net.Dialer{Control: func(_, _ string, raw syscall.RawConn) error {
+	dialer := protectedDialer{&net.Dialer{Timeout: 20 * time.Second, KeepAlive: 30 * time.Second, Control: func(_, _ string, raw syscall.RawConn) error {
 		var protected bool
-		if err := raw.Control(func(fd uintptr) { protected = protector.Protect(int32(fd)) }); err != nil {
+		if err := raw.Control(func(fd uintptr) { protected = platform.Protect(int32(fd)) }); err != nil {
 			return err
 		}
 		if !protected {
 			return errors.New("Android refused to protect the VPN gateway socket")
 		}
 		return nil
-	}}
-	provider := softether.NewClient(softether.Config{
-		Server: host, Port: port, Hub: hub, Username: user, Password: password,
-		TLS: tlsConfig, DialContext: dialer.DialContext, MaxConnections: 1,
-	})
+	}}}
 	s.mu.Lock()
 	if s.client != nil || s.ctx.Err() != nil {
 		s.mu.Unlock()
 		return errors.New("VPN session already started or closed")
 	}
-	s.client = provider
 	s.protectedDial = dialer.DialContext
+	s.meter = traffic.New(platform.Owner)
+	s.platform = platform
+	bridge.Configure(s.ctx, bridge.Policy{CAPEM: caPEM}, func(kind, title string, image []byte) (string, error) {
+		if s.ctx.Err() != nil {
+			return "", s.ctx.Err()
+		}
+		if len(image) > 1024*1024 {
+			return "", errors.New("challenge image too large")
+		}
+		return platform.Challenge(kind, title, image)
+	})
+	bridge.SetDiagnostics(func(data map[string]any) {
+		if s.ctx.Err() != nil {
+			return
+		}
+		if exchange, ok := data["exchange"]; ok && full {
+			b, err := json.Marshal(exchange)
+			if err == nil && len(b) <= 64<<20 {
+				platform.RecordHTTP(string(b))
+			}
+		}
+		platform.Report("HTTP", fmt.Sprintf("%v %v · %v · %v ms", data["method"], data["stage"], data["status"], data["durationMs"]))
+	}, full)
+	var setup func() error
+	switch protocol {
+	case "softether":
+		method := softether.AuthPassword
+		if radius {
+			method = softether.AuthPlainPassword
+		}
+		sc := softether.NewClient(softether.Config{Server: host, Port: port, Hub: domain, Username: user, Password: password,
+			AuthType: method, TLS: bridge.TLS(host), DialContext: dialer.DialContext, MaxConnections: 1})
+		s.client = sc
+		s.closeClient = sc.Close
+		setup = func() error { return sc.Setup(s.ctx) }
+	case "easyconnect":
+		ec := easy.NewClient(easy.Options{Server: net.JoinHostPort(host, strconv.Itoa(port)),
+			Auth: easy.AuthOptions{Username: user, Password: password}, UnderlayDialer: dialer,
+			Resources: easy.ResourceOptions{Fetch: true, IncludeDomains: true, Report: func(r easy.ResourceReport) {
+				data, _ := json.Marshal(r)
+				platform.Report("resources", string(data))
+			}},
+		})
+		s.client = ec
+		s.closeClient = ec.Close
+		setup = ec.Setup
+	case "atrust":
+		ac := atrust.NewClient(atrust.ClientOptions{UnderlayDialer: dialer})
+		s.client = ac
+		s.closeClient = ac.Close
+		setup = func() error {
+			_, err := ac.Setup(atrust.SetupOptions{ServerAddress: host, ServerPort: port,
+				LoginMethod:              auth.PasswordLogin{Username: user, Password: password, Domain: domain},
+				BestNodesRefreshInterval: time.Minute})
+			return err
+		}
+	default:
+		s.mu.Unlock()
+		return errors.New("unsupported company protocol")
+	}
 	s.mu.Unlock()
-	if err := provider.Setup(s.ctx); err != nil {
+	if err := setup(); err != nil {
 		s.Close()
+		return err
+	}
+	if s.ctx.Err() != nil {
+		return s.ctx.Err()
+	}
+	platform.Report("authenticated", "网关认证通过，准备数据隧道")
+	tunnel, err := s.client.NewL3Conn()
+	if err != nil {
+		s.Close()
+		return fmt.Errorf("L3 tunnel: %w", err)
+	}
+	s.mu.Lock()
+	s.tunnel = tunnel
+	s.mu.Unlock()
+	if err = s.ctx.Err(); err != nil {
+		_ = tunnel.Close()
 		return err
 	}
 	return nil
 }
 
+func (s *Session) Stats() string {
+	s.mu.Lock()
+	m := s.meter
+	s.mu.Unlock()
+	if m == nil {
+		return "{}"
+	}
+	return m.Snapshot()
+}
+
+func (s *Session) GatewayRoutes() string {
+	set, err := s.client.IPSet()
+	if err != nil || set == nil {
+		return ""
+	}
+	var prefixes []string
+	for _, p := range set.Prefixes() {
+		prefixes = append(prefixes, p.String())
+	}
+	return gatewayRoutes(prefixes)
+}
+
+func (s *Session) GatewaySuffixes() string {
+	domains, err := s.client.DomainResources()
+	if err != nil {
+		return ""
+	}
+	var names []string
+	for k := range domains {
+		suffix := strings.TrimPrefix(strings.TrimPrefix(k, "*."), ".")
+		if _, e := parseDNSSuffixes(suffix); e == nil && strings.Contains(suffix, ".") {
+			names = append(names, suffix)
+		}
+	}
+	return strings.Join(names, "\n")
+}
 func (s *Session) Address() (string, error) {
 	address, err := s.client.IP()
 	if err != nil {
@@ -112,9 +236,9 @@ func (s *Session) Forward(fd int32, companySuffixes, publicServers string) error
 	defer s.Close()
 	stop := context.AfterFunc(s.ctx, func() { _ = tun.Close() })
 	defer stop()
-	tunnel, err := s.client.NewL3Conn()
-	if err != nil {
-		return err
+	tunnel := s.tunnel
+	if tunnel == nil {
+		return errors.New("missing L3 connection")
 	}
 	suffixes, err := parseDNSSuffixes(companySuffixes)
 	if err != nil {
@@ -165,6 +289,7 @@ func (s *Session) Forward(fd int32, companySuffixes, publicServers string) error
 				return
 			}
 			if n > 0 {
+				s.meter.CountPacket(buffer[:n], fromAndroid)
 				if fromAndroid && localDNS != nil && n >= 20 && buffer[0]>>4 == 4 &&
 					[4]byte(buffer[16:20]) == virtualAddress {
 					localDNS.inject(buffer[:n])
@@ -182,6 +307,7 @@ func (s *Session) Forward(fd int32, companySuffixes, publicServers string) error
 			}
 		}
 	}
+	s.platform.Report("ready", "数据隧道和路由已就绪")
 	go copyPackets(tunnel, tun, true)
 	go copyPackets(tun, tunnel, false)
 	err = <-done
@@ -195,9 +321,22 @@ func (s *Session) Forward(fd int32, companySuffixes, publicServers string) error
 
 func (s *Session) Close() {
 	s.cancel()
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.client != nil {
-		s.client.Close()
-	}
+	s.once.Do(func() {
+		s.mu.Lock()
+		done := s.closeClient
+		tunnel := s.tunnel
+		s.mu.Unlock()
+		if tunnel != nil {
+			_ = tunnel.Close()
+		}
+		if done != nil {
+			done()
+		}
+	})
+}
+
+// Release callbacks after the worker has exited; the service never overlaps sessions.
+func ReleaseBridge() {
+	bridge.SetDiagnostics(nil, false)
+	bridge.Configure(context.Background(), bridge.Policy{}, nil)
 }

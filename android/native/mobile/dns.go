@@ -24,20 +24,24 @@ type splitDNS struct {
 
 func parseDNSSuffixes(input string) ([]string, error) {
 	var suffixes []string
+	seen := make(map[string]bool)
 	for _, field := range strings.FieldsFunc(input, func(r rune) bool {
 		return r == ',' || r == '\n' || r == '\r'
 	}) {
-		name := dns.Fqdn(strings.ToLower(strings.TrimSpace(field)))
-		if _, valid := dns.IsDomainName(name); !valid || name == "." || strings.ContainsAny(name, "\\* \t") {
+		name := dns.Fqdn(strings.TrimPrefix(strings.ToLower(strings.TrimSpace(field)), "*."))
+		if _, valid := dns.IsDomainName(name); !valid || name == "." || strings.ContainsAny(name, "\\* \t/:@#?[]") || strings.Contains(name, "..") {
 			return nil, fmt.Errorf("invalid company DNS suffix %q", field)
 		}
 		if _, err := netip.ParseAddr(strings.TrimSuffix(name, ".")); err == nil {
 			return nil, fmt.Errorf("company DNS suffix must be a domain, got %q", field)
 		}
-		suffixes = append(suffixes, name)
+		if !seen[name] {
+			seen[name] = true
+			suffixes = append(suffixes, name)
+		}
 	}
-	if len(suffixes) > 128 {
-		return nil, errors.New("at most 128 company DNS suffixes are supported")
+	if len(suffixes) > 2048 {
+		return nil, errors.New("at most 2048 company DNS suffixes are supported")
 	}
 	return suffixes, nil
 }

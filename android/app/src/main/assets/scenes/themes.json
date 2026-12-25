@@ -1,0 +1,1238 @@
+[
+  {
+    "id": "letter",
+    "name": "夏日来信",
+    "mode": "light",
+    "light": "#2556b6",
+    "dark": "#92c4ff",
+    "motion": "云层、飞扬的发丝与耳机灯环",
+    "paper": "#f0f6ff",
+    "night": "#11162c",
+    "panel": "#1a243f",
+    "edge": "#90acea",
+    "altLight": "#b44325",
+    "altDark": "#ffae84",
+    "radius": 20,
+    "control": 14,
+    "button": {
+      "title": "声环",
+      "motion": "声环呼吸与信号传递",
+      "frame": "M40 4 C59.88 4 76 20.12 76 40 C76 59.88 59.88 76 40 76 C20.12 76 4 59.88 4 40 C4 20.12 20.12 4 40 4 Z",
+      "icon": "M16 2 L16 15 M9 6 C5 8 3 12 3 17 C3 24 9 30 16 30 C23 30 29 24 29 17 C29 12 27 8 23 6",
+      "detail": "M9 17 L9 19 M12.5 16 L12.5 21 M16 19 L16 24 M19.5 16 L19.5 21 M23 17 L23 19",
+      "day": "#57ecff",
+      "night": "#6ffff2"
+    },
+    "effect": "顺风摆动",
+    "icons": "soft",
+    "mount": {
+      "x": 306.71999999999997,
+      "scale": 1.0485436893203883
+    },
+    "day": {
+      "accent": "#2556b6",
+      "base": "#f0f6ff",
+      "surface": "#ffffff",
+      "tint": "#ebeff8",
+      "secondary": "#b44325",
+      "ink": "#102039",
+      "muted": "#546074",
+      "border": "#dbe4f8",
+      "radius": 20,
+      "control": 14,
+      "thickness": 1,
+      "shadow": 30,
+      "icon": "#2556b6",
+      "highlight": "#974742",
+      "positive": "#076a5c",
+      "warning": "#98410c",
+      "onAccent": "#ffffff",
+      "states": [
+        {
+          "ring": "#b3bed3",
+          "face": "#111d37",
+          "glyph": "#e1e5ed"
+        },
+        {
+          "ring": "#ffd278",
+          "face": "#352841",
+          "glyph": "#ffedc9"
+        },
+        {
+          "ring": "#57ecff",
+          "face": "#073568",
+          "glyph": "#bcf7ff"
+        }
+      ]
+    },
+    "nightMode": {
+      "accent": "#92c4ff",
+      "base": "#11162c",
+      "surface": "#1a243f",
+      "tint": "#283655",
+      "secondary": "#ffae84",
+      "ink": "#f4f9ff",
+      "muted": "#b3bbc9",
+      "border": "#425279",
+      "radius": 20,
+      "control": 14,
+      "thickness": 1,
+      "shadow": 30,
+      "icon": "#92c4ff",
+      "highlight": "#e9b29d",
+      "positive": "#63edc4",
+      "warning": "#ffbb6b",
+      "onAccent": "#071322",
+      "states": [
+        {
+          "ring": "#b3bed3",
+          "face": "#111d37",
+          "glyph": "#e1e5ed"
+        },
+        {
+          "ring": "#ffd278",
+          "face": "#352841",
+          "glyph": "#ffedc9"
+        },
+        {
+          "ring": "#6ffff2",
+          "face": "#073568",
+          "glyph": "#c5fffa"
+        }
+      ]
+    }
+  },
+  {
+    "id": "alpine",
+    "name": "雪山晴空",
+    "mode": "light",
+    "light": "#165edb",
+    "dark": "#88c4ff",
+    "motion": "雪峰、缆车与飞鸟",
+    "paper": "#f0f6ff",
+    "night": "#091627",
+    "panel": "#12263c",
+    "edge": "#83a4db",
+    "altLight": "#764bcc",
+    "altDark": "#b3a3ff",
+    "radius": 18,
+    "control": 10,
+    "button": {
+      "title": "雪峰",
+      "motion": "雪线浮动",
+      "frame": "M40 7 C66 7 73 14 73 40 C73 66 66 73 40 73 C14 73 7 66 7 40 C7 14 14 7 40 7 Z",
+      "icon": "M2.5 24 L13 5 L24 24 Z M8.5 13 L12 15 L15 12 L18 14 M19 15 L22 10 L30 24 L24 24",
+      "detail": "M22 5 L25 5 M23.5 3.5 L23.5 6.5",
+      "day": "#2469e5",
+      "night": "#8ddbff"
+    },
+    "effect": "轻盈上浮",
+    "icons": "soft",
+    "mount": {
+      "x": 324,
+      "scale": 1.0485436893203883
+    },
+    "day": {
+      "accent": "#165edb",
+      "base": "#f0f6ff",
+      "surface": "#ffffff",
+      "tint": "#eaf0fc",
+      "secondary": "#764bcc",
+      "ink": "#0e213d",
+      "muted": "#526178",
+      "border": "#d7e2f3",
+      "radius": 18,
+      "control": 10,
+      "thickness": 1,
+      "shadow": 30,
+      "icon": "#165edb",
+      "highlight": "#634fcf",
+      "positive": "#046b62",
+      "warning": "#904223",
+      "onAccent": "#ffffff",
+      "states": [
+        {
+          "ring": "#a6b5c1",
+          "face": "#0c304f",
+          "glyph": "#a6b5c1"
+        },
+        {
+          "ring": "#ffcf73",
+          "face": "#143856",
+          "glyph": "#ffcf73"
+        },
+        {
+          "ring": "#daf7ff",
+          "face": "#1e415e",
+          "glyph": "#daf7ff"
+        }
+      ]
+    },
+    "nightMode": {
+      "accent": "#88c4ff",
+      "base": "#091627",
+      "surface": "#12263c",
+      "tint": "#203852",
+      "secondary": "#ffbc72",
+      "ink": "#f4f9ff",
+      "muted": "#b0bbc8",
+      "border": "#385172",
+      "radius": 18,
+      "control": 10,
+      "thickness": 1,
+      "shadow": 30,
+      "icon": "#88c4ff",
+      "highlight": "#e7be8e",
+      "positive": "#61edc4",
+      "warning": "#ffbd69",
+      "onAccent": "#071322",
+      "states": [
+        {
+          "ring": "#a6b5c1",
+          "face": "#0c304f",
+          "glyph": "#a6b5c1"
+        },
+        {
+          "ring": "#ffcf73",
+          "face": "#143856",
+          "glyph": "#ffcf73"
+        },
+        {
+          "ring": "#daf7ff",
+          "face": "#1e415e",
+          "glyph": "#daf7ff"
+        }
+      ]
+    }
+  },
+  {
+    "id": "aero",
+    "name": "晴空航线",
+    "mode": "light",
+    "light": "#1762bb",
+    "dark": "#80c9ff",
+    "motion": "客机巡航与流云",
+    "paper": "#edf5fb",
+    "night": "#0c1728",
+    "panel": "#15293c",
+    "edge": "#80afd7",
+    "altLight": "#bc501b",
+    "altDark": "#ffbd77",
+    "radius": 17,
+    "control": 11,
+    "button": {
+      "title": "纸飞机",
+      "motion": "乘风爬升",
+      "frame": "M11 20 Q12 13 19 11 L60 7 Q72 6 73 20 L69 59 Q68 69 59 70 L18 73 Q7 73 7 59 Z",
+      "icon": "M3 13 L29 3 L19 29 L13 18 Z M13 18 L29 3",
+      "detail": "M5 21 L2 24 M11 25 L7 29",
+      "day": "#1062c8",
+      "night": "#9bd4ff"
+    },
+    "effect": "飞行轨迹",
+    "icons": "duo",
+    "mount": {
+      "x": 298.08000000000004,
+      "scale": 1.0485436893203883
+    },
+    "day": {
+      "accent": "#1762bb",
+      "base": "#edf5fb",
+      "surface": "#ffffff",
+      "tint": "#eaf1f9",
+      "secondary": "#b34c1a",
+      "ink": "#0e213a",
+      "muted": "#526175",
+      "border": "#d6e5f2",
+      "radius": 17,
+      "control": 11,
+      "thickness": 1,
+      "shadow": 30,
+      "icon": "#1762bb",
+      "highlight": "#94503a",
+      "positive": "#046c5d",
+      "warning": "#98430b",
+      "onAccent": "#ffffff",
+      "states": [
+        {
+          "ring": "#555f72",
+          "face": "#fff1c4",
+          "glyph": "#555f72"
+        },
+        {
+          "ring": "#974609",
+          "face": "#f6ebc3",
+          "glyph": "#974609"
+        },
+        {
+          "ring": "#1852a2",
+          "face": "#ebe3c1",
+          "glyph": "#1852a2"
+        }
+      ]
+    },
+    "nightMode": {
+      "accent": "#80c9ff",
+      "base": "#0c1728",
+      "surface": "#15293c",
+      "tint": "#213b52",
+      "secondary": "#ffbd77",
+      "ink": "#f3f9ff",
+      "muted": "#b0bcc8",
+      "border": "#395771",
+      "radius": 17,
+      "control": 11,
+      "thickness": 1,
+      "shadow": 30,
+      "icon": "#80c9ff",
+      "highlight": "#e6bf92",
+      "positive": "#60eec4",
+      "warning": "#ffbd69",
+      "onAccent": "#071322",
+      "states": [
+        {
+          "ring": "#555f72",
+          "face": "#fff1c4",
+          "glyph": "#555f72"
+        },
+        {
+          "ring": "#974609",
+          "face": "#f6ebc3",
+          "glyph": "#974609"
+        },
+        {
+          "ring": "#1852a2",
+          "face": "#ebe3c1",
+          "glyph": "#1852a2"
+        }
+      ]
+    }
+  },
+  {
+    "id": "paper",
+    "name": "纸墨竹庭",
+    "mode": "light",
+    "light": "#9b3323",
+    "dark": "#ffb39d",
+    "motion": "丹顶鹤与风中竹影",
+    "paper": "#f1eadc",
+    "night": "#211e19",
+    "panel": "#302c24",
+    "edge": "#91775b",
+    "altLight": "#126058",
+    "altDark": "#90d6b4",
+    "radius": 5,
+    "control": 4,
+    "button": {
+      "title": "鹤羽",
+      "motion": "展翅",
+      "frame": "M40 6 C59 6 74 21 74 40 C74 59 59 74 40 74 C21 74 6 59 6 40 C6 21 21 6 40 6 Z",
+      "icon": "M3 29 L22 10 M8 24 Q3 16 14 9 Q20 5 29 3 Q27 12 23 18 L15 20 L20 22 Q14 27 8 24 Z",
+      "detail": "M8 19 L15 17 M16 10 L16 15",
+      "day": "#a23425",
+      "night": "#ffc3a3"
+    },
+    "effect": "行笔",
+    "icons": "line",
+    "mount": {
+      "x": 302.40000000000003,
+      "scale": 1.0485436893203883
+    },
+    "day": {
+      "accent": "#9b3323",
+      "base": "#f1eadc",
+      "surface": "#fcf8ee",
+      "tint": "#f3e6db",
+      "secondary": "#126058",
+      "ink": "#1d1c29",
+      "muted": "#5f5b60",
+      "border": "#bead99",
+      "radius": 5,
+      "control": 4,
+      "thickness": 1,
+      "shadow": 0,
+      "icon": "#9b3323",
+      "highlight": "#2d574d",
+      "positive": "#1c6341",
+      "warning": "#824513",
+      "onAccent": "#ffffff",
+      "states": [
+        {
+          "ring": "#b8c4cd",
+          "face": "#912a17",
+          "glyph": "#b8c4cd"
+        },
+        {
+          "ring": "#ffcf73",
+          "face": "#95321e",
+          "glyph": "#ffcf73"
+        },
+        {
+          "ring": "#fff3ce",
+          "face": "#9a3b27",
+          "glyph": "#fff3ce"
+        }
+      ]
+    },
+    "nightMode": {
+      "accent": "#ffb39d",
+      "base": "#211e19",
+      "surface": "#302c24",
+      "tint": "#483c32",
+      "secondary": "#90d6b4",
+      "ink": "#faf8fa",
+      "muted": "#c1bcba",
+      "border": "#685844",
+      "radius": 5,
+      "control": 4,
+      "thickness": 1,
+      "shadow": 0,
+      "icon": "#ffb39d",
+      "highlight": "#a6cfaf",
+      "positive": "#77eab2",
+      "warning": "#efc172",
+      "onAccent": "#071322",
+      "states": [
+        {
+          "ring": "#b8c4cd",
+          "face": "#912a17",
+          "glyph": "#b8c4cd"
+        },
+        {
+          "ring": "#ffcf73",
+          "face": "#95321e",
+          "glyph": "#ffcf73"
+        },
+        {
+          "ring": "#fff3ce",
+          "face": "#9a3b27",
+          "glyph": "#fff3ce"
+        }
+      ]
+    }
+  },
+  {
+    "id": "matrix",
+    "name": "光核矩阵",
+    "mode": "dark",
+    "light": "#085fba",
+    "dark": "#4edfff",
+    "motion": "悬浮光核与数据流",
+    "paper": "#f1f6ff",
+    "night": "#050b1b",
+    "panel": "#0c182f",
+    "edge": "#407ec8",
+    "altLight": "#7349ca",
+    "altDark": "#b69aff",
+    "radius": 11,
+    "control": 7,
+    "button": {
+      "title": "棱核",
+      "motion": "棱边依次点亮",
+      "frame": "M36 4 Q40 2 44 4 L69 18 Q73 20 73 25 L73 55 Q73 60 69 62 L44 76 Q40 78 36 76 L11 62 Q7 60 7 55 L7 25 Q7 20 11 18 Z",
+      "icon": "M16 2 L28 9 L28 23 L16 30 L4 23 L4 9 Z M4 9 L16 16 L28 9 M16 16 L16 30",
+      "detail": "M10 6 L22 13 M22 6 L10 13",
+      "day": "#055fd7",
+      "night": "#3be5ff"
+    },
+    "effect": "光线扫描",
+    "icons": "square",
+    "mount": {
+      "x": 309.41999999999996,
+      "scale": 1.0485436893203883
+    },
+    "day": {
+      "accent": "#085fba",
+      "base": "#f1f6ff",
+      "surface": "#ffffff",
+      "tint": "#e8f0f9",
+      "secondary": "#7349ca",
+      "ink": "#0c213a",
+      "muted": "#506175",
+      "border": "#c2d6ed",
+      "radius": 11,
+      "control": 7,
+      "thickness": 1,
+      "shadow": 30,
+      "icon": "#085fba",
+      "highlight": "#5e4dc7",
+      "positive": "#016b5d",
+      "warning": "#8f4223",
+      "onAccent": "#ffffff",
+      "states": [
+        {
+          "ring": "#a6b5c1",
+          "face": "#0b1c39",
+          "glyph": "#a6b5c1"
+        },
+        {
+          "ring": "#ffcf73",
+          "face": "#0e2441",
+          "glyph": "#ffcf73"
+        },
+        {
+          "ring": "#59efff",
+          "face": "#122e4a",
+          "glyph": "#59efff"
+        }
+      ]
+    },
+    "nightMode": {
+      "accent": "#4edfff",
+      "base": "#050b1b",
+      "surface": "#0c182f",
+      "tint": "#142f47",
+      "secondary": "#b69aff",
+      "ink": "#f1faff",
+      "muted": "#aab9c4",
+      "border": "#1e3b63",
+      "radius": 11,
+      "control": 7,
+      "thickness": 1,
+      "shadow": 30,
+      "icon": "#4edfff",
+      "highlight": "#a1a8ff",
+      "positive": "#57f2c4",
+      "warning": "#f5b87c",
+      "onAccent": "#071322",
+      "states": [
+        {
+          "ring": "#a6b5c1",
+          "face": "#0b1c39",
+          "glyph": "#a6b5c1"
+        },
+        {
+          "ring": "#ffcf73",
+          "face": "#0e2441",
+          "glyph": "#ffcf73"
+        },
+        {
+          "ring": "#59efff",
+          "face": "#122e4a",
+          "glyph": "#59efff"
+        }
+      ]
+    }
+  },
+  {
+    "id": "orbit",
+    "name": "星际轨道",
+    "mode": "dark",
+    "light": "#066e72",
+    "dark": "#55e4d2",
+    "motion": "地球自转",
+    "paper": "#f2f8fc",
+    "night": "#071425",
+    "panel": "#102436",
+    "edge": "#518eac",
+    "altLight": "#7655cc",
+    "altDark": "#a9afff",
+    "radius": 16,
+    "control": 9,
+    "button": {
+      "title": "星轨",
+      "motion": "卫星环绕",
+      "frame": "M40 8 C57.7 8 72 22.3 72 40 C72 57.7 57.7 72 40 72 C22.3 72 8 57.7 8 40 C8 22.3 22.3 8 40 8 Z",
+      "icon": "M28 16 C28 22.6 22.6 28 16 28 C9.4 28 4 22.6 4 16 C4 9.4 9.4 4 16 4 C22.6 4 28 9.4 28 16 Z",
+      "detail": "M4 14 C-6 23 4 25 17 19 C30 13 36 3 25 6",
+      "day": "#007c7c",
+      "night": "#49f8db"
+    },
+    "effect": "环绕",
+    "icons": "duo",
+    "mount": {
+      "x": 302.40000000000003,
+      "scale": 1.0485436893203883
+    },
+    "day": {
+      "accent": "#066e72",
+      "base": "#f2f8fc",
+      "surface": "#ffffff",
+      "tint": "#e8f2f2",
+      "secondary": "#7655cc",
+      "ink": "#0c2232",
+      "muted": "#50626e",
+      "border": "#c7dbe4",
+      "radius": 16,
+      "control": 9,
+      "thickness": 1,
+      "shadow": 30,
+      "icon": "#066e72",
+      "highlight": "#605aba",
+      "positive": "#016e50",
+      "warning": "#904423",
+      "onAccent": "#ffffff",
+      "states": [
+        {
+          "ring": "#a6b5c1",
+          "face": "#052c38",
+          "glyph": "#a6b5c1"
+        },
+        {
+          "ring": "#ffcf73",
+          "face": "#09343f",
+          "glyph": "#ffcf73"
+        },
+        {
+          "ring": "#62ffec",
+          "face": "#0d3e47",
+          "glyph": "#62ffec"
+        }
+      ]
+    },
+    "nightMode": {
+      "accent": "#55e4d2",
+      "base": "#071425",
+      "surface": "#102436",
+      "tint": "#183a48",
+      "secondary": "#a9afff",
+      "ink": "#f1fbfd",
+      "muted": "#acbdc3",
+      "border": "#26485e",
+      "radius": 16,
+      "control": 9,
+      "thickness": 1,
+      "shadow": 30,
+      "icon": "#55e4d2",
+      "highlight": "#98baf6",
+      "positive": "#58f3bc",
+      "warning": "#f3bb7c",
+      "onAccent": "#071322",
+      "states": [
+        {
+          "ring": "#a6b5c1",
+          "face": "#052c38",
+          "glyph": "#a6b5c1"
+        },
+        {
+          "ring": "#ffcf73",
+          "face": "#09343f",
+          "glyph": "#ffcf73"
+        },
+        {
+          "ring": "#62ffec",
+          "face": "#0d3e47",
+          "glyph": "#62ffec"
+        }
+      ]
+    }
+  },
+  {
+    "id": "warp",
+    "name": "光轨跃迁",
+    "mode": "dark",
+    "light": "#6037ce",
+    "dark": "#bfabff",
+    "motion": "光门、纵深隧道与双向光流",
+    "paper": "#f1f2ff",
+    "night": "#0b0b1c",
+    "panel": "#16152d",
+    "edge": "#6b619b",
+    "altLight": "#006b8d",
+    "altDark": "#68e5ff",
+    "radius": 17,
+    "control": 11,
+    "button": {
+      "title": "跃迁",
+      "motion": "双箭加速",
+      "frame": "M22 7 L58 7 Q69 7 72 18 L75 35 Q76 40 73 47 L65 65 Q62 73 53 73 L27 73 Q18 73 15 65 L7 47 Q4 40 5 35 L8 18 Q11 7 22 7 Z",
+      "icon": "M6 6 L16 16 L6 26",
+      "detail": "M16 6 L26 16 L16 26",
+      "day": "#6536d8",
+      "night": "#c8b0ff"
+    },
+    "effect": "光速掠过",
+    "icons": "duo",
+    "mount": {
+      "x": 302.40000000000003,
+      "scale": 1.0485436893203883
+    },
+    "day": {
+      "accent": "#6037ce",
+      "base": "#f1f2ff",
+      "surface": "#ffffff",
+      "tint": "#f0edfa",
+      "secondary": "#006b8d",
+      "ink": "#161c3c",
+      "muted": "#5a5d77",
+      "border": "#d0ccdf",
+      "radius": 17,
+      "control": 11,
+      "thickness": 1,
+      "shadow": 30,
+      "icon": "#6037ce",
+      "highlight": "#13619a",
+      "positive": "#116460",
+      "warning": "#7f471b",
+      "onAccent": "#ffffff",
+      "states": [
+        {
+          "ring": "#555f72",
+          "face": "#f7f1ff",
+          "glyph": "#555f72"
+        },
+        {
+          "ring": "#974609",
+          "face": "#f1eafd",
+          "glyph": "#974609"
+        },
+        {
+          "ring": "#6536d8",
+          "face": "#ebe1fc",
+          "glyph": "#6536d8"
+        }
+      ]
+    },
+    "nightMode": {
+      "accent": "#bfabff",
+      "base": "#0b0b1c",
+      "surface": "#16152d",
+      "tint": "#292645",
+      "secondary": "#68e5ff",
+      "ink": "#f7f8ff",
+      "muted": "#b5b5c3",
+      "border": "#332f52",
+      "radius": 17,
+      "control": 11,
+      "thickness": 1,
+      "shadow": 30,
+      "icon": "#bfabff",
+      "highlight": "#79d9ff",
+      "positive": "#6be9c4",
+      "warning": "#eac37c",
+      "onAccent": "#071322",
+      "states": [
+        {
+          "ring": "#a6b5c1",
+          "face": "#221241",
+          "glyph": "#a6b5c1"
+        },
+        {
+          "ring": "#ffcf73",
+          "face": "#291849",
+          "glyph": "#ffcf73"
+        },
+        {
+          "ring": "#c8b0ff",
+          "face": "#301f51",
+          "glyph": "#c8b0ff"
+        }
+      ]
+    }
+  },
+  {
+    "id": "abyss",
+    "name": "深海鲸影",
+    "mode": "dark",
+    "light": "#04657b",
+    "dark": "#62e0e9",
+    "motion": "鲸尾摆动与水面光束",
+    "paper": "#e6f4f6",
+    "night": "#051420",
+    "panel": "#0c2535",
+    "edge": "#36859a",
+    "altLight": "#5644ad",
+    "altDark": "#beadff",
+    "radius": 20,
+    "control": 14,
+    "button": {
+      "title": "鲸尾",
+      "motion": "潮汐摆动",
+      "frame": "M40 5 C57 5 74 21 74 38 C74 61 58 73 40 73 C22 73 6 61 6 38 C6 21 23 5 40 5 Z",
+      "icon": "M2 7 Q11 6 16 14 Q21 6 30 7 Q29 16 22 19 Q18 20 18 25 L14 25 Q14 20 10 19 Q3 16 2 7 Z",
+      "detail": "M2 28 Q6 25 10 28 M22 28 Q26 25 30 28",
+      "day": "#056b88",
+      "night": "#58dee8"
+    },
+    "effect": "波浪推进",
+    "icons": "soft",
+    "mount": {
+      "x": 305.09999999999997,
+      "scale": 1.0485436893203883
+    },
+    "day": {
+      "accent": "#04657b",
+      "base": "#e6f4f6",
+      "surface": "#ffffff",
+      "tint": "#e8f1f3",
+      "secondary": "#5644ad",
+      "ink": "#0c2133",
+      "muted": "#50616f",
+      "border": "#bfd8df",
+      "radius": 20,
+      "control": 14,
+      "thickness": 1,
+      "shadow": 30,
+      "icon": "#04657b",
+      "highlight": "#464ba3",
+      "positive": "#016c51",
+      "warning": "#8b411f",
+      "onAccent": "#ffffff",
+      "states": [
+        {
+          "ring": "#a6b5c1",
+          "face": "#073856",
+          "glyph": "#a6b5c1"
+        },
+        {
+          "ring": "#ffcf73",
+          "face": "#0c405c",
+          "glyph": "#ffcf73"
+        },
+        {
+          "ring": "#7efff5",
+          "face": "#114964",
+          "glyph": "#7efff5"
+        }
+      ]
+    },
+    "nightMode": {
+      "accent": "#62e0e9",
+      "base": "#051420",
+      "surface": "#0c2535",
+      "tint": "#163b4a",
+      "secondary": "#beadff",
+      "ink": "#f2fafe",
+      "muted": "#acbdc4",
+      "border": "#1a4657",
+      "radius": 20,
+      "control": 14,
+      "thickness": 1,
+      "shadow": 30,
+      "icon": "#62e0e9",
+      "highlight": "#acb7fb",
+      "positive": "#5bf2c0",
+      "warning": "#f6bb7c",
+      "onAccent": "#071322",
+      "states": [
+        {
+          "ring": "#a6b5c1",
+          "face": "#073856",
+          "glyph": "#a6b5c1"
+        },
+        {
+          "ring": "#ffcf73",
+          "face": "#0c405c",
+          "glyph": "#ffcf73"
+        },
+        {
+          "ring": "#7efff5",
+          "face": "#114964",
+          "glyph": "#7efff5"
+        }
+      ]
+    }
+  },
+  {
+    "id": "city",
+    "name": "霓虹之城",
+    "mode": "dark",
+    "light": "#b14234",
+    "dark": "#ffa58d",
+    "motion": "灯火与列车",
+    "paper": "#fff2f1",
+    "night": "#0d1628",
+    "panel": "#19253b",
+    "edge": "#8f7898",
+    "altLight": "#006994",
+    "altDark": "#70dbff",
+    "radius": 10,
+    "control": 7,
+    "button": {
+      "title": "脉冲",
+      "motion": "电波扫过",
+      "frame": "M18 7 L61 7 L73 19 L73 62 L62 73 L18 73 L7 62 L7 18 Z",
+      "icon": "M2 17 L8 17 L13 4 L19 28 L24 14 L26 17 L30 17",
+      "detail": "M4 11 L4 5 L10 5 M22 27 L28 27 L28 21",
+      "day": "#b43b38",
+      "night": "#ffad95"
+    },
+    "effect": "脉冲",
+    "icons": "square",
+    "mount": {
+      "x": 302.40000000000003,
+      "scale": 1.0485436893203883
+    },
+    "day": {
+      "accent": "#b14234",
+      "base": "#fff2f1",
+      "surface": "#ffffff",
+      "tint": "#f8eeec",
+      "secondary": "#006994",
+      "ink": "#1f1e2b",
+      "muted": "#625e67",
+      "border": "#dbd4de",
+      "radius": 10,
+      "control": 7,
+      "thickness": 1,
+      "shadow": 30,
+      "icon": "#b14234",
+      "highlight": "#236181",
+      "positive": "#206644",
+      "warning": "#7f471c",
+      "onAccent": "#ffffff",
+      "states": [
+        {
+          "ring": "#a6b5c1",
+          "face": "#201832",
+          "glyph": "#a6b5c1"
+        },
+        {
+          "ring": "#ffcf73",
+          "face": "#291e36",
+          "glyph": "#ffcf73"
+        },
+        {
+          "ring": "#ffab93",
+          "face": "#33243a",
+          "glyph": "#ffab93"
+        }
+      ]
+    },
+    "nightMode": {
+      "accent": "#ffa58d",
+      "base": "#0d1628",
+      "surface": "#19253b",
+      "tint": "#333444",
+      "secondary": "#70dbff",
+      "ink": "#faf7f9",
+      "muted": "#bab9bf",
+      "border": "#41415b",
+      "radius": 10,
+      "control": 7,
+      "thickness": 1,
+      "shadow": 30,
+      "icon": "#ffa58d",
+      "highlight": "#8dd0e8",
+      "positive": "#77e7af",
+      "warning": "#ebc17c",
+      "onAccent": "#071322",
+      "states": [
+        {
+          "ring": "#a6b5c1",
+          "face": "#201832",
+          "glyph": "#a6b5c1"
+        },
+        {
+          "ring": "#ffcf73",
+          "face": "#291e36",
+          "glyph": "#ffcf73"
+        },
+        {
+          "ring": "#ffab93",
+          "face": "#33243a",
+          "glyph": "#ffab93"
+        }
+      ]
+    }
+  },
+  {
+    "id": "eclipse",
+    "name": "日蚀引擎",
+    "mode": "dark",
+    "light": "#a84407",
+    "dark": "#ffb65f",
+    "motion": "流动日冕和磁暴",
+    "paper": "#fff6ea",
+    "night": "#110e0d",
+    "panel": "#221c1a",
+    "edge": "#c38144",
+    "altLight": "#006e74",
+    "altDark": "#8cdcd4",
+    "radius": 5,
+    "control": 4,
+    "button": {
+      "title": "闪电",
+      "motion": "电荷迸发",
+      "frame": "M40 8 C57.7 8 72 22.3 72 40 C72 57.7 57.7 72 40 72 C22.3 72 8 57.7 8 40 C8 22.3 22.3 8 40 8 Z",
+      "icon": "M19 2 L5 18 L15 18 L12 30 L27 13 L17 13 Z",
+      "detail": "M4 10 L8 5 M24 27 L28 22",
+      "day": "#b44d04",
+      "night": "#ffac3d"
+    },
+    "effect": "能量聚合",
+    "icons": "square",
+    "mount": {
+      "x": 363.02679611650484,
+      "scale": 1.1848543689320388
+    },
+    "day": {
+      "accent": "#a84407",
+      "base": "#fff6ea",
+      "surface": "#ffffff",
+      "tint": "#f7eee8",
+      "secondary": "#006e74",
+      "ink": "#1e1e26",
+      "muted": "#615e62",
+      "border": "#ecd7c3",
+      "radius": 5,
+      "control": 4,
+      "thickness": 1,
+      "shadow": 30,
+      "icon": "#a84407",
+      "highlight": "#22665e",
+      "positive": "#1e663c",
+      "warning": "#7f4717",
+      "onAccent": "#ffffff",
+      "states": [
+        {
+          "ring": "#555f72",
+          "face": "#ffdf98",
+          "glyph": "#555f72"
+        },
+        {
+          "ring": "#974609",
+          "face": "#fad793",
+          "glyph": "#974609"
+        },
+        {
+          "ring": "#762011",
+          "face": "#f3cf8d",
+          "glyph": "#762011"
+        }
+      ]
+    },
+    "nightMode": {
+      "accent": "#ffb65f",
+      "base": "#110e0d",
+      "surface": "#221c1a",
+      "tint": "#3b2e22",
+      "secondary": "#8cdcd4",
+      "ink": "#faf8f6",
+      "muted": "#bdb7b2",
+      "border": "#593e28",
+      "radius": 5,
+      "control": 4,
+      "thickness": 1,
+      "shadow": 30,
+      "icon": "#ffb65f",
+      "highlight": "#a3d4bd",
+      "positive": "#77eaa7",
+      "warning": "#efc176",
+      "onAccent": "#071322",
+      "states": [
+        {
+          "ring": "#555f72",
+          "face": "#ffdf98",
+          "glyph": "#555f72"
+        },
+        {
+          "ring": "#974609",
+          "face": "#fad793",
+          "glyph": "#974609"
+        },
+        {
+          "ring": "#762011",
+          "face": "#f3cf8d",
+          "glyph": "#762011"
+        }
+      ]
+    }
+  },
+  {
+    "id": "vinyl",
+    "name": "琥珀唱片",
+    "mode": "dark",
+    "light": "#844712",
+    "dark": "#ecbc73",
+    "motion": "黑胶随连接启停，待机时水面泛光",
+    "paper": "#f8f3ea",
+    "night": "#161514",
+    "panel": "#24211e",
+    "edge": "#927752",
+    "altLight": "#036358",
+    "altDark": "#7cdbbe",
+    "radius": 13,
+    "control": 8,
+    "button": {
+      "title": "黑胶",
+      "motion": "唱片旋转",
+      "frame": "M40 6 C59 6 74 21 74 40 C74 59 59 74 40 74 C21 74 6 59 6 40 C6 21 21 6 40 6 Z",
+      "icon": "M16 3 C33 3 33 29 16 29 C-1 29 -1 3 16 3 Z M16 12 C21 12 21 20 16 20 C11 20 11 12 16 12 Z",
+      "detail": "M7 16 Q8 9 15 7 M25 16 Q24 23 17 25",
+      "day": "#88511b",
+      "night": "#efbd73"
+    },
+    "effect": "模拟转盘",
+    "icons": "line",
+    "mount": {
+      "x": 312.6448598130841,
+      "scale": 0.8411214953271028
+    },
+    "day": {
+      "accent": "#844712",
+      "base": "#f8f3ea",
+      "surface": "#ffffff",
+      "tint": "#f4eee9",
+      "secondary": "#036358",
+      "ink": "#1a1e27",
+      "muted": "#5e5e63",
+      "border": "#dcd3c8",
+      "radius": 13,
+      "control": 8,
+      "thickness": 1,
+      "shadow": 30,
+      "icon": "#844712",
+      "highlight": "#1d5d4a",
+      "positive": "#18673e",
+      "warning": "#804613",
+      "onAccent": "#ffffff",
+      "states": [
+        {
+          "ring": "#a6b5c1",
+          "face": "#271e20",
+          "glyph": "#a6b5c1"
+        },
+        {
+          "ring": "#ffcf73",
+          "face": "#302524",
+          "glyph": "#ffcf73"
+        },
+        {
+          "ring": "#ffce78",
+          "face": "#392d27",
+          "glyph": "#ffce78"
+        }
+      ]
+    },
+    "nightMode": {
+      "accent": "#ecbc73",
+      "base": "#161514",
+      "surface": "#24211e",
+      "tint": "#3b3328",
+      "secondary": "#7cdbbe",
+      "ink": "#f9f8f7",
+      "muted": "#bcb9b5",
+      "border": "#493e30",
+      "radius": 13,
+      "control": 8,
+      "thickness": 1,
+      "shadow": 30,
+      "icon": "#ecbc73",
+      "highlight": "#92d5af",
+      "positive": "#73ecab",
+      "warning": "#edc173",
+      "onAccent": "#071322",
+      "states": [
+        {
+          "ring": "#a6b5c1",
+          "face": "#271e20",
+          "glyph": "#a6b5c1"
+        },
+        {
+          "ring": "#ffcf73",
+          "face": "#302524",
+          "glyph": "#ffcf73"
+        },
+        {
+          "ring": "#ffce78",
+          "face": "#392d27",
+          "glyph": "#ffce78"
+        }
+      ]
+    }
+  },
+  {
+    "id": "minimal",
+    "name": "素简",
+    "mode": "light",
+    "light": "#1660d9",
+    "dark": "#78bbff",
+    "motion": "静态纯色",
+    "paper": "#f3f7fd",
+    "night": "#0d1627",
+    "panel": "#152239",
+    "edge": "#92aed9",
+    "altLight": "#007d78",
+    "altDark": "#44e2c4",
+    "radius": 12,
+    "control": 8,
+    "button": {
+      "title": "电源",
+      "motion": "淡入",
+      "frame": "M40 8 C57.7 8 72 22.3 72 40 C72 57.7 57.7 72 40 72 C22.3 72 8 57.7 8 40 C8 22.3 22.3 8 40 8 Z",
+      "icon": "M16 2 L16 15 M9 6 C-2 13 4 29 16 29 C28 29 34 13 23 6",
+      "detail": "M16 3 L16 13",
+      "day": "#1565df",
+      "night": "#6fbaff"
+    },
+    "effect": "原生笔画",
+    "icons": "line",
+    "mount": {
+      "x": 302.40000000000003,
+      "scale": 1.0485436893203883
+    },
+    "day": {
+      "accent": "#1660d9",
+      "base": "#f3f7fd",
+      "surface": "#ffffff",
+      "tint": "#eaf0fc",
+      "secondary": "#007772",
+      "ink": "#0e213d",
+      "muted": "#526178",
+      "border": "#d9e3f2",
+      "radius": 12,
+      "control": 8,
+      "thickness": 1,
+      "shadow": 0,
+      "icon": "#1660d9",
+      "highlight": "#047287",
+      "positive": "#046b62",
+      "warning": "#7f4917",
+      "onAccent": "#ffffff",
+      "states": [
+        {
+          "ring": "#365683",
+          "face": "#f4f6f8",
+          "glyph": "#365683"
+        },
+        {
+          "ring": "#ac5006",
+          "face": "#f3e5da",
+          "glyph": "#a34c06"
+        },
+        {
+          "ring": "#1565df",
+          "face": "#1565df",
+          "glyph": "#ffffff"
+        }
+      ]
+    },
+    "nightMode": {
+      "accent": "#78bbff",
+      "base": "#0d1627",
+      "surface": "#152239",
+      "tint": "#203450",
+      "secondary": "#44e2c4",
+      "ink": "#f3f8ff",
+      "muted": "#afb9c7",
+      "border": "#2e3e59",
+      "radius": 12,
+      "control": 8,
+      "thickness": 1,
+      "shadow": 0,
+      "icon": "#78bbff",
+      "highlight": "#4edad0",
+      "positive": "#5febc4",
+      "warning": "#e5c274",
+      "onAccent": "#071322",
+      "states": [
+        {
+          "ring": "#b7cff1",
+          "face": "#142032",
+          "glyph": "#b7cff1"
+        },
+        {
+          "ring": "#ffd070",
+          "face": "#303232",
+          "glyph": "#ffd070"
+        },
+        {
+          "ring": "#6fbaff",
+          "face": "#6fbaff",
+          "glyph": "#071425"
+        }
+      ]
+    }
+  }
+]

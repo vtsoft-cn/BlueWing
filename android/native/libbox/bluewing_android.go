@@ -3,6 +3,7 @@ package libbox
 import (
 	"context"
 	"errors"
+	"github.com/mythologyli/zju-connect/mobile/traffic"
 	"sync"
 	"syscall"
 
@@ -16,6 +17,7 @@ import (
 
 type BlueWingAndroidPlatform interface {
 	OpenProxyTun() (int32, error)
+	Owner(protocol int32, local string, localPort int32, remote string, remotePort int32) int32
 	ProtectProxySocket(fd int32) bool
 }
 
@@ -69,6 +71,7 @@ func (p *blueWingPlatform) OpenInterface(options *tun.Options, _ option.TunPlatf
 type BlueWingProxy struct {
 	mu       sync.Mutex
 	instance *box.Box
+	meter    *traffic.Meter
 	cancel   context.CancelFunc
 	closed   bool
 }
@@ -97,6 +100,8 @@ func (p *BlueWingProxy) Start(profile, resolvers string, android BlueWingAndroid
 		cancel()
 		return err
 	}
+	p.meter = traffic.New(android.Owner)
+	instance.Router().AppendTracker(appMeter{p.meter})
 	if err = instance.Start(); err != nil {
 		cancel()
 		_ = instance.Close()
@@ -106,6 +111,15 @@ func (p *BlueWingProxy) Start(profile, resolvers string, android BlueWingAndroid
 	return nil
 }
 
+func (p *BlueWingProxy) Stats() string {
+	p.mu.Lock()
+	m := p.meter
+	p.mu.Unlock()
+	if m == nil {
+		return "{}"
+	}
+	return m.Snapshot()
+}
 func (p *BlueWingProxy) Close() {
 	p.mu.Lock()
 	defer p.mu.Unlock()

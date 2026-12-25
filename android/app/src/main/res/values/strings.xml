@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">BlueWing</string>
+    <string name="config_read_error">暂时无法读取 BlueWing 配置\n\n%1$s\n\n点此重新加载</string>
+    <string name="excluded_app_count">已排除 %1$d 个应用</string>
+    <string name="node_count">节点 · %1$d</string>
+    <string name="probing">测速中 %1$d</string>
+    <string name="probe_latency">延迟测试</string>
+    <string name="busy_label">%1$s…</string>
+    <string name="download_total">下载\u0020\u0020%1$s</string>
+    <string name="upload_total">上传\u0020\u0020%1$s</string>
+    <string name="download_rate">下载\u0020\u0020%1$s/s</string>
+    <string name="upload_rate">上传\u0020\u0020%1$s/s</string>
+    <string name="section_counter">%1$d / %2$d</string>
+    <string name="slider_value">%1$d%2$s</string>
+    <string name="code_remaining">%1$s\u0020\u0020·\u0020\u0020剩余 %2$d 秒</string>
+</resources>

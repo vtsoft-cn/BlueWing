@@ -1,510 +1,541 @@
 package cn.vtsoft.bluewing;
 
+import static cn.vtsoft.bluewing.Profiles.*;
+import static cn.vtsoft.bluewing.Panel.*;
+import static cn.vtsoft.bluewing.CompanyVpnService.*;
+
+import android.animation.Animator;
+import android.animation.AnimatorListenerAdapter;
+import android.animation.ValueAnimator;
 import android.app.Activity;
+import android.app.Dialog;
 import android.content.Intent;
-import android.content.res.Configuration;
-import android.content.res.ColorStateList;
-import android.graphics.Color;
-import android.graphics.Typeface;
-import android.graphics.drawable.GradientDrawable;
-import android.graphics.drawable.RippleDrawable;
+import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.net.VpnService;
+import android.os.Build;
 import android.os.Bundle;
-import android.text.InputType;
-import android.text.TextUtils;
-import android.view.Gravity;
-import android.view.View;
-import android.widget.Button;
-import android.widget.EditText;
-import android.widget.ImageView;
-import android.widget.LinearLayout;
-import android.widget.ScrollView;
-import android.widget.TextView;
+import android.view.*;
+import android.widget.*;
+import java.util.*;
+import org.json.JSONObject;
 
-import java.util.function.Consumer;
-
-import mobile.Mobile;
-
+/** Navigation and Android lifecycle only. Tunnel ownership and persistence
+ * remain in the service and repositories while the activity is stopped. */
 public final class MainActivity extends Activity {
-    private static final int VPN_PERMISSION = 1;
-    private EditText profile, host, port, hub, username, password, routes, suffixes, ca;
-    private TextView status, statusDot, nodeTitle, nodeDetail, companyStatus, nodeSelection;
-    private ImageView powerIcon;
-    private Button primary, companyConnect, companyDisconnect;
-    private ScrollView scroll;
-    private LinearLayout companyActions;
-    private LinearLayout[] pages;
-    private Button[] tabs;
-    private boolean dark;
-    private int background, surface, border, ink, muted, blue, blueTint;
-    private int currentPage;
-    private String selectedLink = "";
-    private Intent pending;
-    private final Consumer<String> statusListener =
-        message -> runOnUiThread(() -> renderStatus(message));
-
-    @Override public void onCreate(Bundle savedState) {
-        super.onCreate(savedState);
-        dark = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
-            == Configuration.UI_MODE_NIGHT_YES;
-        background = color(0xf8fafc, 0x020617);
-        surface = color(0xffffff, 0x0f172a);
-        border = color(0xe2e8f0, 0x253248);
-        ink = color(0x0f172a, 0xf1f5f9);
-        muted = color(0x475569, 0x94a3b8);
-        blue = color(0x1d4ed8, 0x93c5fd);
-        blueTint = color(0xeff6ff, 0x172c4b);
-        getWindow().getDecorView().setSystemUiVisibility(dark ? 0 :
-            View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
-
-        LinearLayout root = column();
-        root.setBackgroundColor(background);
-        root.setOnApplyWindowInsetsListener((view, insets) -> {
-            view.setPadding(insets.getSystemWindowInsetLeft(), insets.getSystemWindowInsetTop(),
-                insets.getSystemWindowInsetRight(), insets.getSystemWindowInsetBottom());
-            return insets;
-        });
-        root.addView(brandHeader());
-        scroll = new ScrollView(this);
-        scroll.setFillViewport(true);
-        scroll.setClipToPadding(false);
-        scroll.setScrollBarSize(dp(2));
-        scroll.setPadding(dp(20), dp(16), dp(20), dp(20));
-        root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
-        LinearLayout content = column();
-        scroll.addView(content);
-        pages = new LinearLayout[]{column(), column(), column()};
-        for (LinearLayout page : pages) content.addView(page);
-        buildHome(pages[0]);
-        buildNodes(pages[1]);
-        buildCompany(pages[2]);
-        root.addView(companyActions);
-        root.addView(navigation());
+    static final int HOME=0,NODE=1,COMPANY=2,SETTINGS=3,THEMES=4,LOGS=5,APPS=6,FILES=7;
+    static final int PICK=12,SAVE=13,PERMIT=14,NOTIFY=15,PHOTO=16;
+    private SystemFrame root;
+    private FrameLayout stage;
+    private BottomBar nav;
+    private Animator reveal;
+    private ValueAnimator tabSlide;
+    private boolean deferredRefresh;
+    private static final android.view.animation.PathInterpolator TAB_EASE=
+        new android.view.animation.PathInterpolator(.29f,.08f,.2f,1);
+    private int pressX,pressY;
+    private long pressTime;
+    private Panel screen;
+    private int page;
+    final ArrayList<Dialog> dialogs=new ArrayList<>();
+    private final Deque<Integer> trail=new ArrayDeque<>();
+    // Primary tabs stay mounted in the navigation bar. The content is rebuilt
+    // lazily, so remember each independent list, including the two node tabs.
+    private static final int FEEDS=FILES+1;
+    private final int[] positions=new int[FEEDS+1];
+    int nodeLimit=Nodes.BATCH;
+    Skin skin;
+    final Motion.Playhead playhead=new Motion.Playhead();
+    boolean subscriptions=false,showHttp=false;
+    int themeTab;
+    final int[] themeOffsets=new int[3];
+    String filter="",query="";
+    final Map<String,Long> timings=new HashMap<>();
+    final Set<String> testing=new HashSet<>();
+    private String requestedList="",requestedId="";
+    private boolean savingLocal,foreground;
+    private boolean confirmingStop;
+    private CompanyVpnService.Challenge shown;
+    private Verification auth;
+    private final Runnable dataChanged=()->{if(alive()&&screen!=null)screen.changed();};
+    private final Runnable statusChanged=()->{
+        if(!alive()||screen==null)return;
+        if(pending==null||pending!=shown){
+            if(auth!=null)auth.end();
+            auth=null;shown=null;
+        }
+        screen.changed();
+        if(pending!=null&&pending!=shown&&foreground)verify();
+    };
+    private final Runnable clock=new Runnable(){
+        @Override public void run(){
+            if(!foreground||!alive())return;
+            if(screen!=null)screen.tick();
+            if(auth!=null)auth.tick();
+            MAIN.postDelayed(this,1000);
+        }
+    };
+    boolean alive(){return !isFinishing()&&!isDestroyed();}
+    int dp(float v){return Math.round(getResources().getDisplayMetrics().density*v);}
+    int overviewWidth(){
+        int pixels=root.getWidth()-root.getPaddingLeft()-root.getPaddingRight();
+        return pixels>0?Math.round(pixels/getResources().getDisplayMetrics().density):getResources().getConfiguration().screenWidthDp;
+    }
+    int overviewHeight(){
+        int pixels=root.getHeight()-root.getPaddingTop()-root.getPaddingBottom();
+        float density=getResources().getDisplayMetrics().density;
+        int safeHeight=pixels>dp(200)?Math.round(pixels/density):getResources().getConfiguration().screenHeightDp-58;
+        return safeHeight-BottomBar.HEIGHT_DP;
+    }
+    void message(String message){if(alive())Toast.makeText(this,message,Toast.LENGTH_SHORT).show();}
+    @Override protected void onCreate(Bundle state){
+        super.onCreate(state);
+        if(state!=null){
+            themeTab=state.getInt("themeTab");
+            page=state.getInt("page");subscriptions=state.getBoolean("subscriptions");
+            filter=state.getString("filter","");query=state.getString("search","");
+            nodeLimit=state.getInt("nodeLimit",Nodes.BATCH);
+            showHttp=state.getBoolean("showHttp");
+            restorePositions(state.getIntArray("scrolls"),positions);
+            restorePositions(state.getIntArray("themeScrolls"),themeOffsets);
+            requestedList=state.getString("requestKind","");requestedId=state.getString("requestId","");
+            savingLocal=state.getBoolean("local");
+            int[] stack=state.getIntArray("trail");
+            if(stack!=null)for(int id:stack)trail.add(id);
+        }
+        getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+        if(Build.VERSION.SDK_INT>=33)getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+            android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT,this::goBack);
+        root=new SystemFrame(this);
+        stage=new FrameLayout(this){
+            @Override public boolean onInterceptTouchEvent(MotionEvent event){
+                if(event.getActionMasked()==MotionEvent.ACTION_DOWN){
+                    pressX=Math.round(event.getX());pressY=Math.round(event.getY());pressTime=event.getEventTime();
+                }
+                if(event.getActionMasked()==MotionEvent.ACTION_DOWN&&getChildCount()>1){
+                    View front=getChildAt(getChildCount()-1);
+                    float local=event.getX()-front.getTranslationX();
+                    if(local<0||local>front.getWidth())return true;
+                }
+                return super.onInterceptTouchEvent(event);
+            }
+        };
+        root.addView(stage,new LinearLayout.LayoutParams(M,0,1));
+        FrameLayout.LayoutParams center=new FrameLayout.LayoutParams(dp(38),dp(38),Gravity.CENTER);
+        stage.addView(new ProgressBar(this),center);
         setContentView(root);
-        showPage(0);
-        updateNodeSummary();
+        root.style(null);
+        root.requestApplyInsets();
+        prepare();
     }
-
-    private LinearLayout brandHeader() {
-        LinearLayout header = new LinearLayout(this);
-        header.setGravity(Gravity.CENTER_VERTICAL);
-        header.setPadding(dp(20), dp(12), dp(20), dp(12));
-        ImageView logo = new ImageView(this);
-        logo.setImageResource(dark ? R.drawable.bluewing_dark : R.drawable.bluewing_light);
-        header.addView(logo, new LinearLayout.LayoutParams(dp(40), dp(40)));
-        LinearLayout brand = column();
-        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-2, -2);
-        params.leftMargin = dp(10);
-        header.addView(brand, params);
-        brand.addView(label("BlueWing Connect", 18, ink, true));
-        brand.addView(label("代理与网络接入", 12, muted, false));
-        return header;
-    }
-
-    private void buildHome(LinearLayout page) {
-        heading(page, "连接概览", "管理当前出口与企业网络");
-        LinearLayout hero = card(page, true);
-        powerIcon = new ImageView(this);
-        powerIcon.setImageResource(R.drawable.status_power);
-        powerIcon.setScaleType(ImageView.ScaleType.CENTER);
-        powerIcon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        LinearLayout.LayoutParams powerLayout = new LinearLayout.LayoutParams(dp(70), dp(70));
-        powerLayout.gravity = Gravity.CENTER_HORIZONTAL;
-        powerLayout.topMargin = dp(5);
-        hero.addView(powerIcon, powerLayout);
-        LinearLayout state = new LinearLayout(this);
-        state.setGravity(Gravity.CENTER_VERTICAL);
-        state.setPadding(dp(10), dp(5), dp(10), dp(5));
-        state.setBackground(shape(surface, border, 30));
-        statusDot = label("●", 9, muted, true);
-        state.addView(statusDot, new LinearLayout.LayoutParams(dp(16), -2));
-        status = label("未连接", 15, ink, true);
-        status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
-        state.addView(status);
-        LinearLayout.LayoutParams stateLayout = new LinearLayout.LayoutParams(-2, -2);
-        stateLayout.gravity = Gravity.CENTER_HORIZONTAL;
-        stateLayout.topMargin = dp(12);
-        hero.addView(state, stateLayout);
-        add(hero, label("当前网络出口", 12, muted, true), 16);
-        LinearLayout outlet = column();
-        outlet.setPadding(dp(12), dp(10), dp(12), dp(10));
-        outlet.setBackground(touch(surface, border, 14));
-        outlet.setFocusable(true);
-        outlet.setOnClickListener(view -> showPage(1));
-        nodeTitle = label("", 16, ink, true);
-        nodeTitle.setSingleLine(true);
-        nodeTitle.setEllipsize(TextUtils.TruncateAt.END);
-        outlet.addView(nodeTitle);
-        add(outlet, nodeDetail = label("", 13, muted, false), 4);
-        add(hero, outlet, 8);
-        primary = action("立即连接代理", true);
-        primary.setOnClickListener(view -> {
-            if (active(CompanyVpnService.currentStatus)) {
-                disconnect();
-            } else if (selectedLink.isEmpty()) {
-                showPage(1);
-            } else {
-                requestConnection(new Intent(this, CompanyVpnService.class)
-                    .setAction(CompanyVpnService.CONNECT_PROXY).putExtra("profile", selectedLink));
+    private void prepare(){
+        IO.execute(()->{
+            try{
+                Skin.prepare(this);
+                WindowPhoto.prepare(this);
+                Skin startup=Skin.load(this);
+                MAIN.post(()->{if(alive()&&nav==null)root.style(startup);});
+                load(this);SceneAssets.prepare(this,startup);
+                try{SubscriptionJob.schedule(this);}catch(Exception e){Journal.error(this,"订阅计划",Journal.describe(e));}
+                MAIN.post(()->{
+                    if(!alive())return;
+                    applySkin();
+                    Profiles.listener=dataChanged;
+                    CompanyVpnService.listener=statusChanged;
+                    stage.removeAllViews();paint(false,1);
+                    if(pending!=null&&foreground)verify();
+                    checkStopAction();
+                });
+            }catch(Exception|LinkageError e){
+                String detail=Journal.describe(e);
+                MAIN.post(()->{
+                    if(!alive())return;
+                    stage.removeAllViews();
+                    TextView t=new TextView(this);t.setTextColor(root.foreground());t.setGravity(Gravity.CENTER);t.setPadding(dp(28),0,dp(28),0);
+                    t.setText(getString(R.string.config_read_error,detail));t.setOnClickListener(v->prepare());stage.addView(t);
+                });
             }
         });
-        add(hero, primary, 16);
-
-        add(page, label("网络接入", 14, muted, true), 20);
-        LinearLayout access = card(page, false);
-        access.setBackground(touch(surface, border, 18));
-        access.setFocusable(true);
-        access.setOnClickListener(view -> showPage(2));
-        LinearLayout accessRow = new LinearLayout(this);
-        accessRow.setGravity(Gravity.CENTER_VERTICAL);
-        ImageView accessIcon = new ImageView(this);
-        accessIcon.setImageResource(R.drawable.nav_vpn);
-        accessIcon.setImageTintList(ColorStateList.valueOf(color(0x047857, 0x6ee7b7)));
-        accessIcon.setBackground(shape(color(0xecfdf5, 0x10352f), 0, 12));
-        accessIcon.setScaleType(ImageView.ScaleType.CENTER);
-        accessRow.addView(accessIcon, new LinearLayout.LayoutParams(dp(44), dp(44)));
-        LinearLayout accessCopy = column();
-        LinearLayout.LayoutParams accessCopyLayout = new LinearLayout.LayoutParams(0, -2, 1);
-        accessCopyLayout.leftMargin = dp(12);
-        accessRow.addView(accessCopy, accessCopyLayout);
-        accessCopy.addView(label("企业 VPN 接入", 16, ink, true));
-        add(accessCopy, label("使用 SoftEther 访问公司内网", 13, muted, false), 4);
-        accessRow.addView(label("›", 23, muted, false));
-        access.addView(accessRow);
     }
-
-    private void buildNodes(LinearLayout page) {
-        heading(page, "节点", "配置公网代理使用的网络出口");
-        LinearLayout selected = card(page, true);
-        selected.addView(label("当前节点", 13, blue, true));
-        nodeSelection = label("尚未选择节点", 18, ink, true);
-        nodeSelection.setMaxLines(2);
-        nodeSelection.setEllipsize(TextUtils.TruncateAt.END);
-        add(selected, nodeSelection, 6);
-        LinearLayout card = card(page, false);
-        card.addView(label("导入代理节点", 17, ink, true));
-        add(card, label("支持 VLESS TLS 和 Reality 分享链接。链接仅保留在本次运行中。", 14, muted, false), 6);
-        profile = field(card, "vless://…",
-            InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
-        profile.setMinLines(3);
-        profile.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
-        Button select = action("使用此节点", true);
-        select.setOnClickListener(view -> {
-            String link = profile.getText().toString().trim();
-            if (!link.startsWith("vless://") || TextUtils.isEmpty(Uri.parse(link).getHost())) {
-                profile.setError("请粘贴有效的 VLESS 节点链接");
-                return;
+    void previewMaterial(String key,int n){
+        if(root.getBackground() instanceof Backdrop bg)bg.preview(key,n);
+        View page=stage.getChildAt(stage.getChildCount()-1);
+        if(page!=null&&page.getBackground() instanceof Backdrop bg)bg.preview(key,n);
+        if(nav.getBackground() instanceof Backdrop bg)bg.preview(key,n);
+        if("glassStrength".equals(key))nav.previewStrength(n);
+    }
+    Backdrop backdrop(Backdrop.Region region){return new Backdrop(root,skin,region);}
+    private void applySkin(){
+        skin=Skin.load(this);
+        playhead.speed(skin.tempo);
+        root.style(skin);
+        if(nav!=null)root.removeView(nav);
+        nav=new BottomBar(this);root.addView(nav,new LinearLayout.LayoutParams(M,dp(BottomBar.HEIGHT_DP)));
+    }
+    void look(JSONObject next){
+        savePosition();
+        Skin.save(this,"current",next);
+        applySkin();paint(true,0);
+    }
+    private Panel create(int route){
+        return switch(route){
+            case NODE->new Nodes(this);
+            case COMPANY->new Enterprise(this);
+            case SETTINGS->new Preferences(this);
+            case THEMES->new Themes(this);
+            case LOGS->new Logs(this);
+            case APPS->new Bypass(this);
+            case FILES->new ExchangeFiles(this);
+            default->new Home(this);
+        };
+    }
+    private static void restorePositions(int[] saved,int[] out){
+        if(saved!=null)System.arraycopy(saved,0,out,0,Math.min(out.length,saved.length));
+    }
+    void showHome(){positions[HOME]=0;go(HOME);}
+    void openNodes(boolean feeds){
+        if(page==NODE&&feeds!=subscriptions){
+            savePosition();hideKeyboard();subscriptions=feeds;paint(false,0);return;
+        }
+        subscriptions=feeds;
+        navigate(NODE,page==SETTINGS);
+    }
+    void showGroup(String id){
+        query="";filter=id;nodeLimit=Nodes.BATCH;positions[NODE]=0;
+        openNodes(false);
+    }
+    void refreshNodeTimings(){
+        if(screen instanceof Nodes nodes&&!subscriptions)nodes.readings();
+    }
+    void go(int next){navigate(next,false);}
+    private void navigate(int next,boolean shortcut){
+        if(next==page){
+            ScrollView scroll=findScroll(stage);
+            if(scroll!=null){
+                if(skin.still)scroll.scrollTo(0,0);else scroll.smoothScrollTo(0,0);
             }
-            if (active(CompanyVpnService.currentStatus)) {
-                profile.setError("请先断开当前连接，再更换节点");
-                return;
+            return;
+        }
+        savePosition();
+        if(next>SETTINGS)trail.push(listKey());
+        else if(next==SETTINGS){
+            // The settings tab is also the way out of a detail view. Never
+            // push that detail back on top of its parent when reselecting it.
+            if(Objects.equals(trail.peek(),SETTINGS))trail.pop();
+            else if(page<SETTINGS){trail.clear();trail.push(listKey());}
+        }else if(shortcut)trail.push(listKey());
+        else trail.clear();
+        transition(next);
+    }
+    private void transition(int next){
+        hideKeyboard();
+        int direction=next>page?1:-1;
+        page=next;paint(true,direction);
+    }
+    void hideKeyboard(){
+        View focus=getCurrentFocus();
+        if(!(focus instanceof EditText))return;
+        focus.clearFocus();
+        getSystemService(android.view.inputmethod.InputMethodManager.class)
+            .hideSoftInputFromWindow(stage.getWindowToken(),0);
+    }
+    void goBack(){
+        if(screen!=null&&screen.back())return;
+        if(page==HOME){moveTaskToBack(true);return;}
+        savePosition();
+        int next=trail.isEmpty()?HOME:trail.pop();
+        if(next==NODE||next==FEEDS){
+            subscriptions=next==FEEDS;
+            next=NODE;
+        }
+        transition(next);
+    }
+    @Override public void onBackPressed(){goBack();}
+    private ScrollView findScroll(View view){
+        if(view instanceof ScrollView)return (ScrollView)view;
+        if(view instanceof ViewGroup group)for(int i=group.getChildCount()-1;i>=0;i--){
+            ScrollView result=findScroll(group.getChildAt(i));if(result!=null)return result;
+        }
+        return null;
+    }
+    private int listKey(){return page==NODE&&subscriptions?FEEDS:page;}
+    private void savePosition(){
+        ScrollView sc=findScroll(stage);
+        if(sc==null)return;
+        if(page==THEMES)themeOffsets[themeTab]=sc.getScrollY();
+        else positions[listKey()]=sc.getScrollY();
+    }
+    void switchNodeSection(ScrollView sc,boolean feeds){
+        hideKeyboard();
+        positions[listKey()]=sc.getScrollY();
+        subscriptions=feeds;
+        restoreScroll(sc);
+    }
+    private void restoreScroll(ScrollView sc){
+        if(sc==null)return;
+        int y=page==THEMES?themeOffsets[themeTab]:positions[listKey()];
+        sc.getViewTreeObserver().addOnPreDrawListener(new ViewTreeObserver.OnPreDrawListener(){
+            @Override public boolean onPreDraw(){
+                sc.getViewTreeObserver().removeOnPreDrawListener(this);
+                sc.scrollTo(0,y);return true;
             }
-            selectedLink = link;
-            updateNodeSummary();
-            showPage(0);
         });
-        add(card, select, 14);
+    }
+    void redraw(){
+        if(!alive()||skin==null)return;
+        savePosition();paint(false,1);
+    }
+    boolean active(Panel view){return alive()&&screen==view;}
+    private void stopTabSlide(){
+        if(tabSlide==null)return;
+        ValueAnimator old=tabSlide;
+        tabSlide=null;
+        deferredRefresh=false;
+        old.cancel();
     }
 
-    private void buildCompany(LinearLayout page) {
-        heading(page, "企业 VPN 接入", "连接 SoftEther 网关，访问公司内网");
-        companyStatus = label("未连接", 14, muted, true);
-        add(page, companyStatus, 12);
-        LinearLayout companyPanel = card(page, false);
-        companyPanel.addView(label("网关与认证", 17, ink, true));
-        LinearLayout gateway = new LinearLayout(this);
-        add(companyPanel, gateway, 4);
-        LinearLayout addressColumn = column();
-        gateway.addView(addressColumn, new LinearLayout.LayoutParams(0, -2, 1));
-        LinearLayout portColumn = column();
-        LinearLayout.LayoutParams portLayout = new LinearLayout.LayoutParams(dp(86), -2);
-        portLayout.leftMargin = dp(10);
-        gateway.addView(portColumn, portLayout);
-        host = field(addressColumn, "SoftEther 网关主机名", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
-        port = field(portColumn, "端口", InputType.TYPE_CLASS_NUMBER);
-        port.setContentDescription("网关端口");
-        port.setText("443");
-        hub = field(companyPanel, "Virtual HUB", InputType.TYPE_CLASS_TEXT);
-        username = field(companyPanel, "账号", InputType.TYPE_CLASS_TEXT);
-        password = field(companyPanel, "密码", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        companyPanel = card(page, false);
-        companyPanel.addView(label("公司资源", 17, ink, true));
-        routes = field(companyPanel, "公司 IPv4 网段，每行一个，例如 10.20.0.0/16",
-            InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
-        Button advanced = action("DNS 与证书（可选）  ＋", false);
-        add(companyPanel, advanced, 10);
-        LinearLayout details = column();
-        details.setVisibility(View.GONE);
-        companyPanel.addView(details);
-        advanced.setOnClickListener(view -> {
-            boolean expanded = details.getVisibility() == View.VISIBLE;
-            details.setVisibility(expanded ? View.GONE : View.VISIBLE);
-            advanced.setText(expanded ? "DNS 与证书（可选）  ＋" : "DNS 与证书（可选）  −");
+    private void slideTabs(View previous,View next,int direction){
+        // Keep any partially visible page in place when another tab is tapped.
+        // The bottom layer only fills the gap left by an interrupted slide.
+        float start=previous.getTranslationX();
+        int distance=direction*stage.getWidth()*(nav.getLayoutDirection()==View.LAYOUT_DIRECTION_RTL?-1:1);
+        next.setTranslationX(distance);
+        previous.setAlpha(1);
+        ValueAnimator slide=ValueAnimator.ofFloat(0,1);
+        tabSlide=slide;
+        slide.setDuration(Motion.duration(skin,350));
+        slide.setInterpolator(TAB_EASE);
+        slide.addUpdateListener(a->{
+            float p=(float)a.getAnimatedValue();
+            previous.setTranslationX(start-distance*.28f*p);
+            next.setTranslationX(distance*(1-p));
+            nav.progress(p);
         });
-        suffixes = field(details, "公司 DNS 后缀，例如 corp.example",
-            InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
-        ca = field(details, "公司 CA 证书 PEM",
-            InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
-        companyConnect = action("连接企业 VPN", true);
-        companyConnect.setOnClickListener(view -> prepareConnection());
-        companyDisconnect = action("断开当前连接", false);
-        companyDisconnect.setOnClickListener(view -> disconnect());
-        companyActions = column();
-        companyActions.setBackgroundColor(background);
-        companyActions.setPadding(dp(20), dp(6), dp(20), dp(10));
-        companyActions.addView(companyConnect);
-        companyActions.addView(companyDisconnect);
+        slide.addListener(new AnimatorListenerAdapter(){
+            @Override public void onAnimationEnd(Animator a){
+                if(tabSlide!=a)return;
+                tabSlide=null;
+                stage.removeViews(0,stage.getChildCount()-1);
+                if(deferredRefresh){
+                    deferredRefresh=false;
+                    redraw();
+                }
+            }
+        });
+        slide.start();
     }
 
-    private LinearLayout column() {
-        LinearLayout panel = new LinearLayout(this);
-        panel.setOrientation(LinearLayout.VERTICAL);
-        return panel;
-    }
-
-    private LinearLayout navigation() {
-        LinearLayout navigation = new LinearLayout(this);
-        navigation.setBackground(shape(surface, border, 0));
-        navigation.setPadding(dp(12), dp(6), dp(12), dp(6));
-        String[] names = {"首页", "节点", "VPN 接入"};
-        int[] icons = {R.drawable.nav_home, R.drawable.nav_nodes, R.drawable.nav_vpn};
-        tabs = new Button[names.length];
-        for (int index = 0; index < names.length; index++) {
-            final int target = index;
-            Button tab = action(names[index], false);
-            tab.setTextSize(12);
-            tab.setCompoundDrawablePadding(dp(4));
-            tab.setCompoundDrawablesWithIntrinsicBounds(0, icons[index], 0, 0);
-            tab.setOnClickListener(view -> showPage(target));
-            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, -2, 1);
-            params.setMargins(dp(3), 0, dp(3), 0);
-            navigation.addView(tab, params);
-            tabs[index] = tab;
+    private void paint(boolean moving,int direction){
+        if(skin==null)return;
+        // Status and subscription updates must not restart an in-flight tab transition.
+        if(!moving&&tabSlide!=null){deferredRefresh=true;return;}
+        stopTabSlide();
+        if(reveal!=null)reveal.cancel();
+        Panel before=screen;
+        int targetTab=Math.min(page,SETTINGS);
+        boolean tabs=moving&&!skin.still&&direction!=0&&before!=null&&nav.isShown()
+            &&nav.current()!=targetTab&&stage.getWidth()>0;
+        if(before!=null)before.dispose();
+        screen=create(page);
+        nav.select(targetTab,tabs);
+        View previous=stage.getChildCount()==0?null:stage.getChildAt(stage.getChildCount()-1);
+        if(previous!=null)previous.animate().cancel();
+        if(tabs&&stage.getChildCount()>1){
+            // Bound retained pages during a burst of taps. Keep the last full
+            // background until the incoming page covers the entire viewport.
+            while(stage.getChildCount()>2)stage.removeViewAt(0);
+            stage.getChildAt(0).setTranslationX(0);
+        }else while(stage.getChildCount()>1)stage.removeViewAt(0);
+        View next=screen.render();
+        next.setBackground(backdrop(Backdrop.Region.PAGE));
+        if(before instanceof Home from&&screen instanceof Home to&&from.s==skin)to.continueFrom(from);
+        stage.addView(next,new FrameLayout.LayoutParams(M,M));
+        restoreScroll(findScroll(next));
+        if(previous!=null){
+            if(tabs){
+                previous.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+                slideTabs(previous,next,direction);
+            }else if(skin.still||!moving)stage.removeView(previous);
+            else if(direction==0&&before!=null&&stage.getWidth()>0&&next.isHardwareAccelerated()
+                &&(!skin.id.equals(before.s.id)||skin.dark!=before.s.dark||!skin.style.equals(before.s.style))){
+                // An opaque reveal keeps incompatible layouts legible when switching
+                // themes. Keyboard selection starts at the preview instead of a stale tap.
+                previous.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+                boolean touched=android.os.SystemClock.uptimeMillis()-pressTime<700;
+                int x=touched?pressX:stage.getWidth()*2/3;
+                int y=touched?pressY:Math.min(dp(120),stage.getHeight()/2);
+                float radius=(float)Math.hypot(Math.max(x,stage.getWidth()-x),Math.max(y,stage.getHeight()-y));
+                reveal=ViewAnimationUtils.createCircularReveal(next,x,y,0,radius);
+                reveal.setDuration(Motion.duration(skin,355));reveal.setInterpolator(EASE);
+                reveal.addListener(new android.animation.AnimatorListenerAdapter(){
+                    @Override public void onAnimationEnd(android.animation.Animator a){
+                        stage.removeView(previous);
+                        if(reveal==a)reveal=null;
+                    }
+                });
+                reveal.start();
+            }else if(direction==0){
+                // Motion switches and fine adjustments have no page transition.
+                // Replace in the same frame, with the current scroll position.
+                stage.removeView(previous);
+            }else{
+                previous.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+                // Opaque pages slide on the same clock. A transparent incoming
+                // page would superimpose the old and new labels mid-transition.
+                long duration=Motion.duration(skin,315);
+                int distance=direction*stage.getWidth();
+                previous.setAlpha(1);previous.setTranslationX(0);
+                previous.animate().translationX(-distance*.36f).setDuration(duration)
+                    .setInterpolator(EASE).withLayer().start();
+                next.setTranslationX(distance);
+                next.animate().translationX(0).setInterpolator(EASE).setDuration(duration)
+                    .withLayer().withEndAction(()->stage.removeView(previous)).start();
+            }
         }
-        return navigation;
+        screen.tick();
+    }
+    void verify(){
+        Challenge next=pending;
+        if(next==null||skin==null||!foreground)return;
+        if(auth!=null&&auth.open())return;
+        shown=next;auth=new Verification(this,next);auth.show();
     }
 
-    private void showPage(int selected) {
-        currentPage = selected;
-        companyActions.setVisibility(selected == 2 ? View.VISIBLE : View.GONE);
-        for (int index = 0; index < pages.length; index++) {
-            boolean visible = index == selected;
-            pages[index].setVisibility(visible ? View.VISIBLE : View.GONE);
-            tabs[index].setSelected(visible);
-            tabs[index].setTextColor(visible ? blue : muted);
-            tabs[index].setCompoundDrawableTintList(ColorStateList.valueOf(visible ? blue : muted));
-            tabs[index].setBackground(touch(visible ? blueTint : surface, 0, 12));
-        }
-        scroll.scrollTo(0, 0);
-        renderStatus(CompanyVpnService.currentStatus);
+    void connect(String array,JSONObject config){
+        if(config==null){go(VPN.equals(array)?COMPANY:NODE);return;}
+        String id=str(config,"id");
+        if(is(array,id)){if(pending!=null)verify();else stopTunnel();return;}
+        if(!requestedId.isEmpty())return;
+        if(busy()){
+            screen.ask("切换连接","将断开「"+title+"」，再连接「"+str(config,"name")+"」。当前网络请求可能短暂中断。","切换",false,()->authorize(array,id));
+        }else authorize(array,id);
     }
-
-    private void heading(LinearLayout page, String title, String subtitle) {
-        page.addView(label(title, 26, ink, true));
-        add(page, label(subtitle, 14, muted, false), 5);
+    private void authorize(String array,String id){
+        if(!requestedId.isEmpty()||find(array,id)==null)return;
+        requestedList=array;requestedId=id;
+        try{
+            Intent request=VpnService.prepare(this);
+            if(request!=null)startActivityForResult(request,PERMIT);
+            else startRequested();
+        }catch(RuntimeException e){cancelRequest(Journal.describe(e));}
     }
-
-    private LinearLayout card(LinearLayout page, boolean highlight) {
-        LinearLayout card = column();
-        card.setPadding(dp(17), dp(16), dp(17), dp(16));
-        GradientDrawable fill = shape(surface, border, 18);
-        if (highlight) {
-            fill.setOrientation(GradientDrawable.Orientation.TL_BR);
-            fill.setColors(new int[]{surface, blueTint});
-        }
-        card.setBackground(fill);
-        add(page, card, 14);
-        return card;
+    private void cancelRequest(String why){
+        requestedId="";requestedList="";Journal.error(this,"VPN 授权",why);message(why);
     }
-
-    private TextView label(String value, int size, int textColor, boolean bold) {
-        TextView view = new TextView(this);
-        view.setText(value);
-        view.setTextSize(size);
-        view.setTextColor(textColor);
-        if (bold) view.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-        return view;
+    private void startRequested(){
+        String array=requestedList,id=requestedId;
+        requestedId="";requestedList="";
+        if(id.isEmpty())return;
+        try{
+            startForegroundService(new Intent(this,CompanyVpnService.class).setAction(CONNECT).putExtra("kind",array).putExtra("id",id));
+            if(!id.equals(str(selected(array),"id")))IO.execute(()->{
+                try{update(this,root->root.put("active-"+array,id));}catch(Exception e){Journal.error(this,"选择接入",Journal.describe(e));}
+            });
+            if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED
+                    &&!getPreferences(MODE_PRIVATE).getBoolean("notified",false)){
+                getPreferences(MODE_PRIVATE).edit().putBoolean("notified",true).apply();
+                requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS},NOTIFY);
+            }
+        }catch(RuntimeException e){cancelRequest(Journal.describe(e));}
     }
-
-    private Button action(String title, boolean emphasized) {
-        Button button = new Button(this);
-        button.setText(title);
-        button.setTextSize(15);
-        button.setAllCaps(false);
-        button.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-        button.setStateListAnimator(null);
-        button.setMinHeight(dp(48));
-        button.setPadding(dp(12), dp(10), dp(12), dp(10));
-        styleAction(button, emphasized, false);
-        return button;
+    @Override protected void onNewIntent(Intent intent){
+        super.onNewIntent(intent);
+        setIntent(intent);checkStopAction();
     }
-
-    private void styleAction(Button button, boolean emphasized, boolean disconnect) {
-        int fill = disconnect ? 0xffb91c1c : emphasized ? 0xff2563eb : surface;
-        button.setTextColor(emphasized || disconnect ? Color.WHITE : ink);
-        button.setBackground(touch(fill, emphasized || disconnect ? 0 : border, 13));
+    private void checkStopAction(){
+        Intent intent=getIntent();
+        if(screen==null||!foreground||intent==null||!DISCONNECT.equals(intent.getAction()))return;
+        intent.setAction(null);
+        if(online()&&is(VPN,intent.getStringExtra("id"))&&started==intent.getLongExtra("session",-1))stopTunnel();
     }
-
-    private GradientDrawable shape(int fill, int stroke, int radius) {
-        GradientDrawable shape = new GradientDrawable();
-        shape.setColor(fill);
-        shape.setCornerRadius(dp(radius));
-        if (stroke != 0) shape.setStroke(dp(1), stroke);
-        return shape;
+    void stopTunnel(){
+        if(!busy()||"正在断开".equals(phase)||confirmingStop)return;
+        Intent stop=new Intent(this,CompanyVpnService.class).setAction(DISCONNECT);
+        if(!online()||!VPN.equals(kind)){requestStop(stop);return;}
+        String id=target;
+        long session=started;
+        confirmingStop=true;
+        screen.ask("断开「"+title+"」？","断开后将无法通过此 VPN 访问内网，正在传输的文件可能中断。",
+            "确认断开","保持连接",true,()->{
+                if(online()&&is(VPN,id)&&started==session)requestStop(stop.putExtra("id",id).putExtra("session",session));
+                else message("连接状态已变化，未执行断开");
+            },()->confirmingStop=false);
     }
-
-    private RippleDrawable touch(int fill, int stroke, int radius) {
-        return new RippleDrawable(ColorStateList.valueOf(color(0x000000, 0xffffff) & 0x00ffffff | 0x20000000),
-            shape(fill, stroke, radius), null);
+    private void requestStop(Intent stop){
+        try{startService(stop);}
+        catch(RuntimeException e){Journal.error(this,"断开",Journal.describe(e));message(Journal.describe(e));}
     }
-
-    private int color(int light, int night) {
-        return 0xff000000 | (dark ? night : light);
+    void pickPhoto(){
+        try{startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*"),PHOTO);}
+        catch(RuntimeException e){message("没有可用的图片选择器");}
     }
-
-    private int dp(int value) {
-        return Math.round(value * getResources().getDisplayMetrics().density);
+    void changePhoto(Uri source){
+        IO.execute(()->{
+            try{
+                if(source==null)WindowPhoto.remove(this);
+                else WindowPhoto.replace(this,source);
+                MAIN.post(()->{
+                    if(!alive()||skin==null)return;
+                    look(source==null?skin.with("cover",null):skin.look);
+                });
+            }catch(Exception e){
+                MAIN.post(()->{if(alive())message("无法使用这张图片，请换一张试试");});
+            }
+        });
     }
-
-    private void add(LinearLayout parent, View child, int top) {
-        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
-        params.topMargin = dp(top);
-        parent.addView(child, params);
+    void openDocument(){
+        try{startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"),PICK);}
+        catch(RuntimeException e){message("没有可用的文件选择器");}
     }
-
-    private EditText field(LinearLayout form, String hint, int inputType) {
-        EditText field = new EditText(this);
-        field.setHint(hint);
-        field.setInputType(inputType);
-        field.setSaveEnabled(false);
-        field.setTextColor(ink);
-        field.setHintTextColor(muted);
-        field.setTextSize(15);
-        field.setPadding(dp(12), dp(11), dp(12), dp(11));
-        field.setBackground(shape(background, border, 12));
-        add(form, field, 10);
-        return field;
+    void saveDocument(boolean local){
+        savingLocal=local;
+        String file=local?"BlueWing-local.bw":"BlueWing-profiles.json";
+        try{startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+            .setType(local?"application/octet-stream":"application/json").putExtra(Intent.EXTRA_TITLE,file),SAVE);}
+        catch(RuntimeException e){message("无法打开文件选择器");}
     }
-
-    private boolean active(String message) {
-        return message.startsWith("正在") || message.startsWith("已连接") || message.equals("公网代理已启动");
-    }
-
-    private void disconnect() {
-        startService(new Intent(this, CompanyVpnService.class).setAction(CompanyVpnService.DISCONNECT));
-    }
-
-    private void updateNodeSummary() {
-        if (selectedLink.isEmpty()) {
-            nodeTitle.setText("尚未选择节点  ›");
-            nodeDetail.setText("前往节点页导入分享链接");
-            nodeSelection.setText("尚未选择节点");
-        } else {
-            Uri node = Uri.parse(selectedLink);
-            String name = TextUtils.isEmpty(node.getFragment()) ? node.getHost() : node.getFragment();
-            nodeTitle.setText(name);
-            nodeDetail.setText("VLESS · " + node.getHost() + (node.getPort() > 0 ? ":" + node.getPort() : ""));
-            nodeSelection.setText(name);
-        }
-    }
-
-    private void renderStatus(String message) {
-        status.setText(message);
-        companyStatus.setText(message);
-        boolean connecting = message.startsWith("正在");
-        boolean running = active(message);
-        statusDot.setTextColor(connecting ? color(0xb45309, 0xfbbf24)
-            : running ? color(0x047857, 0x34d399) : muted);
-        powerIcon.setImageTintList(ColorStateList.valueOf(connecting ? color(0xb45309, 0xfbbf24)
-            : running ? color(0x047857, 0x34d399) : blue));
-        powerIcon.setBackground(shape(connecting ? color(0xfffbeb, 0x38290e)
-            : running ? color(0xecfdf5, 0x10352f) : blueTint, border, 36));
-        boolean disconnecting = CompanyVpnService.DISCONNECTING.equals(message);
-        primary.setText(disconnecting ? "正在断开…" : connecting ? "取消连接" : running ? "断开当前连接"
-            : selectedLink.isEmpty() ? "添加代理节点" : "立即连接代理");
-        primary.setEnabled(!disconnecting);
-        styleAction(primary, true, running);
-        companyConnect.setVisibility(running ? View.GONE : View.VISIBLE);
-        companyConnect.setEnabled(!running);
-        companyDisconnect.setVisibility(running ? View.VISIBLE : View.GONE);
-        companyDisconnect.setEnabled(!disconnecting);
-        companyDisconnect.setText(disconnecting ? "正在断开…" : "断开当前连接");
-    }
-
-    private void showMessage(String message) {
-        if (currentPage == 2) companyStatus.setText(message);
-        else status.setText(message);
-    }
-
-    private void prepareConnection() {
-        int gatewayPort;
-        try {
-            gatewayPort = Integer.parseInt(port.getText().toString());
-            if (gatewayPort < 1 || gatewayPort > 65535) throw new NumberFormatException();
-        } catch (NumberFormatException error) {
-            showMessage("请输入有效的网关端口");
+    @Override protected void onActivityResult(int code,int result,Intent data){
+        super.onActivityResult(code,result,data);
+        if(code==PERMIT){
+            if(result==RESULT_OK)startRequested();
+            else cancelRequest("未获得系统 VPN 授权");
             return;
         }
-        String gateway = host.getText().toString().trim();
-        String virtualHub = hub.getText().toString().trim();
-        String account = username.getText().toString().trim();
-        if (gateway.isEmpty() || virtualHub.isEmpty() || account.isEmpty() || password.length() == 0) {
-            showMessage("请填写网关、HUB、账号和密码");
-            return;
-        }
-        String companyRoutes;
-        try {
-            companyRoutes = Mobile.normalizeRoutes(routes.getText().toString());
-        } catch (Exception error) {
-            showMessage("请输入有效的公司私网 IPv4 网段");
-            return;
-        }
-        Intent connection = new Intent(this, CompanyVpnService.class).setAction(CompanyVpnService.CONNECT)
-            .putExtra("host", gateway).putExtra("port", gatewayPort).putExtra("hub", virtualHub)
-            .putExtra("username", account).putExtra("password", password.getText().toString())
-            .putExtra("routes", companyRoutes).putExtra("ca", ca.getText().toString().trim())
-            .putExtra("suffixes", suffixes.getText().toString().trim());
-        password.setText("");
-        requestConnection(connection);
+        if(result!=RESULT_OK||data==null||data.getData()==null)return;
+        Uri location=data.getData();
+        if(!"content".equals(location.getScheme())){message("请使用系统文件选择器");return;}
+        if(code==PHOTO){changePhoto(location);return;}
+        if(code==PICK||code==SAVE)ExchangeFiles.transfer(this,location,code==SAVE,savingLocal);
     }
-
-    private void requestConnection(Intent connection) {
-        String state = CompanyVpnService.currentStatus;
-        if (active(state)) {
-            showMessage("请先断开当前连接，再切换模式");
-            return;
-        }
-        pending = connection;
-        Intent permission = VpnService.prepare(this);
-        if (permission == null) startConnection();
-        else startActivityForResult(permission, VPN_PERMISSION);
+    @Override protected void onSaveInstanceState(Bundle out){
+        super.onSaveInstanceState(out);
+        savePosition();
+        out.putIntArray("scrolls",positions);out.putIntArray("themeScrolls",themeOffsets);
+        out.putInt("nodeLimit",nodeLimit);out.putBoolean("showHttp",showHttp);
+        out.putInt("themeTab",themeTab);out.putInt("page",page);out.putBoolean("subscriptions",subscriptions);
+        out.putString("filter",filter);out.putString("search",query);
+        out.putString("requestKind",requestedList);out.putString("requestId",requestedId);
+        out.putBoolean("local",savingLocal);out.putIntArray("trail",trail.stream().mapToInt(Integer::intValue).toArray());
     }
-
-    private void startConnection() {
-        if (pending == null) return;
-        startForegroundService(pending);
-        pending = null;
+    @Override protected void onResume(){
+        super.onResume();foreground=true;MAIN.removeCallbacks(clock);clock.run();
+        if(pending!=null&&pending!=shown)verify();
+        checkStopAction();
     }
-
-    @Override protected void onActivityResult(int request, int result, Intent data) {
-        super.onActivityResult(request, result, data);
-        if (request != VPN_PERMISSION) return;
-        if (result == RESULT_OK) startConnection();
-        else {
-            pending = null;
-            showMessage("需要授权 Android VPN 接入");
-        }
+    @Override public void onWindowFocusChanged(boolean focused){
+        super.onWindowFocusChanged(focused);playhead.focus(focused);
     }
-
-    @Override protected void onStart() {
-        super.onStart();
-        CompanyVpnService.statusListener = statusListener;
-        renderStatus(CompanyVpnService.currentStatus);
+    @Override protected void onPause(){
+        foreground=false;MAIN.removeCallbacks(clock);super.onPause();
     }
-
-    @Override protected void onStop() {
-        if (CompanyVpnService.statusListener == statusListener) CompanyVpnService.statusListener = null;
-        super.onStop();
+    @Override protected void onDestroy(){
+        stopTabSlide();
+        if(reveal!=null)reveal.cancel();
+        MAIN.removeCallbacks(clock);
+        if(Profiles.listener==dataChanged)Profiles.listener=null;
+        if(CompanyVpnService.listener==statusChanged)CompanyVpnService.listener=null;
+        if(screen!=null)screen.dispose();
+        for(Dialog dialog:new ArrayList<>(dialogs)){dialog.setOnDismissListener(null);dialog.dismiss();}
+        dialogs.clear();super.onDestroy();
     }
 }
