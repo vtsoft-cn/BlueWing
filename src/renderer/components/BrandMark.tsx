@@ -2,44 +2,55 @@ import React, { useId, useLayoutEffect, useRef } from 'react';
 import artwork from '../../images/compact.svg?raw';
 import { reduceMotion } from '../hooks/motion';
 
-// Each pose retains the outline's path commands. The shoulder stays attached
-// while the wrist leads the stroke and the feather tips trail it.
+// Lift, downstroke and a tucked recovery. Keep the same path commands and
+// shoulder in every pose. The feather shares the front wing's trailing tip.
 const poses = {
   back: [
-    'M61 54C50 24 29 18 21 1C8 16 21 41 38 54Z',
-    'M61 54C46 42 24 50 4 42C12 62 28 67 43 60Z',
+    'M61 54C53 25 32 19 24 1C10 16 20 41 38 54Z',
+    'M61 54C47 36 25 44 6 34C12 55 29 64 43 58Z',
+    'M61 54C52 32 32 32 13 20C12 42 24 52 41 56Z',
   ],
   wing: [
-    'M8 9C24 31 44 23 53 49C60 67 37 83 10 85L30 71Q12 67 5 46L20 50Q3 37 8 9Z',
-    'M2 65C23 64 43 36 53 49C61 65 46 84 20 93L33 80Q19 87 8 83L21 74Q9 75 2 65Z',
+    'M7 8C22 31 44 22 53 49C60 67 38 83 10 85L30 71Q12 67 4 46L19 50Q3 38 7 8Z',
+    'M2 56C23 59 42 35 53 49C61 64 42 83 10 85L31 76Q18 81 6 77L20 69Q8 69 2 56Z',
+    'M9 40C28 48 44 34 53 49C60 65 42 81 12 86L31 73Q17 75 10 64L24 63Q11 58 9 40Z',
   ],
   feather: [
-    'M5 46C17 54 36 51 43 65Q25 74 5 46Z',
-    'M8 83C20 80 31 65 44 66Q35 84 8 83Z',
+    'M4 46C17 54 36 51 43 65Q25 74 4 46Z',
+    'M6 77C18 76 31 61 44 65Q33 82 6 77Z',
+    'M10 64C21 65 34 56 43 65Q29 79 10 64Z',
   ],
 };
 
 function startFlight(mark: SVGSVGElement) {
   const get = (part: string) => mark.querySelector<SVGElement>('[data-part="'+part+'"]')!;
-  const beat = 590;
+  const beat = 800;
   const animations: Animation[] = [];
   const play = (part: string, frames: Keyframe[], duration: number) => {
     animations.push(get(part).animate(frames, { duration, iterations: Infinity }));
   };
   for (const key of Object.keys(poses) as (keyof typeof poses)[]) {
-    const [up, down] = poses[key];
     const rest = get(key).getAttribute('d')!;
-    const offset = key === 'back' ? .43 : key === 'wing' ? .51 : .55;
-    play(key, [rest, up, down, rest].map((d,i) => ({
-      d: 'path("' + d + '")', offset: [0, .16, offset, 1][i], easing: 'ease-in-out',
+    // The far wing leads. Carry velocity through recovery and the loop seam.
+    const offsets = key === 'back' ? [0, .15, .47, .7, 1] : [0, .2, .53, .76, 1];
+    const easing = ['cubic-bezier(.27,.55,.55,1)', 'cubic-bezier(.42,0,.5,1)',
+      'cubic-bezier(.4,0,.66,.55)', 'cubic-bezier(.32,.35,.7,.78)'];
+    play(key, [rest, ...poses[key], rest].map((d,i) => ({
+      d: 'path("' + d + '")', offset: offsets[i], easing: easing[i] ?? 'linear',
     })), beat);
   }
-  play('bird', ['none','translateY(2px) rotate(2deg)','translateY(-4px) rotate(-4deg)','none']
-    .map((transform,i) => ({transform,offset:[0,.29,.67,1][i],easing:'ease-in-out'})), beat);
-  play('eye', [1,1,.12,1,1].map((v,i)=>({transform:'scaleY('+v+')',offset:[0,.78,.80,.82,1][i]})), beat*5);
+  // Lift follows the downstroke. The globe and the orbit stay fixed.
+  play('bird', ['none','translateY(1.3px) rotate(1deg)','translate(.6px,-2.3px) rotate(-2deg)','none']
+    .map((transform,i) => ({transform,offset:[0,.28,.65,1][i],easing:'ease-in-out'})), beat);
+  play('eye', [1,1,.12,1,1].map((v,i)=>({transform:'scaleY('+v+')',offset:[0,.74,.76,.79,1][i]})), beat*4);
   play('trail', [
-    {strokeDashoffset:'0', opacity:0}, {strokeDashoffset:'-18', opacity:.95, offset:.14},
-    {strokeDashoffset:'-81', opacity:.88, offset:.8}, {strokeDashoffset:'-100', opacity:0},
+    {strokeDashoffset:'0', opacity:0}, {strokeDashoffset:'-11', opacity:.95, offset:.1},
+    {strokeDashoffset:'-64', opacity:.88, offset:.56}, {strokeDashoffset:'-90', opacity:0, offset:.8},
+    {strokeDashoffset:'-100', opacity:0},
+  ], beat*2);
+  play('signal', [
+    { fill:'#1260d9' }, { fill:'#1260d9', offset:.43 },
+    { fill:'#58dcff', offset:.54 }, { fill:'#1260d9', offset:.72 }, { fill:'#1260d9' },
   ], beat*2);
   return animations;
 }
@@ -57,31 +68,41 @@ export function BrandMark({ size }: { size: number }) {
     host.replaceChildren(mark);
     const preference = window.matchMedia('(prefers-reduced-motion: reduce)');
     let active: Animation[] = [];
+    let blend: Animation[] = [];
     const stop = () => {
       active.forEach(animation => animation.cancel());
+      blend.forEach(animation => animation.cancel());
       active = [];
+      blend = [];
     };
     const change = () => { if (reduceMotion() || document.hidden) stop(); };
-    const enter = (event: PointerEvent) => {
-      if (event.pointerType === 'touch' || reduceMotion() || document.hidden) return;
-      stop();
-      active = startFlight(mark);
-    };
-    const leave = () => {
-      // Settle from the current wing position, including on a very short hover.
-      const poses = active.map(animation => {
+    // A re-entry during landing blends from the visible pose into the new
+    // wingbeat. Read once per pointer boundary, never on an animation frame.
+    const interrupt = () => {
+      const pose = active.filter(a => a.playState !== 'finished').map(animation => {
         const target = (animation.effect as KeyframeEffect).target!;
         const style = getComputedStyle(target);
         const part = target.getAttribute('data-part');
         const frame: Keyframe = part === 'trail'
           ? { opacity: style.opacity, strokeDashoffset: style.strokeDashoffset }
+          : part === 'signal' ? { fill: style.fill }
           : part === 'bird' || part === 'eye' ? { transform: style.transform }
           : { d: style.getPropertyValue('d') };
         return {target, frame};
       });
       stop();
-      active = poses.map(({target,frame}) =>
-        target.animate([frame, {}], { duration: 180, easing: 'ease-out' }));
+      return (duration: number) => pose.map(({target,frame}) =>
+        target.animate([frame, {}], { duration, easing: 'cubic-bezier(.22,.61,.36,1)' }));
+    };
+    const enter = (event: PointerEvent) => {
+      if (event.pointerType === 'touch' || reduceMotion() || document.hidden) return;
+      const resume = interrupt();
+      active = startFlight(mark);
+      blend = resume(140);
+    };
+    const leave = () => {
+      const settle = interrupt();
+      active = settle(220);
     };
     const observer = new MutationObserver(change);
     observer.observe(document.documentElement,{attributes:true,attributeFilter:['data-reduce-motion']});

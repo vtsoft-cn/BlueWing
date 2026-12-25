@@ -220,15 +220,45 @@ if (!process.versions.electron) {
       const wing = ref+'.querySelector("[data-part=wing]")';
       const flying = wing+'.getAnimations().some(a=>a.effect.getTiming().iterations===Infinity)';
       const position=await js(ref+'.getBoundingClientRect().toJSON()');
+      const globe = ref+'.querySelector("[data-part=globe] circle")';
+      const rim = await js(globe+'.getBoundingClientRect().toJSON()');
       const idle = await js('getComputedStyle('+wing+').getPropertyValue("d")');
       assert.ok(idle.startsWith('path(') && !await js(flying), 'Brand must start at rest');
       const hover=()=>page.sendInputEvent({type:'mouseMove',x:Math.round(position.x+position.width/2),y:Math.round(position.y+position.height/2)});
       const leave=()=>page.sendInputEvent({type:'mouseMove',x:550,y:38});
       hover();
       await ready(flying);
-      const moving=await js('(()=>{const a='+wing+'.getAnimations()[0];a.pause();a.currentTime=301;return getComputedStyle('+wing+').getPropertyValue("d")})()');
-      assert.notEqual(moving,idle,'The actual wing outline should change on hover');
+      const frames=await js(`(()=>{
+        const logo=${ref}, wing=${wing}, globe=${globe};
+        const all=logo.getAnimations({subtree:true});
+        const beat=wing.getAnimations()[0].effect.getTiming().duration;
+        all.forEach(a=>a.pause());
+        return [.2,.76,.97,.53].map(t=>{
+          all.forEach(a=>a.currentTime=t*beat);
+          const {cx,cy,r}=globe;
+          const complete=Array.from({length:64},(_,i)=>Math.PI*i/32).every(angle=>
+            globe.isPointInStroke(new DOMPoint(cx.baseVal.value+r.baseVal.value*Math.cos(angle),
+              cy.baseVal.value+r.baseVal.value*Math.sin(angle))));
+          return {complete,rim:globe.getBoundingClientRect().toJSON(),wing:getComputedStyle(wing).d};
+        });
+      })()`);
+      for(const frame of frames) {
+        assert.ok(frame.complete,'The globe must continue behind the lowered wing');
+        assert.deepEqual(frame.rim,rim,'The globe stays fixed while the bird flies');
+        assert.notEqual(frame.wing,idle,'The actual wing outline should change on hover');
+      }
+      assert.equal(new Set(frames.map(f=>f.wing)).size,frames.length);
       assert.deepEqual(await js(ref+'.getBoundingClientRect().toJSON()'),position,'Stationary logo frame');
+      const reentry=await js(`(()=>{
+        const logo=${ref},wing=${wing};
+        logo.dispatchEvent(new PointerEvent('pointerleave',{pointerType:'mouse'}));
+        logo.getAnimations({subtree:true}).forEach(a=>{a.pause();a.currentTime=40;});
+        const landing=getComputedStyle(wing).d;
+        logo.dispatchEvent(new PointerEvent('pointerenter',{pointerType:'mouse'}));
+        return [landing,getComputedStyle(wing).d];
+      })()`);
+      assert.notEqual(reentry[0],idle,'Leave should ease the wings back to rest');
+      assert.equal(reentry[1],reentry[0],'A quick re-entry must resume from the visible pose');
       leave();
       await ready('!'+ref+'.querySelector("svg").getAnimations({subtree:true}).length');
       assert.equal(await js('getComputedStyle('+wing+').getPropertyValue("d")'),idle);
@@ -317,6 +347,7 @@ if (!process.versions.electron) {
     for(const label of ['节点','订阅','网站分流','应用分流','DNS','流量路径','测速','连接诊断','日志','备份','设置','系统代理','TUN','高级','关于','VPN 接入','主题']) {
       const g=await tab(label); await capture(g.tab);
       if (g.tab === 'about') {
+        await checkBrandFlight('.bw-about');
         assert.equal(await js('!!document.querySelector(".bw-update-badge")'), false);
         await press('检查更新');
         await ready('document.querySelector(".bw-update-badge")?.title.startsWith("新版本")');
