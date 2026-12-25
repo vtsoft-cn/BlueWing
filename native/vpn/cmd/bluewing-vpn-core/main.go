@@ -467,6 +467,28 @@ func (c *controller) configureDiagnostics(s *session) {
 	var trace func(map[string]any)
 	if s.p.DiagnosticMode == "full" || s.p.DiagnosticMode == "detail" {
 		trace = func(data map[string]any) {
+			// Large resource responses must not overflow the control protocol.
+			// Only the current generation can assemble these ordered slices.
+			if report, ok := data["exchange"]; ok {
+				delete(data, "exchange")
+				payload, err := json.Marshal(report)
+				if err == nil && len(payload) <= 64<<20 {
+					const size = 256 * 1024
+					key := token()
+					for offset := 0; offset < len(payload); offset += size {
+						end := min(len(payload), offset+size)
+						if s.ctx.Err() != nil {
+							return
+						}
+						c.emit(event{Type: "diagnostic", Generation: s.gen, ProfileID: s.p.ID, Data: map[string]any{
+							"exchangeId": key, "offset": offset, "length": len(payload),
+							"chunk": base64.StdEncoding.EncodeToString(payload[offset:end]),
+						}})
+					}
+				} else {
+					data["captureError"] = "HTTP_REPORT_TOO_LARGE"
+				}
+			}
 			c.emit(event{Type: "diagnostic", Generation: s.gen, ProfileID: s.p.ID, Data: data})
 		}
 	}

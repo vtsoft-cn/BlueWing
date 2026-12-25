@@ -43,8 +43,8 @@ var diagnosticFull bool
 func SetDiagnostics(f func(map[string]any), full bool) {
 	mu.Lock()
 	defer mu.Unlock()
-	// Compatibility argument retained; released builds only emit metadata.
-	diagnosticTrace, diagnosticFull = f, false
+	// Each transport captures its own callback and mode at construction.
+	diagnosticTrace, diagnosticFull = f, full && f != nil
 }
 
 func Configure(ctx context.Context, p Policy, f Prompt) {

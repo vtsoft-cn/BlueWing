@@ -2,6 +2,7 @@ package bluewing
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -105,5 +106,72 @@ func TestCaptureIsBounded(t *testing.T) {
 	text, truncated := b.snapshot()
 	if err != nil || len(all) != diagnosticBodyLimit+100 || len(text) != diagnosticBodyLimit || !truncated {
 		t.Fatal("capture changed stream or grew unbounded")
+	}
+}
+
+func TestLocalHTTPExchangePreservesOriginalResponseAndHeaders(t *testing.T) {
+	Configure(context.Background(), Policy{}, func(string, string, []byte) (string, error) { return "", nil })
+	defer Configure(context.Background(), Policy{}, nil)
+	var saved map[string]any
+	SetDiagnostics(func(entry map[string]any) { saved = entry }, true)
+	defer SetDiagnostics(nil, false)
+	const body = "{\n  \"status\": 20004, \"message\": \"Invalid username or password!\", \"detail\": [1, 2]\n}"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer test-secret" {
+			t.Error("request unexpectedly modified")
+		}
+		w.Header().Add("X-Reason", "first")
+		w.Header().Add("X-Reason", "second")
+		w.Header().Add("Set-Cookie", "session=never-log-me")
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(403)
+		_, _ = io.WriteString(w, body)
+	}))
+	defer server.Close()
+	req, _ := http.NewRequest("POST", server.URL+"/auth?lang=zh&sid=private-session", strings.NewReader(`{"password":"private-password","domain":"demo","otp":"123456"}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer test-secret")
+	req.Header.Set("X-Request", "fixture")
+	resp, err := Transport(http.DefaultTransport).RoundTrip(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if string(got) != body {
+		t.Fatal("body changed")
+	}
+	info := saved["exchange"].(map[string]any)
+	if info["responseBody"] != body || info["status"] != 403 || info["responseEOF"] != true ||
+		info["requestHeaders"].(http.Header).Get("X-Request") != "fixture" ||
+		len(info["responseHeaders"].(http.Header).Values("X-Reason")) != 2 ||
+		!strings.Contains(info["url"].(string), "?lang=zh&sid=") || !strings.Contains(info["requestBody"].(string), `"domain":"demo"`) {
+		t.Fatalf("missing HTTP evidence: %#v", info)
+	}
+	data, _ := json.Marshal(saved)
+	for _, secret := range []string{"private-session", "private-password", "123456", "never-log-me", "test-secret"} {
+		if strings.Contains(string(data), secret) {
+			t.Error("sensitive value in native report")
+		}
+	}
+}
+func TestBodyFormatsAndMalformedPayloadStayReadable(t *testing.T) {
+	for _, sample := range []struct{ raw, want string }{
+		{`<?xml version="1.0"?><Auth><TwfID>secret-value</TwfID><ErrorCode>20004</ErrorCode><Note><![CDATA[Invalid username or password!]]></Note></Auth>`, `<Note><![CDATA[Invalid username or password!]]></Note>`},
+		{`{"reason":"failed on L3","token":"secret-value"`, `"reason":"failed on L3"`},
+		{`<!doctype html><html><body>403 <input type="hidden" value="secret-value"></body></html>`, `<body>403 `},
+		{`{"success":false,"message":"wrong account","code":20004,"token":"secret-value"}`, `"code":20004`},
+		{`<Auth><CSRF_RAND_CODE>secret-value</CSRF_RAND_CODE><Note>incomplete`, `<Note>incomplete`},
+		{`No trusted endpoint can be added.`, `No trusted endpoint can be added.`},
+		{`{"detail":[{"id":5,"checkCode":"secret-value"}],"message":"timeout"}`, `"message":"timeout"`},
+	} {
+		text, _ := bodyText(sample.raw, http.Header{}, false, false)
+		if !strings.Contains(text, sample.want) || strings.Contains(text, "secret-value") {
+			t.Errorf("bad copy: %s", text)
+		}
+	}
+	value, _ := bodyText("user=fixture&password=secret-value&lang=zh", http.Header{}, true, false)
+	if value != "user=fixture&password=[REDACTED]&lang=zh" {
+		t.Fatal(value)
 	}
 }

@@ -69,7 +69,7 @@ fs.copyFileSync(
 const manifest = {
   schemaVersion: 1,
   name: 'bluewing-vpn-core',
-  revision: '5d7f5b11fcf231f72a0ec0d888bf0f2eadcce1da+bluewing.19',
+  revision: '5d7f5b11fcf231f72a0ec0d888bf0f2eadcce1da+bluewing.20',
   controlProtocol: 1,
   upstream: {
     repository: 'https://github.com/Mythologyli/zju-connect',

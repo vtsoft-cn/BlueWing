@@ -8,7 +8,7 @@ const version = run(['version'], { encoding: 'utf8' }).trim();
 if (!version.includes('go1.26.12 ')) throw new Error('Routing core requires pinned Go 1.26.12');
 const tags = 'with_gvisor,with_quic,with_dhcp,with_wireguard,with_utls,with_acme,with_clash_api,with_tailscale,with_ccm,with_ocm,with_cloudflared,with_naive_outbound,with_purego,with_usbip,with_openvpn,with_openconnect,badlinkname,tfogo_checklinkname0';
 const binary = path.join(root, 'bin', 'sing-box.exe');
-const revision = '1.14.3-bluewing.5';
+const revision = '1.14.3-bluewing.7';
 run(['test', '-buildvcs=false', './common/trafficcontrol'], { stdio: 'inherit' });
 run(['test', '-buildvcs=false', 'github.com/sagernet/gvisor/pkg/tcpip/network/ipv4'], { stdio: 'inherit' });
 run(['test', '-buildvcs=false', './protocol/group', '-run', 'AdaptivePublic'], { stdio: 'inherit' });

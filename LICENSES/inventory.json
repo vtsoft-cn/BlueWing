@@ -4670,8 +4670,8 @@
   "binaries": [
     {
       "file": "bin/bluewing-vpn-core.exe",
-      "sha256": "70c98179b19559f6a1c4ebab0259d26e465e137037467d895b80587faf6ad105",
-      "bytes": 14214656
+      "sha256": "32e4ebdd76e4c88fce17a21754a6ecbbe069b0c0b00170fb336423b9e127ee73",
+      "bytes": 14291456
     },
     {
       "file": "bin/libcronet.dll",
@@ -4700,8 +4700,8 @@
     },
     {
       "file": "bin/sing-box.exe",
-      "sha256": "44c6807c406b75d4687adbacb9b58b82a9989a660a14cdc0f6e689edc92a0326",
-      "bytes": 82252288
+      "sha256": "5359246b6b6a8374c0f81222b32133a26ad8163b7aa1e3253b67351da8f7d403",
+      "bytes": 82256384
     },
     {
       "file": "bin/wintun.dll",
