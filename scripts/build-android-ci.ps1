@@ -9,10 +9,16 @@ $env:JAVA_HOME = $env:JAVA_HOME_21_X64
 $env:ANDROID_NDK_HOME = Join-Path $env:ANDROID_HOME 'ndk/27.2.12479018'
 $env:PATH = "$env:JAVA_HOME\bin;$env:PATH"
 $manager = Join-Path $env:ANDROID_HOME 'cmdline-tools/latest/bin/sdkmanager.bat'
-$missing = @('platforms;android-35', 'build-tools;35.0.0', 'ndk;27.2.12479018') | Where-Object {
+# A package file keeps each SDK path intact across PowerShell and sdkmanager.bat,
+# including when the runner only needs the NDK.
+[string[]]$missing = @('platforms;android-35', 'build-tools;35.0.0', 'ndk;27.2.12479018') | Where-Object {
     !(Test-Path -LiteralPath (Join-Path $env:ANDROID_HOME ($_.Replace(';','/') + '/source.properties')))
 }
-if ($missing) { & $manager @missing }
+if ($missing) {
+    $packages = Join-Path $env:RUNNER_TEMP 'bluewing-android-packages.txt'
+    Set-Content -LiteralPath $packages -Encoding utf8NoBOM -Value $missing
+    & $manager "--package_file=$packages"
+}
 
 $archive = Join-Path $env:RUNNER_TEMP 'gradle-8.11.1-bin.zip'
 Invoke-WebRequest -Uri 'https://services.gradle.org/distributions/gradle-8.11.1-bin.zip' -OutFile $archive -MaximumRetryCount 3 -RetryIntervalSec 3
