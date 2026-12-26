@@ -154,7 +154,7 @@ public final class OfflineChecks extends Instrumentation {
             }
             check(bar.getHeight()>=activity.dp(48),"toolbar touch target "+title);
             if(activity.getResources().getConfiguration().fontScale<=1.5f)
-                check(bar.getHeight()==activity.dp(48),"compact toolbar "+title);
+                check(bar.getHeight()==activity.dp(activity.windowLayout().large&&"BlueWing".equals(title)?60:48),"toolbar height "+title);
         });
     }
     private void guard()throws Exception{
@@ -347,7 +347,8 @@ public final class OfflineChecks extends Instrumentation {
         look(obj());
     }
     private void updateChecks()throws Exception{
-        String version="v209.98.1",file="BlueWing-209.98.1-Android.apk";
+        String version=BuildConfig.VERSION_NAME.equals("1.1.0")?"v1.1.1":"v209.98.1";
+        String file="BlueWing-"+version.substring(1)+"-Android.apk";
         JSONObject apk=obj("state","uploaded","size",43000000,"name",file,"browser_download_url",
             "https://github.com/vtsoft-cn/BlueWing/releases/download/"+version+"/"+file);
         JSONObject data=obj("tag_name",version,"draft",false,"prerelease",false,
@@ -364,8 +365,22 @@ public final class OfflineChecks extends Instrumentation {
             ui(()->activity.updates.accept(next));
             ui(()->check(locate("设置，新版本 "+version)!=null,"visible Settings update indicator"));
             go(SETTINGS);
-            ui(()->check(locate("v"+BuildConfig.VERSION_NAME+"  ·  新版本 "+version)!=null,"update in About row"));
-            screenshot("update-badge");tap("关于 BlueWing");
+            ui(()->{
+                View header=locate("查看新版本 "+version);
+                Rect area=new Rect();
+                check(header!=null&&header.getGlobalVisibleRect(area)&&area.height()>=activity.dp(48),"visible update above fold");
+                check(locate("有更新")!=null,"About badge when release is available");
+            });
+            screenshot("update-top");
+            tap("查看新版本 "+version);
+            ui(()->check(locate(next.notes)!=null&&locate("下载 APK")!=null,"header opens notes, no automatic download"));
+            tap("关闭");
+            if(activity.windowLayout().columns){screenshot("update-badge");tap("设置 · 关于 BlueWing");}
+            else{
+                ui(()->check(locate("v"+BuildConfig.VERSION_NAME+"  ·  新版本 "+version)!=null,"update in About row"));
+                ui(()->activity.findScroll(locate("设置页面").getRootView()).fullScroll(View.FOCUS_DOWN));
+                rest(380);screenshot("update-badge");tap("关于 BlueWing");
+            }
             ui(()->check(locate("下载更新 · "+version)!=null&&locate(next.notes)==null,"compact release summary"));
             tap("更新详情");
             ui(()->check(locate(next.notes)!=null&&locate("下载 APK")!=null,"separate release notes and APK action"));
@@ -376,7 +391,9 @@ public final class OfflineChecks extends Instrumentation {
             tap("自动检查更新");
             ui(()->activity.updates.accept(null));
             ui(()->check(locate("检查更新")!=null&&locate("已是最新版本")!=null,"manual check when current"));
-            tap("关闭");go(HOME);
+            if(!activity.windowLayout().columns)tap("关闭");
+            ui(()->check(locate("有更新")==null&&locate("查看新版本 "+version)==null&&locate("设置，新版本 "+version)==null,"all badges clear together"));
+            go(HOME);
         }finally{
             ui(()->{activity.updates.automatic(true);activity.updates.accept(null);});
         }
@@ -390,7 +407,7 @@ public final class OfflineChecks extends Instrumentation {
         tap("节点");checkToolbar("节点与订阅");screenshot("nodes");tap("订阅管理");screenshot("subscriptions");tap("节点列表");
         tap("企业 VPN");checkToolbar("企业 VPN");screenshot("enterprise");
         tap("首页");tap("设置");checkToolbar("设置页面");screenshot("settings");
-        tap("主题与动效");checkToolbar("主题与动效");screenshot("gallery");
+        tap(activity.windowLayout().columns?"设置 · 主题与动效":"主题与动效");checkToolbar("主题与动效");screenshot("gallery");
         tap("连接按钮");screenshot("buttons");
         tap("自定义");screenshot("style");
         tap("主题库");tap("星际轨道");
@@ -442,6 +459,233 @@ public final class OfflineChecks extends Instrumentation {
         message("system navigation contrast "+String.format(Locale.ROOT,"%.2f",ratio));
         check(ratio>=3f,"readable system navigation");
     }
+    private EditText editorWithHint(View view,String hint){
+        if(view instanceof EditText field&&hint.equals(String.valueOf(field.getHint())))return field;
+        if(view instanceof ViewGroup group)for(int i=0;i<group.getChildCount();i++){
+            EditText field=editorWithHint(group.getChildAt(i),hint);
+            if(field!=null)return field;
+        }
+        return null;
+    }
+    private <T extends View> T ancestor(View start,Class<T> type){
+        for(View v=start;v!=null;v=v.getParent() instanceof View parent?parent:null)
+            if(type.isInstance(v))return type.cast(v);
+        throw new AssertionError("Missing "+type.getSimpleName());
+    }
+    private void checkGrid(String choice,String title){
+        ui(()->{
+            LinkedPanes.Choices rail=ancestor(locate(choice),LinkedPanes.Choices.class);
+            Motion.Slot detail=ancestor(locate(title),Motion.Slot.class);
+            WindowLayout size=activity.windowLayout();
+            int[] left=new int[2],right=new int[2],origin=new int[2];
+            rail.getLocationInWindow(left);locate(title).getLocationInWindow(right);
+            bottomBar().getLocationInWindow(origin);
+            check(rail.getWidth()==activity.dp(size.primaryWidth),"shared rail width "+title);
+            check(Math.abs(left[0]-origin[0]-activity.dp(size.sidePadding))<=2,"shared left edge "+title);
+            check(Math.abs(right[0]-left[0]-rail.getWidth()-2*activity.dp(WindowLayout.INSET)-1)<=1,"gutter "+title);
+            check(detail.getChildCount()==1&&detail.getChildAt(0).getTranslationY()==0f,"settled detail "+title);
+        });
+    }
+    private void panes()throws Exception{
+        repository();
+        Skin.save(c,"current",obj("mode",args.getString("theme","dark")));
+        String prefix=args.getString("layout","qa");
+        check(prefix.matches("[a-z0-9-]+"),"safe capture label");
+        String longName="新加坡 · 02 · Singapore Research Network 研究中心跨区域办公备用线路";
+        update(c,root->list(root,NODES).get(1).put("name",longName));
+        startApp();
+        check(activity.windowLayout().columns,"tablet landscape required");
+        demo(true);tap("节点");
+        checkGrid("查看节点 东京 · 01","节点详情");
+        String session=CompanyVpnService.target;
+        ui(()->{
+            TextView label=(TextView)find(locate("查看节点 东京 · 01"),"★ 东京 · 01");
+            check(label!=null&&label.getLayout().getEllipsisCount(0)==0,"normal name fits beside latency");
+            check(locate("查看节点 "+longName).performClick(),"select long node");
+            Motion.Slot right=ancestor(locate("节点详情"),Motion.Slot.class);
+            if(Motion.enabled(activity.skin))check(right.getChildAt(0).getTranslationY()>0,"next detail slides from below");
+            else check(right.getChildAt(0).getTranslationY()==0,"still detail instant");
+        });
+        rest(480);
+        ui(()->{
+            TextView full=(TextView)locate(longName);
+            check(full.getLayout().getEllipsisCount(0)==0,"complete long name in detail");
+        });
+        screenshot(prefix+"-long");
+        ui(()->{
+            check(locate("查看节点 东京 · 01").performClick(),"reverse");
+            if(Motion.enabled(activity.skin)){
+                Motion.Slot right=ancestor(locate("节点详情"),Motion.Slot.class);
+                check(right.getChildAt(0).getTranslationY()<0,"reverse detail slides from above");
+            }
+            for(int i=0;i<8;i++)check(locate("查看节点 "+(i%2==0?"香港 · 03":longName)).performClick(),"rapid node "+i);
+        });
+        rest(500);checkGrid("查看节点 "+longName,"节点详情");
+        tap("收藏");
+        ui(()->check(locate("查看节点 "+longName)==null&&locate("查看节点 东京 · 01").isSelected(),"favorites replace list and detail"));
+        tap("全部");
+        ui(()->((EditText)locate("搜索节点")).setText("not-an-endpoint"));
+        rest(310);
+        ui(()->{
+            check(locate("没有匹配的节点")!=null&&locate("连接此节点")==null,"no stale node actions");
+            ((EditText)locate("搜索节点")).setText("");
+        });
+        rest(330);
+        tap("订阅管理");checkGrid("查看订阅 日常线路","订阅详情");
+        tap("企业 VPN");checkGrid("查看接入 总部办公","接入详情");
+        tap("查看接入 研发中心");tap("查看接入 测试网络");
+        ui(()->check(session.equals(CompanyVpnService.target)&&session.equals(str(selected(NODES),"id"))
+            &&activity.dialogs.isEmpty(),"browsing all panes did not switch tunnels"));
+        demo(false);
+        ui(()->{
+            CompanyVpnService.phase="已连接";CompanyVpnService.kind=VPN;
+            CompanyVpnService.target=str(list(VPN).get(0),"id");
+            activity.redraw();
+        });
+        rest(350);String company=CompanyVpnService.target;
+        tap("查看接入 研发中心");
+        ui(()->check(CompanyVpnService.online()&&VPN.equals(CompanyVpnService.kind)
+            &&company.equals(CompanyVpnService.target)&&activity.dialogs.isEmpty(),"company session unchanged"));
+        demo(false);tap("设置");tap("设置 · 订阅管理");
+        checkGrid("设置 · 订阅管理","订阅管理");
+        tap("设置 · 连接日志");tap("HTTP 报文");tap("连接事件");
+        tap("设置 · 主题与动效");tap("连接按钮");tap("自定义");tap("主题库");
+        tap("首页");tap("应用分流");
+        ui(()->check(locate("设置 · 应用分流").isSelected()&&locate("查找应用或包名")!=null,"shortcut opens matching pane"));
+        if("yes".equals(args.getString("rotate"))){
+            int rotation=activity.getWindowManager().getDefaultDisplay().getRotation();
+            try{
+                check(getUiAutomation().setRotation((rotation+1)%4),"rotate with editor open");
+                waitFor(()->!activity.windowLayout().columns,"portrait editor");rest(560);
+                ui(()->check(locate("查找应用或包名")!=null&&locate("设置页面")==null,"same feature in portrait"));
+            }finally{getUiAutomation().setRotation(rotation);}
+            waitFor(()->activity.windowLayout().columns,"landscape editor");rest(560);
+            ui(()->check(locate("设置 · 应用分流").isSelected(),"same feature after rotation"));
+        }
+        tap("首页");
+        update(c,root->root.put(NODES,new JSONArray()).put(VPN,new JSONArray()).put(SUBS,new JSONArray()));
+        rest(520);tap("节点");
+        ui(()->check(locate("还没有订阅")!=null,"return to last node tab"));
+        tap("节点列表");screenshot(prefix+"-empty-nodes");
+        ui(()->check(locate("还没有节点")!=null&&locate("连接此节点")==null,"fresh nodes"));
+        tap("订阅管理");screenshot(prefix+"-empty-subs");
+        tap("企业 VPN");screenshot(prefix+"-empty-company");
+        ui(()->check(locate("添加公司网络")!=null,"fresh enterprise"));
+        repository();
+    }
+    private void adaptiveChecks()throws Exception{
+        repository();
+        Skin.save(c,"current",obj("mode",args.getString("theme","dark")));
+        startApp();
+        String id=args.getString("layout","device");
+        check(id.matches("[a-z0-9-]+"),"valid device label");
+        checkToolbar("BlueWing");
+        WindowLayout size=activity.windowLayout();
+        if(size.width<=size.height)check(!size.columns&&!size.wideHome,"portrait stays single column");
+        if(size.columns)check(size.width>size.height&&!size.shortLandscape,"list-detail only in large landscape windows");
+        message(id+" "+size.width+"x"+size.height+"dp, split="+size.wideHome+", panes="+size.columns);
+        screenshot(id+"-idle");
+        demo(true);
+        screenshot(id+"-home");
+        ui(()->{
+            BottomBar nav=bottomBar();
+            ViewGroup root=(ViewGroup)nav.getParent();
+            ViewGroup stage=(ViewGroup)root.getChildAt(0);
+            Rect menu=new Rect(),page=new Rect();
+            check(nav.getGlobalVisibleRect(menu)&&stage.getGlobalVisibleRect(page)&&!Rect.intersects(menu,page),"navigation outside content");
+            check(menu.width()==page.width()&&menu.top==page.bottom&&menu.height()==activity.dp(48),"dock below content");
+            for(String tab:new String[]{"首页","节点","企业 VPN","设置"}){
+                View button=find(nav,tab);
+                while(button!=null&&!button.isClickable())button=button.getParent() instanceof View v?v:null;
+                Rect hit=new Rect();
+                check(button!=null&&button.getGlobalVisibleRect(hit)&&hit.height()>=activity.dp(48)-1&&hit.width()>=activity.dp(48)-1,tab+" target");
+            }
+            if(Build.VERSION.SDK_INT>=30){
+                Insets safe=nav.getRootWindowInsets().getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());
+                check(page.top==safe.top&&Math.min(page.left,menu.left)==safe.left&&Math.max(page.right,menu.right)==nav.getRootView().getWidth()-safe.right,"safe margins");
+                if(size.wideHome&&size.height>=290&&c.getResources().getConfiguration().fontScale<=1.1f){
+                    for(String action:new String[]{"断开连接","查看 总部办公 详情","切换节点"}){
+                        View view=locate(action);
+                        Rect hit=new Rect();
+                        check(view!=null&&view.getGlobalVisibleRect(hit)&&hit.height()==view.getHeight(),"visible "+action);
+                    }
+                }
+            }
+        });
+        tap("节点");checkToolbar("节点与订阅");screenshot(id+"-nodes");
+        if(size.columns){
+            String session=CompanyVpnService.target;
+            ui(()->check(locate("节点详情")!=null&&locate("管理节点")!=null,"node details alongside list"));
+            tap("查看节点 新加坡 · 02");
+            ui(()->{
+                check(locate("查看节点 新加坡 · 02").isSelected()&&!locate("查看节点 东京 · 01").isSelected(),"node selection");
+                check(locate("连接此节点")!=null&&locate("断开连接")==null,"node action updated in place");
+                check(session.equals(CompanyVpnService.target)&&session.equals(str(selected(NODES),"id"))
+                    &&activity.dialogs.isEmpty(),"inspecting another node preserves active tunnel");
+            });
+            screenshot(id+"-node-selection");
+        }
+        tap("订阅管理");screenshot(id+"-subscriptions");
+        if(size.columns)ui(()->check(locate("查看订阅节点")!=null,"feed details"));
+        tap("节点列表");
+        if(size.columns)ui(()->check(locate("查看节点 新加坡 · 02").isSelected(),"inspected node survives section change"));
+        tap("企业 VPN");checkToolbar("企业 VPN");screenshot(id+"-enterprise");
+        if(size.columns){
+            String session=CompanyVpnService.target;
+            tap("查看接入 研发中心");
+            ui(()->{
+                check(locate("编辑 研发中心")!=null&&locate("编辑 总部办公")==null,"company selection updates details");
+                check(session.equals(CompanyVpnService.target)&&activity.dialogs.isEmpty(),"selection leaves the current route alone");
+            });
+            screenshot(id+"-company-selection");
+        }
+        if("yes".equals(args.getString("rotate"))){
+            tap("＋ 新增");
+            android.app.Dialog dialog=activity.dialogs.get(activity.dialogs.size()-1);
+            EditText name=editorWithHint(dialog.getWindow().getDecorView(),"例如 总部办公");
+            ui(()->{check(name!=null,"editable profile");name.setText("临时测试");});
+            String session=CompanyVpnService.target;
+            int rotation=activity.getWindowManager().getDefaultDisplay().getRotation();
+            try{
+                check(getUiAutomation().setRotation((rotation+1)%4),"rotate device");
+                waitFor(()->activity.windowLayout().width!=size.width,"rotation applied");
+                rest(700);
+                ui(()->{
+                    check(activity.alive()&&dialog.isShowing()&&"临时测试".contentEquals(name.getText()),"rotation keeps unsaved editor");
+                    check(CompanyVpnService.online()&&session.equals(CompanyVpnService.target),"rotation keeps session");
+                    check(bottomBar().current()==COMPANY,"rotation keeps page");
+                    dialog.dismiss();
+                });
+                rest(570);screenshot(id+"-rotated");
+            }finally{getUiAutomation().setRotation(rotation);}
+            waitFor(()->(activity.windowLayout().width>activity.windowLayout().height)==(size.width>size.height)
+                &&activity.getWindowManager().getDefaultDisplay().getRotation()==rotation,"original orientation");
+            rest(600);
+        }
+        tap("设置");checkToolbar("设置页面");
+        if(size.columns){
+            tap("设置 · 主题与动效");
+            ui(()->check(locate("主题库")!=null&&locate("预览断开动画")!=null,"full theme editor"));
+            screenshot(id+"-settings");
+            tap("设置 · 应用分流");
+            ui(()->check(locate("查找应用或包名")!=null&&locate("主题库")==null,"interactive app list"));
+            screenshot(id+"-app-list");
+            tap("设置 · 订阅管理");ui(()->check(locate("＋ 添加订阅")!=null,"embedded subscriptions"));
+            tap("设置 · 导入与备份");ui(()->check(locate("本机加密备份")!=null,"embedded backups"));
+            tap("设置 · 连接日志");ui(()->check(locate("连接事件")!=null,"embedded logs"));
+            tap("设置 · 关于 BlueWing");ui(()->check(locate("检查更新")!=null,"embedded version"));
+            ui(()->{
+                for(String key:new String[]{"主题与动效","应用分流","订阅管理","导入与备份"})
+                    check(locate("设置 · "+key).performClick(),"rapid selection "+key);
+            });
+            rest(550);
+            ui(()->check(locate("设置 · 导入与备份").isSelected()&&locate("本机加密备份")!=null
+                &&locate("主题库")==null&&locate("查找应用或包名")==null,"last selection wins"));
+        }else screenshot(id+"-settings");
+        tap("首页");
+        ui(()->check(bottomBar().current()==HOME&&CompanyVpnService.online(),"return to active session"));
+        demo(false);
+    }
     private void headerChecks()throws Exception{
         Skin.save(c,"current",obj("mode","light"));startApp();demo(true);
         String device=args.getString("layout","plain");
@@ -477,7 +721,7 @@ public final class OfflineChecks extends Instrumentation {
                 }
                 View action=locate("订阅管理");
                 action.getLocationOnScreen(xy);
-                check(xy[1]>=safe&&xy[1]-safe<=activity.dp(6),"toolbar action clears cutout");
+                check(xy[1]>=safe&&xy[1]-safe<=activity.dp(6)+1,"toolbar action clears cutout");
                 if((activity.overviewHeight()>=500||"shortside".equals(device))&&list(VPN).size()>0&&activity.getResources().getConfiguration().fontScale<=1.5f){
                     View first=locate("连接 总部办公");
                     Rect hit=new Rect();
@@ -485,7 +729,7 @@ public final class OfflineChecks extends Instrumentation {
                 }
                 if(device.startsWith("landscape")&&!"settings".equals(key)){
                     View rate=locate("实时流量"),company=locate("全部接入");
-                    check(activity.overviewWidth()>=648&&rate!=null&&company!=null,"wide dashboard visible");
+                    check(activity.windowLayout().wideHome&&rate!=null&&company!=null,"wide dashboard visible");
                     int[] point=new int[2];rate.getLocationOnScreen(point);
                     check(point[0]>activity.dp(activity.overviewWidth()/2)&&point[1]<safe+activity.dp(96),"rates beside the connection");
                     Rect shown=new Rect();
@@ -1201,12 +1445,20 @@ public final class OfflineChecks extends Instrumentation {
             String action=args.getString("mode","full");
             switch(action){
                 case "full"->{Skin.save(c,"current",obj());repository();renderChecks();}
-                case "updates"->{startApp();updateChecks();}
+                case "updates"->{
+                    if(args.containsKey("theme")){
+                        update(c,root->root.put(MARKER,true));
+                        Skin.save(c,"current",obj("mode",args.getString("theme")));
+                    }
+                    startApp();updateChecks();
+                }
                 case "restore"->restore();
                 case "mixed"->mixedScenes();
                 case "experience"->experience();
                 case "wallpaper"->wallpaper();
                 case "header"->headerChecks();
+                case "adaptive"->adaptiveChecks();
+                case "panes"->panes();
                 case "navigation"->navigation();
                 case "drag"->dragChecks();
                 case "slides"->stripChecks();

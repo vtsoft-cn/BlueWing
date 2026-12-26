@@ -31,21 +31,71 @@ final class Enterprise extends Panel {
         List<JSONObject> all=list(VPN);
         if(all.isEmpty()){
             empty(page,R.drawable.ic_building_2,"添加公司网络","支持 EasyConnect、aTrust 和 SoftEther","添加 VPN 接入",()->editor(null));
+            if(columns()){
+                LinkedPanes panes=new LinkedPanes(this,frame);
+                pad(page,WindowLayout.INSET,0,WindowLayout.INSET,18);
+                panes.primary(add(frame,scroll(page),M,0,1));
+                panes.show("连接方式",0,detail->{
+                    guide(detail);
+                    limitation(detail);
+                });
+                return panes.root;
+            }
             group(page,"连接方式","",null);
-            LinearLayout guide=add(page,card());
-            item(guide,R.drawable.ic_route,s.icon,"自动分流","使用网关下发的私网网段和域名",null);
-            rule(guide);
-            item(guide,R.drawable.ic_layers,s.aux,"补充公司资源","支持 *.example.com 和 192.168.*",null);
+            guide(page);
         }else{
             all.sort(Comparator.comparingInt(p->is(VPN,str(p,"id"))?0:1));
+            if(columns())return showPanes(frame,page,all);
             for(JSONObject profile:all){
                 if(page.getChildCount()>0)gap(page,10);
                 showProfile(page,profile);
             }
         }
+        limitation(page);
+        body(frame,page);return frame;
+    }
+    private void guide(LinearLayout page){
+        LinearLayout guide=add(page,card());
+        item(guide,R.drawable.ic_route,s.icon,"自动分流","使用网关下发的私网网段和域名",null);
+        rule(guide);
+        item(guide,R.drawable.ic_layers,s.aux,"补充公司资源","支持 *.example.com 和 192.168.*",null);
+    }
+    private void limitation(LinearLayout page){
         gap(page,15);
         add(page,note("Android 同时只能使用一个 VPN。切换接入时会先断开当前连接。"));
-        body(frame,page);return frame;
+    }
+    private View showPanes(LinearLayout frame,LinearLayout list,List<JSONObject> all){
+        LinkedPanes panes=new LinkedPanes(this,frame);
+        pad(list,WindowLayout.INSET,0,WindowLayout.INSET,18);
+        ScrollView sc=add(frame,scroll(list),M,0,1);
+        panes.primary(sc);
+        JSONObject selected=find(VPN,app.inspectedCompany);
+        if(selected==null)selected=all.get(0);
+        String current=str(selected,"id");
+        LinearLayout header=top(frame);
+        header.addView(pill(all.size()+" 个接入",s.muted),1);
+        LinkedPanes.Choices choices=add(list,new LinkedPanes.Choices(this));
+        for(JSONObject profile:all){
+            String id=str(profile,"id");
+            String title=str(profile,"name");
+            boolean active=is(VPN,id);
+            LinkedPanes.Choices.Entry entry=choices.new Entry(R.drawable.ic_building_2,active?s.good:s.icon,
+                title,label(profile)+(active?"  ·  "+phase:""),"查看接入 "+title,direction->{
+                    app.inspectedCompany=id;
+                    panes.show("接入详情",direction,detail->showDetail(detail,profile));
+                });
+            if(id.equals(current))entry.select(false);
+        }
+        return panes.root;
+    }
+    private void showDetail(LinearLayout detail,JSONObject selected){
+        lineSummary=null;lineAction=null;previous=null;stale=false;
+        showProfile(detail,selected);
+        group(detail,"企业资源",null,null);
+        LinearLayout resources=add(detail,card());
+        pad(resources,16,14,16,14);
+        showResources(resources,selected);
+        limitation(detail);
     }
     private void showProfile(LinearLayout page,JSONObject p){
         String key=str(p,"id");
@@ -56,7 +106,11 @@ final class Enterprise extends Panel {
         pad(card,14,10,14,12);
         LinearLayout head=add(card,row());
         add(head,badge(R.drawable.ic_building_2,active?s.good:s.icon),42,42,0);gap(head,11);
-        flex(head,lines(str(p,"name"),label(p)+"  ·  "+str(p,"host")+":"+p.optInt("port")));
+        String endpoint=label(p)+"  ·  "+str(p,"host")+":"+p.optInt("port");
+        if(columns()){
+            LinearLayout name=flex(head,col());
+            add(name,txt(str(p,"name"),15,s.ink,true));gap(name,4);add(name,note(endpoint));
+        }else flex(head,lines(str(p,"name"),endpoint));
         add(head,iconButton(R.drawable.ic_pencil,"编辑 "+str(p,"name"),()->editor(p),false),48,48,0);
         gap(card,10);
         rule(card);
@@ -66,7 +120,7 @@ final class Enterprise extends Panel {
         flex(controls,new Space(app));
         if(active&&pending!=null)add(controls,link("取消连接",app::stopTunnel));
         else if(failed)add(controls,link("查看日志",()->app.go(MainActivity.LOGS)));
-        else add(controls,link("查看资源",()->details(p)));
+        else if(!columns())add(controls,link("查看资源",()->details(p)));
         String button=active?(pending!=null?"继续验证":online()?"断开":"取消"):"连接";
         TextView next=add(controls,button(button,!active||pending!=null,()->app.connect(VPN,p)));
         next.setMinHeight(dp(40));pad(next,16,9,16,9);
@@ -110,13 +164,16 @@ final class Enterprise extends Panel {
     }
     void details(JSONObject p){
         Sheet sheet=new Sheet("企业资源");
-        boolean connected=is(VPN,str(p,"id"))&&online();
-        String text=connected?resources:(str(p,"routes")+"\n\n"+str(p,"suffixes")).trim();
-        add(sheet.form,note(connected?"当前生效的网段和域名":p.optBoolean("auto",true)?"连接后将显示网关资源。以下为手动补充的规则。":"手动指定的公司网段和域名"));
-        gap(sheet.form,10);
-        TextView data=add(sheet.form,txt(text.isEmpty()?"暂无手动规则":text,14,s.ink,false));data.setTextIsSelectable(true);
+        showResources(sheet.form,p);
         sheet.primary("编辑接入",()->sheet.finish(()->editor(p)));
         sheet.show();
+    }
+    private void showResources(LinearLayout form,JSONObject p){
+        boolean connected=is(VPN,str(p,"id"))&&online();
+        String text=connected?resources:(str(p,"routes")+"\n\n"+str(p,"suffixes")).trim();
+        add(form,note(connected?"当前生效的网段和域名":p.optBoolean("auto",true)?"连接后将显示网关资源。以下为手动补充的规则。":"手动指定的公司网段和域名"));
+        gap(form,10);
+        TextView data=add(form,txt(text.isEmpty()?"暂无手动规则":text,14,s.ink,false));data.setTextIsSelectable(true);
     }
     // Parse in isolation, without any DNS lookup or contact with the gateway.
     static JSONObject gateway(String input,int fallback)throws Exception{

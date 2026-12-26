@@ -105,16 +105,13 @@ final class Backdrop extends Drawable {
         Rect area=getBounds();
         c.save();c.clipRect(area);
         if(region==Region.FRAME){
-            int top=frame.getPaddingTop(),bottom=frame.getPaddingBottom();
-            if(top>0){
-                c.save();c.clipRect(0,0,w,top);backdrop(c,false);
-                if(s.photo!=null)c.drawColor(alpha(s.paper,155));
-                c.restore();
-            }
-            if(bottom>0){
-                c.save();c.clipRect(0,h-bottom,w,h);backdrop(c,false);
-                if(s.photo!=null)c.drawColor(alpha(s.paper,155));
-                c.restore();
+            // A landscape cutout consumes a side inset, not the navigation
+            // bar inset. Paint the whole window including both edges.
+            backdrop(c,false);
+            if(s.photo!=null){
+                paint.setColor(alpha(s.paper,155));paint.setStyle(Paint.Style.FILL);
+                c.drawRect(0,0,w,frame.getPaddingTop(),paint);
+                c.drawRect(0,h-frame.getPaddingBottom(),w,h,paint);
             }
         }else{
             int offset=region==Region.TABS?h-frame.getPaddingBottom()-area.height():frame.getPaddingTop();

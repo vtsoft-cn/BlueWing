@@ -26,7 +26,7 @@ final class BottomBar extends SlideTrack {
     private final Glyph glyph;
     private final Path clip=new Path(),track=new Path();
     private final RectF rail=new RectF();
-    private final int inset;
+    private int inset;
     private final float density;
     private final RectF bounds=new RectF();
     private float phase=1,span,startLeft,startRight,targetX,textY,gap,iconSize,radius;
@@ -111,6 +111,12 @@ final class BottomBar extends SlideTrack {
             1,tabs.length,false,AccessibilityNodeInfo.CollectionInfo.SELECTION_MODE_SINGLE));
     }
 
+    @Override protected void onMeasure(int widthSpec,int heightSpec){
+        // Keep all destinations within easy reach even on a wide tablet.
+        inset=Math.max(app.dp(10),(MeasureSpec.getSize(widthSpec)-app.dp(840))/2);
+        if(getPaddingLeft()!=inset)setPadding(inset,0,inset,0);
+        super.onMeasure(widthSpec,heightSpec);
+    }
     @Override protected void onLayout(boolean changed,int l,int t,int r,int b){
         super.onLayout(changed,l,t,r,b);
         // A relayout of the page above us (including an inset change) may
@@ -143,6 +149,11 @@ final class BottomBar extends SlideTrack {
     }
 
     void previewStrength(int strength){glass.strength(strength);invalidate();}
+    @Override public boolean dispatchTouchEvent(MotionEvent event){
+        if(event.getActionMasked()==MotionEvent.ACTION_DOWN
+            &&(event.getX()<inset||event.getX()>getWidth()-inset))return false;
+        return super.dispatchTouchEvent(event);
+    }
     @Override boolean followOutside(){return true;}
     int current(){return active;}
     void select(int page,boolean moving){

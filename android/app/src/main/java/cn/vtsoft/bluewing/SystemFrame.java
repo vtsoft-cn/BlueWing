@@ -14,7 +14,7 @@ final class SystemFrame extends LinearLayout {
     private final Paint navigation=new Paint();
     private final boolean systemDark;
     private boolean buttons, dark;
-    private int left, right, bottom;
+    private int left, right, bottom,safeBottom;
     private int panel, accent;
 
     SystemFrame(Activity activity){
@@ -24,6 +24,13 @@ final class SystemFrame extends LinearLayout {
         setOrientation(VERTICAL);
         setWillNotDraw(false);
         window.setStatusBarColor(Color.TRANSPARENT);
+        if(Build.VERSION.SDK_INT>=28){
+            WindowManager.LayoutParams p=window.getAttributes();
+            p.layoutInDisplayCutoutMode=Build.VERSION.SDK_INT>=30
+                ?WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                :WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+            window.setAttributes(p);
+        }
         if(Build.VERSION.SDK_INT>=30){
             window.setDecorFitsSystemWindows(false);
             window.setNavigationBarColor(Color.TRANSPARENT);
@@ -42,11 +49,19 @@ final class SystemFrame extends LinearLayout {
     }
 
     int foreground(){return Skin.foreground(panel);}
+    int safeBottom(){return safeBottom;}
 
     @Override public WindowInsets onApplyWindowInsets(WindowInsets insets){
-        if(Build.VERSION.SDK_INT<30)return super.onApplyWindowInsets(insets);
-        Insets safe=insets.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout()|WindowInsets.Type.ime());
-        setPadding(safe.left,safe.top,safe.right,safe.bottom);
+        if(Build.VERSION.SDK_INT<30){
+            if(Build.VERSION.SDK_INT>=28){
+                DisplayCutout cut=insets.getDisplayCutout();
+                setPadding(cut==null?0:cut.getSafeInsetLeft(),0,cut==null?0:cut.getSafeInsetRight(),0);
+            }
+            return super.onApplyWindowInsets(insets);
+        }
+        Insets safe=insets.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());
+        safeBottom=safe.bottom;
+        setPadding(safe.left,safe.top,safe.right,Math.max(safe.bottom,insets.getInsets(WindowInsets.Type.ime()).bottom));
         Insets nav=insets.getInsets(WindowInsets.Type.navigationBars());
         Insets taps=insets.getInsets(WindowInsets.Type.tappableElement());
         boolean keys=(nav.bottom>0&&taps.bottom>0)||(nav.left>0&&taps.left>0)||(nav.right>0&&taps.right>0);

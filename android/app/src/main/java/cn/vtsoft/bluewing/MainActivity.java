@@ -28,15 +28,20 @@ public final class MainActivity extends Activity {
     private SystemFrame root;
     private FrameLayout stage;
     private BottomBar nav;
+    private WindowLayout layout;
+    String inspectedCompany="",inspectedNode="",inspectedFeed="";
+    int settingsSection=THEMES;
+    boolean settingsDetail;
     AppUpdates updates;
     void updateChanged(){
         if(nav!=null)nav.updateBadge();
         if(screen instanceof Preferences settings)settings.updateVersion();
+        if(screen instanceof SettingsPanes panes)panes.updateVersion();
     }
     private Animator reveal;
     private ValueAnimator tabSlide;
     private boolean deferredRefresh;
-    private static final android.view.animation.PathInterpolator TAB_EASE=
+    static final android.view.animation.PathInterpolator TAB_EASE=
         new android.view.animation.PathInterpolator(.29f,.08f,.2f,1);
     private int pressX,pressY;
     private long pressTime;
@@ -46,7 +51,7 @@ public final class MainActivity extends Activity {
     private final Deque<Integer> trail=new ArrayDeque<>();
     // Primary tabs stay mounted in the navigation bar. The content is rebuilt
     // lazily, so remember each independent list, including the two node tabs.
-    private static final int FEEDS=FILES+1;
+    static final int FEEDS=FILES+1;
     private final int[] positions=new int[FEEDS+1];
     int nodeLimit=Nodes.BATCH;
     Skin skin;
@@ -54,7 +59,7 @@ public final class MainActivity extends Activity {
     boolean subscriptions=false,showHttp=false;
     int themeTab;
     final int[] themeOffsets=new int[3];
-    String filter="",query="";
+    String filter="",query="",appSearch="";
     final Map<String,Long> timings=new HashMap<>();
     final Set<String> testing=new HashSet<>();
     private String requestedList="",requestedId="";
@@ -82,15 +87,43 @@ public final class MainActivity extends Activity {
     };
     boolean alive(){return !isFinishing()&&!isDestroyed();}
     int dp(float v){return Math.round(getResources().getDisplayMetrics().density*v);}
-    int overviewWidth(){
-        int pixels=root.getWidth()-root.getPaddingLeft()-root.getPaddingRight();
-        return pixels>0?Math.round(pixels/getResources().getDisplayMetrics().density):getResources().getConfiguration().screenWidthDp;
+    int statusInset(){return root.getPaddingTop();}
+    private WindowLayout measureWindow(){
+        int w=root.getWidth()-root.getPaddingLeft()-root.getPaddingRight();
+        int h=root.getHeight()-root.getPaddingTop()-root.safeBottom();
+        float d=getResources().getDisplayMetrics().density;
+        android.content.res.Configuration c=getResources().getConfiguration();
+        return new WindowLayout(w>0?Math.round(w/d):c.screenWidthDp,
+            h>0?Math.round(h/d):c.screenHeightDp,c.fontScale);
     }
-    int overviewHeight(){
-        int pixels=root.getHeight()-root.getPaddingTop()-root.getPaddingBottom();
-        float density=getResources().getDisplayMetrics().density;
-        int safeHeight=pixels>dp(200)?Math.round(pixels/density):getResources().getConfiguration().screenHeightDp-58;
-        return safeHeight-BottomBar.HEIGHT_DP;
+    WindowLayout windowLayout(){return layout!=null?layout:measureWindow();}
+    int overviewWidth(){return windowLayout().width;}
+    int overviewHeight(){return windowLayout().contentHeight;}
+    // Do not persist editor fields (including passwords) in a saved-state
+    // bundle. Existing sheets survive a resize and keep their own focus.
+    private final Runnable resize=()->{
+        if(!alive()||skin==null||layout==null)return;
+        WindowLayout next=measureWindow();
+        if(next.width==layout.width&&next.height==layout.height)return;
+        savePosition();stopTabSlide();
+        if(reveal!=null)reveal.cancel();
+        if(next.columns!=layout.columns){
+            if(next.columns&&page>SETTINGS){
+                settingsSection=page;settingsDetail=true;page=SETTINGS;
+                if(Objects.equals(trail.peek(),SETTINGS))trail.pop();
+            }else if(!next.columns&&page==SETTINGS&&settingsDetail&&settingsSection>SETTINGS){
+                trail.push(SETTINGS);
+                if(settingsSection==FEEDS){page=NODE;subscriptions=true;}
+                else page=settingsSection;
+            }
+        }
+        layout=next;
+        for(Dialog d:dialogs)if(d.isShowing())Panel.fitDialog(d,this);
+        paint(false,0);
+    };
+    @Override public void onConfigurationChanged(android.content.res.Configuration config){
+        super.onConfigurationChanged(config);
+        root.requestApplyInsets();root.requestLayout();
     }
     void message(String message){if(alive())Toast.makeText(this,message,Toast.LENGTH_SHORT).show();}
     @Override protected void onCreate(Bundle state){
@@ -100,6 +133,11 @@ public final class MainActivity extends Activity {
             themeTab=state.getInt("themeTab");
             page=state.getInt("page");subscriptions=state.getBoolean("subscriptions");
             filter=state.getString("filter","");query=state.getString("search","");
+            inspectedCompany=state.getString("companyDetail","");
+            inspectedNode=state.getString("nodeDetail","");
+            inspectedFeed=state.getString("feedDetail","");
+            settingsSection=state.getInt("settingsSection",THEMES);
+            settingsDetail=state.getBoolean("settingsDetail");
             nodeLimit=state.getInt("nodeLimit",Nodes.BATCH);
             showHttp=state.getBoolean("showHttp");
             restorePositions(state.getIntArray("scrolls"),positions);
@@ -113,6 +151,13 @@ public final class MainActivity extends Activity {
         if(Build.VERSION.SDK_INT>=33)getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
             android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT,this::goBack);
         root=new SystemFrame(this);
+        root.getViewTreeObserver().addOnGlobalLayoutListener(()->{
+            if(layout==null||!alive())return;
+            WindowLayout next=measureWindow();
+            if(next.width!=layout.width||next.height!=layout.height){
+                root.removeCallbacks(resize);root.post(resize);
+            }
+        });
         stage=new FrameLayout(this){
             @Override public boolean onInterceptTouchEvent(MotionEvent event){
                 if(event.getActionMasked()==MotionEvent.ACTION_DOWN){
@@ -175,6 +220,7 @@ public final class MainActivity extends Activity {
         skin=Skin.load(this);
         playhead.speed(skin.tempo);
         root.style(skin);
+        layout=measureWindow();
         if(nav!=null)root.removeView(nav);
         nav=new BottomBar(this);root.addView(nav,new LinearLayout.LayoutParams(M,dp(BottomBar.HEIGHT_DP)));
     }
@@ -183,9 +229,9 @@ public final class MainActivity extends Activity {
         Skin.save(this,"current",next);
         applySkin();paint(true,0);
     }
-    private Panel create(int route){
+    Panel create(int route){
         return switch(route){
-            case NODE->new Nodes(this);
+            case NODE,FEEDS->new Nodes(this);
             case COMPANY->new Enterprise(this);
             case SETTINGS->new Preferences(this);
             case THEMES->new Themes(this);
@@ -213,7 +259,14 @@ public final class MainActivity extends Activity {
     void refreshNodeTimings(){
         if(screen instanceof Nodes nodes&&!subscriptions)nodes.readings();
     }
-    void go(int next){navigate(next,false);}
+    void go(int next){
+        if(layout.columns&&next>SETTINGS){
+            if(screen instanceof SettingsPanes panes){panes.open(next);return;}
+            settingsSection=next;settingsDetail=true;
+            next=SETTINGS;
+        }
+        navigate(next,false);
+    }
     private void navigate(int next,boolean shortcut){
         if(next==page){
             ScrollView scroll=findScroll(stage);
@@ -257,7 +310,9 @@ public final class MainActivity extends Activity {
         transition(next);
     }
     @Override public void onBackPressed(){goBack();}
-    private ScrollView findScroll(View view){
+    ScrollView findScroll(View view){
+        if(view.getTag() instanceof SettingsPanes panes)return panes.activeScroll();
+        if(view.getTag() instanceof ScrollView primary)return primary;
         if(view instanceof ScrollView)return (ScrollView)view;
         if(view instanceof ViewGroup group)for(int i=group.getChildCount()-1;i>=0;i--){
             ScrollView result=findScroll(group.getChildAt(i));if(result!=null)return result;
@@ -265,21 +320,21 @@ public final class MainActivity extends Activity {
         return null;
     }
     private int listKey(){return page==NODE&&subscriptions?FEEDS:page;}
-    private void savePosition(){
+    private int scrollKey(){return screen instanceof SettingsPanes?settingsSection:listKey();}
+    void savePosition(){
         ScrollView sc=findScroll(stage);
         if(sc==null)return;
-        if(page==THEMES)themeOffsets[themeTab]=sc.getScrollY();
-        else positions[listKey()]=sc.getScrollY();
+        if(scrollKey()==THEMES)themeOffsets[themeTab]=sc.getScrollY();
+        else positions[scrollKey()]=sc.getScrollY();
     }
     void switchNodeSection(ScrollView sc,boolean feeds){
         hideKeyboard();
         positions[listKey()]=sc.getScrollY();
         subscriptions=feeds;
-        restoreScroll(sc);
     }
-    private void restoreScroll(ScrollView sc){
+    void restoreScroll(ScrollView sc){
         if(sc==null)return;
-        int y=page==THEMES?themeOffsets[themeTab]:positions[listKey()];
+        int y=scrollKey()==THEMES?themeOffsets[themeTab]:positions[scrollKey()];
         sc.getViewTreeObserver().addOnPreDrawListener(new ViewTreeObserver.OnPreDrawListener(){
             @Override public boolean onPreDraw(){
                 sc.getViewTreeObserver().removeOnPreDrawListener(this);
@@ -291,7 +346,7 @@ public final class MainActivity extends Activity {
         if(!alive()||skin==null)return;
         savePosition();paint(false,1);
     }
-    boolean active(Panel view){return alive()&&screen==view;}
+    boolean active(Panel view){return alive()&&(screen==view||screen instanceof SettingsPanes panes&&panes.owns(view));}
     private void stopTabSlide(){
         if(tabSlide==null)return;
         ValueAnimator old=tabSlide;
@@ -342,7 +397,7 @@ public final class MainActivity extends Activity {
         boolean tabs=moving&&!skin.still&&direction!=0&&before!=null&&nav.isShown()
             &&nav.current()!=targetTab&&stage.getWidth()>0;
         if(before!=null)before.dispose();
-        screen=create(page);
+        screen=page==SETTINGS&&layout.columns?new SettingsPanes(this):create(page);
         nav.select(targetTab,tabs);
         View previous=stage.getChildCount()==0?null:stage.getChildAt(stage.getChildCount()-1);
         if(previous!=null)previous.animate().cancel();
@@ -520,6 +575,11 @@ public final class MainActivity extends Activity {
         out.putInt("nodeLimit",nodeLimit);out.putBoolean("showHttp",showHttp);
         out.putInt("themeTab",themeTab);out.putInt("page",page);out.putBoolean("subscriptions",subscriptions);
         out.putString("filter",filter);out.putString("search",query);
+        out.putString("companyDetail",inspectedCompany);
+        out.putString("nodeDetail",inspectedNode);
+        out.putString("feedDetail",inspectedFeed);
+        out.putInt("settingsSection",settingsSection);
+        out.putBoolean("settingsDetail",settingsDetail);
         out.putString("requestKind",requestedList);out.putString("requestId",requestedId);
         out.putBoolean("local",savingLocal);out.putIntArray("trail",trail.stream().mapToInt(Integer::intValue).toArray());
     }
@@ -536,6 +596,7 @@ public final class MainActivity extends Activity {
         foreground=false;MAIN.removeCallbacks(clock);updates.pause();super.onPause();
     }
     @Override protected void onDestroy(){
+        root.removeCallbacks(resize);
         updates.pause();
         stopTabSlide();
         if(reveal!=null)reveal.cancel();

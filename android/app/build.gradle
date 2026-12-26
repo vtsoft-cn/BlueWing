@@ -4,12 +4,14 @@ plugins {
 
 // Use the same version as the desktop app, including tags prepared by CI.
 // Reserve the last three digits for prereleases so retries keep the same code.
-def appVersion = new groovy.json.JsonSlurper().parse(rootProject.file('../package.json')).version
+def previewVersion = providers.gradleProperty('bluewingPreviewVersion').orNull
+def appVersion = previewVersion ?: new groovy.json.JsonSlurper().parse(rootProject.file('../package.json')).version
 def parts = (appVersion =~ /^(\d{1,3})\.(\d{1,2})\.(\d{1,2})(?:-(alpha|beta|rc)\.([1-9]\d{0,2}))?$/)
 if (!parts.matches() || parts[0][1].toInteger() > 209 || (parts[0][5] ?: '0').toInteger() > 299) {
     throw new GradleException("Version cannot be encoded for Android: ${appVersion}")
 }
 def (_, major, minor, patch, channel, serial) = parts[0]
+if (previewVersion && !channel) throw new GradleException('The separate preview app requires a prerelease version')
 def buildIndex = channel ? [alpha: 0, beta: 300, rc: 600][channel] + serial.toInteger() : 999
 def appVersionCode = ((major.toInteger() * 100 + minor.toInteger()) * 100 + patch.toInteger()) * 1000 + buildIndex
 
@@ -43,12 +45,19 @@ android {
         }
     }
     defaultConfig {
-        applicationId 'cn.vtsoft.bluewing'
+        applicationId previewVersion ? 'cn.vtsoft.bluewing.preview' : 'cn.vtsoft.bluewing'
+        manifestPlaceholders = [launcherName: previewVersion ? 'BlueWing 预览' : '@string/app_name']
+        buildConfigField 'boolean', 'PREVIEW', previewVersion ? 'true' : 'false'
         minSdk 26
         targetSdk 35
         testInstrumentationRunner 'cn.vtsoft.bluewing.OfflineChecks'
         versionCode appVersionCode
         versionName appVersion
+    }
+    // Opt-in only. Install beside the official app without reading its data
+    // or accessing its signing key. Keep release optimizations and notices.
+    if (previewVersion) {
+        buildTypes.release.signingConfig = signingConfigs.debug
     }
 }
 

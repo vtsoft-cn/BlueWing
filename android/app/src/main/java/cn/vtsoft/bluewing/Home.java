@@ -42,51 +42,51 @@ final class Home extends Panel {
         else new ExchangeFiles(app).importSheet();
     }
     @Override View render(){
-        int available=app.overviewHeight(),screen=app.overviewWidth();
-        boolean split=(screen>=560&&screen>available*1.16f)||(screen>=700&&screen>available*.92f);
-        boolean denseChart=split?available<295:available<575;
-        float font=app.getResources().getConfiguration().fontScale;
-        boolean shortWide=split&&available<253&&font<=1.15f;
-        int margin=space(),gutter=shortWide?8:available<652?10:14;
-        int content=screen-2*margin;
+        WindowLayout window=app.windowLayout();
+        int available=window.contentHeight;
+        int heading=window.large?Math.max(toolbarHeight(),60):toolbarHeight();
+        int gutter=window.shortLandscape?10:window.large?16:available<652?10:14;
+        boolean split=window.wideHome,compact=split&&window.shortLandscape;
+        int content=window.width-2*space();
         int pane=split?(content-gutter)/2:content;
-        int hero=Math.min(225,Math.max(148,Math.round(pane*.478f)));
-        if(shortWide)hero=Math.max(116,Math.min(hero,available-104));
-        else if(split&&font<1.25f)hero=Math.max(136,Math.min(hero,available-110));
-        if(font>1.5f)hero=Math.max(hero,Math.round(100+43*font));
-        int heading=toolbarHeight();
+        float font=app.getResources().getConfiguration().fontScale;
         List<JSONObject> profiles=list(VPN);
-        // Keep the graph readable before showing a second company or more history.
-        int graphBase=shortWide?62:denseChart?76:114;
-        int fixed=heading+hero+48+3*gutter+graphBase+48+68+4;
-        int maxRows=split?(available>=560?3:available>=470?2:1):available-fixed>=315?3:available-fixed>=173?2:1;
-        int count=Math.min(maxRows,Math.max(profiles.size(),1));
-        int entries=profiles.isEmpty()?62:58*count;
-        // With a short viewport the shortcuts scroll below the fold. Fit the
-        // first company action in full before spending height on the chart.
-        int graphRoom=split?available-graphBase-gutter-48-entries-14:available-fixed-entries;
-        if(!split&&graphRoom<47)graphRoom+=64+gutter;
-        int extraType=Math.max(0,Math.round((font-1)*(22+count*22)));
-        graphHeight=Math.max(denseChart?44:50,Math.min(screen>=650?245:187,graphRoom-extraType));
+        boolean denseChart=compact||!split&&available<575;
+        int hero=Math.min(window.large?332:225,Math.max(148,Math.round(pane*.478f)));
+        if(!split&&window.large)hero=Math.min(hero,Math.max(170,Math.round(available*.31f)));
+        int count,toolRows=3;
+        if(compact){
+            // Align both cards at their top and bottom. The four main
+            // destinations always keep the same full-height dock below them.
+            hero=Math.max(120,Math.min(265,available-heading-48-gutter));
+            if(font>1.15f)hero=Math.max(hero,Math.round(94+48*font));
+            count=1;
+        }else if(window.columns){
+            toolRows=Math.min(3,Math.max(1,(available-heading-290)/58));
+            count=Math.min(toolRows,Math.max(1,profiles.size()));
+            int toolsHeight=48+58*toolRows;
+            int room=available-heading-48-2*gutter-toolsHeight;
+            hero=Math.max(169,Math.min(room,Math.round(pane*.54f)));
+            graphHeight=hero+48-114;
+        }else{
+            int fixed=heading+hero+48+3*gutter+(denseChart?76:114)+48+68+4;
+            count=Math.min(Math.max(profiles.size(),1),available-fixed>=315?3:available-fixed>=173?2:1);
+            int entries=profiles.isEmpty()?62:58*count;
+            int room=available-fixed-entries;
+            if(room<47)room+=64+gutter;
+            int extraType=Math.max(0,Math.round((font-1)*(22+count*22)));
+            graphHeight=Math.max(denseChart?44:50,Math.min(window.large?382:187,room-extraType));
+        }
 
         LinearLayout root=page();
-        pad(root,margin,0,margin,12);
+        pad(root,space(),0,space(),compact?6:12);
+        toolbar(root,heading,compact,content,font);
         LinearLayout primary=root,secondary=root;
         if(split){
             LinearLayout pair=add(root,row());pair.setGravity(Gravity.TOP|Gravity.START);
             primary=flex(pair,col());gap(pair,gutter);secondary=flex(pair,col());
+            if(compact)secondary.setMinimumHeight(dp(hero+48));
         }
-        LinearLayout header=add(primary,row(),M,heading,0);
-        ImageView logo=add(header,new ImageView(app),29,29,0);
-        logo.setImageResource(R.drawable.bluewing);
-        logo.setColorFilter(new PorterDuffColorFilter(alpha(s.icon,65),PorterDuff.Mode.SRC_ATOP));
-        gap(header,8);
-        TextView wordmark=flex(header,one(txt("BlueWing",21,s.ink,true)));
-        wordmark.setLetterSpacing(-.027f);
-        if(android.os.Build.VERSION.SDK_INT>=28)wordmark.setAccessibilityHeading(true);
-        add(header,iconButton(R.drawable.ic_rss,"订阅管理",()->app.openNodes(true),false),48,48,0);
-        add(header,iconButton(R.drawable.ic_plus,"导入节点或订阅",()->new ExchangeFiles(app).importSheet(),false),48,48,0);
-
         connection(primary,pane,hero);
         if(!failure.isEmpty()||pending!=null){
             gap(primary,gutter);
@@ -96,18 +96,88 @@ final class Home extends Panel {
                 verify?"需要身份验证":"连接失败",verify?"点击继续验证":failure,3,verify?app::verify:()->app.go(LOGS));
         }
         if(!split)gap(primary,gutter);
-        flow(secondary,pane,denseChart,shortWide);
+        flow(secondary,pane,denseChart,compact);
         gap(secondary,gutter);
-        companies(secondary,profiles,count);
-        gap(primary,gutter);
-        LinearLayout shortcuts=add(primary,row());shortcuts.setClipChildren(false);
-        shortcut(shortcuts,R.drawable.ic_app_window,"应用分流",s.aux,()->app.go(APPS));
-        gap(shortcuts,gutter);
-        shortcut(shortcuts,R.drawable.ic_file_text,"连接日志",s.icon,()->app.go(LOGS));
+        if(compact){
+            compactCompany(secondary,profiles);
+        }else if(window.columns){
+            gap(primary,gutter);
+            companies(secondary,profiles,count);
+            tools(primary,toolRows);
+        }else{
+            companies(secondary,profiles,count);
+            gap(primary,gutter);
+            LinearLayout shortcuts=add(primary,row());shortcuts.setClipChildren(false);
+            shortcut(shortcuts,R.drawable.ic_app_window,"应用分流",s.aux,()->app.go(APPS));
+            gap(shortcuts,gutter);
+            shortcut(shortcuts,R.drawable.ic_file_text,"连接日志",s.icon,()->app.go(LOGS));
+        }
         return scroll(root);
     }
+    private void toolbar(LinearLayout parent,int height,boolean compact,int content,float font){
+        boolean large=app.windowLayout().large;
+        LinearLayout header=add(parent,row(),M,height,0);
+        int size=large?34:29;
+        ImageView logo=add(header,new ImageView(app),size,size,0);
+        logo.setImageResource(R.drawable.bluewing);
+        logo.setColorFilter(new PorterDuffColorFilter(alpha(s.icon,65),PorterDuff.Mode.SRC_ATOP));
+        gap(header,8);
+        TextView wordmark=flex(header,one(txt("BlueWing",large?23:21,s.ink,true)));
+        wordmark.setLetterSpacing(-.027f);
+        if(android.os.Build.VERSION.SDK_INT>=28)wordmark.setAccessibilityHeading(true);
+        if(compact){
+            boolean full=content>=Math.round(520*font);
+            headerTool(header,R.drawable.ic_app_window,"应用分流",full,()->app.go(APPS));
+            headerTool(header,R.drawable.ic_file_text,"连接日志",full,()->app.go(LOGS));
+            gap(header,8);
+            View line=add(header,new View(app),1,18,0);line.setBackgroundColor(s.edge);
+            gap(header,6);
+        }
+        add(header,iconButton(R.drawable.ic_rss,"订阅管理",()->app.openNodes(true),false),48,48,0);
+        add(header,iconButton(R.drawable.ic_plus,"导入节点或订阅",()->new ExchangeFiles(app).importSheet(),false),48,48,0);
+    }
+    private void headerTool(LinearLayout header,int glyph,String title,boolean full,Runnable run){
+        if(!full){add(header,iconButton(glyph,title,run,false),48,48,0);return;}
+        LinearLayout tool=add(header,row(),W,48,0);
+        pad(tool,12,0,12,0);
+        add(tool,icon(glyph,s.icon,17),17,17,0);gap(tool,7);
+        add(tool,one(txt(title,13,s.ink,true)));
+        action(tool,s.control,run);
+    }
+    private void tools(LinearLayout parent,int rows){
+        LinearLayout card=add(parent,card());
+        LinearLayout head=add(card,row(),M,48,0);pad(head,15,0,13,0);
+        flex(head,heading("常用工具"));
+        if(rows==1){
+            LinearLayout row=add(card,row());
+            LinearLayout apps=flex(row,col()),logs=flex(row,col());
+            item(apps,0,s.aux,"应用分流","",()->app.go(APPS));
+            item(logs,0,s.icon,"连接日志","",()->app.go(LOGS));return;
+        }
+        tool(card,R.drawable.ic_app_window,s.aux,"应用分流","选择不经过代理的应用",APPS);
+        rule(card);
+        tool(card,R.drawable.ic_file_text,s.icon,"连接日志","查看连接记录和错误详情",LOGS);
+        if(rows>=3){
+            rule(card);
+            tool(card,R.drawable.ic_folder_open,s.icon,"导入与备份","导入节点或管理本机备份",FILES);
+        }
+    }
+    private void tool(LinearLayout card,int glyph,int color,String label,String hint,int page){
+        LinearLayout line=item(card,glyph,color,label,hint,()->app.go(page));
+        pad(line,13,7,11,7);
+    }
+    private void compactCompany(LinearLayout parent,List<JSONObject> profiles){
+        LinearLayout panel=add(parent,card());
+        if(profiles.isEmpty()){
+            LinearLayout row=item(panel,R.drawable.ic_plus,s.aux,"添加企业 VPN","EasyConnect · aTrust · SoftEther",
+                ()->new Enterprise(app).editor(null));
+            row.setMinimumHeight(dp(64));return;
+        }
+        profiles.sort(java.util.Comparator.comparingInt(p->is(VPN,str(p,"id"))?0:1));
+        companyRow(panel,profiles.get(0),true);
+    }
     private void shortcut(LinearLayout parent,int glyph,String name,int color,Runnable action){
-        LinearLayout surface=flex(parent,card()),row=add(surface,row(),M,56,0);
+        LinearLayout surface=flex(parent,card()),row=add(surface,row(),M,app.windowLayout().shortLandscape?48:56,0);
         pad(row,12,0,9,0);
         add(row,icon(glyph,color,19),19,19,0);gap(row,8);flex(row,one(txt(name,14,s.ink,true)));
         add(row,icon(R.drawable.ic_chevron_right,s.muted,16),16,16,0);
@@ -125,24 +195,26 @@ final class Home extends Panel {
         stage.button.setContentDescription(command());
         action(stage.button,36,this::connect);
         stage.button.setEnabled(!"正在断开".equals(phase));
-        int inset=pane<340?13:17;
+        boolean large=pane>=500&&h>=230;
+        int inset=large?24:pane<340?13:17;
+        int caption=large?14:12;
         int textWidth=s.mounted()?Math.max(128,Math.min(pane-148,(int)(pane*.456f))):pane-105;
         LinearLayout text=layer(stage,col(),textWidth,M,Gravity.START|Gravity.CENTER_VERTICAL,0,0);
         text.setGravity(Gravity.CENTER_VERTICAL|Gravity.START);pad(text,inset,0,0,0);
         int status=online()?s.good:busy()?s.warn:failure.isEmpty()?s.muted:s.bad;
         LinearLayout meta=add(text,row());
         add(meta,icon(corporate?R.drawable.ic_building_2:R.drawable.ic_route,s.icon,15),15,15,0);
-        gap(meta,5);add(meta,one(txt(corporate?"企业 VPN":"公网代理",12,s.ink,true)));
-        int statusWidth=11+phase.length()*12;
+        gap(meta,5);add(meta,one(txt(corporate?"企业 VPN":"公网代理",caption,s.ink,true)));
+        int statusWidth=11+phase.length()*caption;
         boolean stack=app.getResources().getConfiguration().fontScale*(78+statusWidth)>textWidth-inset;
         if(stack){gap(text,4);meta=add(text,row());}
         else gap(meta,9);
         add(meta,new View(app),6,6,0).setBackground(tile(status,3));gap(meta,4);
-        flex(meta,one(txt(phase,12,status,true)));
+        flex(meta,one(txt(phase,caption,status,true)));
 
-        LinearLayout selector=add(text,row(),M,48,0);
+        LinearLayout selector=add(text,row(),M,large?64:48,0);
         String label=busy()?title:empty?"添加节点":str(selected,"name");
-        TextView name=add(selector,one(txt(label,pane<350?21:23,s.ink,true)));
+        TextView name=add(selector,one(txt(label,large?30:pane<350?21:23,s.ink,true)));
         name.setMaxWidth(dp(textWidth-inset-21));
         name.setLetterSpacing(-.018f);
         gap(selector,4);
@@ -151,11 +223,11 @@ final class Home extends Panel {
         action(selector,s.control,choose);
         if(selected!=null&&(!stack||h>=132)){
             String sub=corporate?Enterprise.label(selected):Nodes.description(selected);
-            add(text,one(txt(sub,11.5f,s.muted,false)));gap(text,7);
+            add(text,one(txt(sub,large?14:11.5f,s.muted,false)));gap(text,large?12:7);
         }
         LinearLayout line=add(text,row());
         add(line,icon(R.drawable.ic_clock_3,s.muted,14),14,14,0);gap(line,5);
-        elapsed=flex(line,one(txt("",12,s.muted,true)));elapsed.setFontFeatureSettings("tnum");
+        elapsed=flex(line,one(txt("",caption,s.muted,true)));elapsed.setFontFeatureSettings("tnum");
         // The complete footer is a separate, explicit destination. It never
         // starts or stops a tunnel, even on an empty installation.
         LinearLayout foot=add(surface,row(),M,48,0);
@@ -169,7 +241,7 @@ final class Home extends Panel {
         action(foot,s.control,choose);
     }
     private void flow(LinearLayout parent,int pane,boolean dense,boolean shortWide){
-        LinearLayout surface=add(parent,card());
+        LinearLayout surface=shortWide?add(parent,card(),M,W,1):add(parent,card());
         int inset=pane<340?12:16;
         int edge=shortWide?5:10;
         pad(surface,inset,dense?edge:0,inset,edge);
@@ -188,7 +260,10 @@ final class Home extends Panel {
             LinearLayout title=add(metric,row());
             add(title,icon(i==0?R.drawable.ic_arrow_down:i==1?R.drawable.ic_arrow_up:R.drawable.ic_layers,col,14),14,14,0);
             gap(title,4);flex(title,one(txt(i==0?"下载":i==1?"上传":dense&&pane<309?"累计":"本次累计",12,s.muted,false)));
-            if(dense)add(title,icon(R.drawable.ic_chevron_right,s.muted,13),13,13,0);
+            if(dense){
+                add(title,icon(R.drawable.ic_chevron_right,s.muted,12),12,12,0);
+                if(i<2)gap(title,pane<335?5:12);
+            }
             if(dense&&i==2)metric.setContentDescription("本次累计");
             gap(metric,3);
             TextView v=rate[i]=add(metric,one(txt("",20,s.ink,true)));
@@ -197,7 +272,7 @@ final class Home extends Panel {
             action(metric,s.control,()->new Ranking(app).open(index==1,index==2));
         }
         gap(surface,4);
-        chart=add(surface,new TrafficChart(app,s),M,graphHeight,0);
+        chart=add(surface,new TrafficChart(app,s),M,shortWide?40:graphHeight,shortWide?1:0);
         chart.setContentDescription("流量曲线，左右拖动查看采样值");
     }
     private void companies(LinearLayout parent,List<JSONObject> profiles,int count){
@@ -217,32 +292,37 @@ final class Home extends Panel {
         profiles.sort(java.util.Comparator.comparingInt(p->is(VPN,str(p,"id"))?0:1));
         for(int i=0;i<count;i++){
             if(i>0)rule(panel);
-            JSONObject p=profiles.get(i);
-            String name=str(p,"name");
-            boolean active=is(VPN,str(p,"id"));
-            LinearLayout entry=add(panel,row());pad(entry,13,2,0,7);
-            add(entry,badge(R.drawable.ic_building_2,active?s.good:s.aux),38,38,0);gap(entry,10);
-            final String status=active?phase:p.optBoolean("auto",true)?"自动分流":"手动分流";
-            String protocol=Enterprise.label(p);
-            String detailText=protocol+" · "+status;
-            LinearLayout info=flex(entry,lines(name,detailText));
-            TextView secondary=(TextView)info.getChildAt(1);
-            secondary.addOnLayoutChangeListener((v,l,t,r,b,oldL,oldT,oldR,oldB)->{
-                String shown=secondary.getPaint().measureText(detailText)<=r-l?detailText:active?status:protocol;
-                if(!shown.contentEquals(secondary.getText()))secondary.setText(shown);
-            });
-            info.setMinimumHeight(dp(48));info.setGravity(Gravity.CENTER_VERTICAL);
-            Runnable detail=()->new Enterprise(app).details(p);
-            action(info,s.control,detail);
-            gap(entry,6);
-            String label=active?(pending!=null?"验证":online()?"断开":"取消"):"连接";
-            LinearLayout hit=add(entry,col(),W,48,0);hit.setGravity(CENTER);pad(hit,3,0,2,0);
-            TextView button=add(hit,mid(one(txt(label,13,active?s.ink:s.on,true))),W,34,0);
-            pad(button,14,0,14,0);button.setBackground(shape(active?s.card:s.accent,s.control,s.edge,active?1:0));
-            hit.setContentDescription(label+" "+name);Motion.press(hit,s);action(hit,s.control,()->app.connect(VPN,p));
-            hit.setEnabled(!"正在断开".equals(phase));
-            add(entry,iconButton(R.drawable.ic_chevron_right,"查看 "+name+" 详情",detail,false),48,48,0);
+            companyRow(panel,profiles.get(i),false);
         }
+    }
+    private void companyRow(LinearLayout panel,JSONObject p,boolean compact){
+        String name=str(p,"name");
+        boolean active=is(VPN,str(p,"id"));
+        LinearLayout entry=add(panel,row());pad(entry,13,compact?8:2,0,compact?8:7);
+        entry.setMinimumHeight(dp(compact?64:58));
+        add(entry,badge(R.drawable.ic_building_2,active?s.good:s.aux),38,38,0);gap(entry,10);
+        final String status=active?phase:p.optBoolean("auto",true)?"自动分流":"手动分流";
+        String protocol=Enterprise.label(p);
+        String detailText=compact?"企业 VPN · "+(active?status:protocol):protocol+" · "+status;
+        LinearLayout info=flex(entry,lines(name,detailText));
+        TextView secondary=(TextView)info.getChildAt(1);
+        secondary.addOnLayoutChangeListener((v,l,t,r,b,oldL,oldT,oldR,oldB)->{
+            String shown=secondary.getPaint().measureText(detailText)<=r-l?detailText:compact?"企业 VPN":active?status:protocol;
+            if(!shown.contentEquals(secondary.getText()))secondary.setText(shown);
+        });
+        info.setMinimumHeight(dp(48));info.setGravity(Gravity.CENTER_VERTICAL);
+        Runnable detail=()->new Enterprise(app).details(p);
+        if(compact)info.setContentDescription("查看 "+name+" 详情");
+        action(info,s.control,detail);
+        gap(entry,6);
+        String label=active?(pending!=null?"验证":online()?"断开":"取消"):"连接";
+        LinearLayout hit=add(entry,col(),W,48,0);hit.setGravity(CENTER);pad(hit,3,0,2,0);
+        TextView button=add(hit,mid(one(txt(label,13,active?s.ink:s.on,true))),W,34,0);
+        pad(button,14,0,14,0);button.setBackground(shape(active?s.card:s.accent,s.control,s.edge,active?1:0));
+        hit.setContentDescription(label+" "+name);Motion.press(hit,s);action(hit,s.control,()->app.connect(VPN,p));
+        hit.setEnabled(!"正在断开".equals(phase));
+        add(entry,iconButton(R.drawable.ic_chevron_right,compact?"全部接入":"查看 "+name+" 详情",
+            compact?()->app.go(COMPANY):detail,false),48,48,0);
     }
 
     private void chooseNode(){

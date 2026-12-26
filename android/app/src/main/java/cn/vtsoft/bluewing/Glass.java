@@ -56,6 +56,11 @@ final class Glass {
             }
         }
         canvas.restore();
+        marker(canvas,box,radius,lift);
+    }
+    // A list already has a surface. Carry the same tinted glass and rim
+    // between choices without painting over the rest of the list.
+    void marker(Canvas canvas,RectF box,float radius,float lift){
         int base=tint.getAlpha();
         if(lift>0)tint.setAlpha(Math.min(150,Math.round(base*(1+.30f*lift))));
         canvas.drawRoundRect(box,radius,radius,tint);

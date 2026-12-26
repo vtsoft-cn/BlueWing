@@ -41,26 +41,27 @@ final class Themes extends Panel {
         LinearLayout tabs=add(root,col());pad(tabs,space(),0,space(),7);
         pinned=height()>=560;
         if(pinned){preview(tabs);gap(tabs,12);}
+        Motion.Slot sections=add(root,new Motion.Slot(this),M,0,1);
         add(tabs,segment(new String[]{"主题库","连接按钮","自定义"},app.themeTab,k->{
             int previous=app.themeTab;
             app.themeOffsets[previous]=scroll.getScrollY();app.themeTab=k;
-            page.removeAllViews();renderSection();
-            scroll.post(()->scroll.scrollTo(0,app.themeOffsets[k]));
-            Motion.enter(page,s,k>previous?1:-1);
+            page=page();scroll=scroll(page);renderSection();
+            sections.replace(scroll,k>previous?1:-1,true);
+            app.restoreScroll(scroll);
         }));
-        page=page();scroll=scroll(page);add(root,scroll,M,0,1);renderSection();return root;
+        page=page();scroll=scroll(page);sections.replace(scroll,0,true);renderSection();return root;
     }
     private void preview(LinearLayout root){
         // This is an appearance preview, never a second tunnel control.
         // Keep the live scene visible while browsing the presets below it.
-        int h=Math.min(height()>=760?161:134,Math.round((app.overviewWidth()-space()*2)*.465f));
+        int h=Math.min(embedded()?185:height()>=760?161:134,Math.round((width()-space()*2)*.465f));
         LinearLayout surface=showcase=add(root,card());
         connectionSurface(surface);
         surface.setForeground(shape(Color.TRANSPARENT,s.radius,s.edge,s.weight*.65f));
         MAIN.removeCallbacks(settlePreview);
         LinkStage panel=currentPreview=add(surface,new LinkStage(app,s,previewOn?2:0,true),M,h,0);
         previewScene=panel.scene;
-        LinearLayout info=layer(panel,col(),Math.max(122,Math.round((app.overviewWidth()-space()*2)*.47f)),M,Gravity.START,0,0);
+        LinearLayout info=layer(panel,col(),Math.max(122,Math.round((width()-space()*2)*.47f)),M,Gravity.START,0,0);
         info.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);
         pad(info,15,0,4,0);
         sampleLabel=add(info,one(note((s.dark?"深色":"浅色")+" · 当前主题")));gap(info,5);
@@ -94,7 +95,7 @@ final class Themes extends Panel {
         add(page,appearanceMode());
         group(page,"预设主题","恢复默认",()->app.look(obj()));
         ArrayList<String> ids=new ArrayList<>(catalog.keySet());
-        int columns=width()>=610?3:2;
+        int columns=width()>=860?4:width()>=610?3:2;
         LinearLayout row=null;
         for(int i=0;i<ids.size();i++){
             if(i%columns==0){

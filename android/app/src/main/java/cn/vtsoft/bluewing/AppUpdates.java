@@ -41,7 +41,7 @@ final class AppUpdates {
         this.host=host;
         prefs=host.getSharedPreferences("bluewing-updates",Context.MODE_PRIVATE);
         String tag=prefs.getString("tag","");
-        if(newer(tag,BuildConfig.VERSION_NAME))
+        if(!BuildConfig.PREVIEW&&newer(tag,BuildConfig.VERSION_NAME))
             latest=new Release(tag,prefs.getString("notes",""),prefs.getLong("bytes",0));
         lastAttempt=prefs.getLong("checked",0);
     }
@@ -53,7 +53,7 @@ final class AppUpdates {
     void pause(){MAIN.removeCallbacks(scheduled);}
     void resume(){
         pause();
-        if(!BuildConfig.DEBUG&&automatic())MAIN.postDelayed(scheduled,6000);
+        if(!BuildConfig.PREVIEW&&!BuildConfig.DEBUG&&automatic())MAIN.postDelayed(scheduled,6000);
     }
     private void checkIfDue(){
         if(!host.alive()||!automatic())return;

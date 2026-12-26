@@ -26,10 +26,11 @@ final class Logs extends Panel {
         choice(options,"保留认证请求与响应","EasyConnect 和 aTrust，下次连接生效",current().optBoolean("http",true),b->change(rootData->rootData.put("http",b)));
         gap(page,10);add(page,note("最近 350 条事件。报文最多保留 40 份，共 64 MiB。日志仅存本机，密码、验证码和会话令牌等凭据会隐藏。"));
         gap(page,13);
+        Motion.Slot sections=new Motion.Slot(this);
         add(page,segment(new String[]{"连接事件","HTTP 报文"},app.showHttp?1:0,k->{
-            app.showHttp=k==1;limit=30;draw();Motion.enter(list,s,k==1?1:-1);
+            app.showHttp=k==1;limit=30;list=col();draw();sections.replace(list,k==1?1:-1,true);
         }));
-        gap(page,13);list=add(page,col());body(root,page);
+        gap(page,13);add(page,sections);list=col();sections.replace(list,0,true);body(root,page);
         scroll=(ScrollView)page.getParent();
         readEvents(true);return root;
     }
@@ -122,9 +123,9 @@ final class Logs extends Panel {
             gap(form,7);
             add(form,note(str(data,"remoteAddress")+"  ·  首字节 "+data.optLong("firstByteMs")+" ms"));
             gap(form,13);
-            LinearLayout detail=col();
+            Motion.Slot sections=new Motion.Slot(this);
             ConsumerSide display=i->{
-                detail.removeAllViews();
+                LinearLayout detail=col();
                 String side=i==0?"request":"response";
                 String caption=i==0?"请求":"响应";
                 String section=str(data,side+"Body");
@@ -139,9 +140,10 @@ final class Logs extends Panel {
                 add(detail,heading(caption+"体  ·  "+Traffic.bytes(data.optLong(side+"Bytes"))));gap(detail,6);
                 if(!notice.isEmpty()||!error.isEmpty())add(detail,txt((notice+" "+error).trim(),13,s.warn,false));
                 reader(detail,section);
+                sections.replace(detail,i==1?1:-1,true);
             };
-            add(form,segment(new String[]{"请求","响应"},1,i->{display.show(i);Motion.enter(detail,s,i==1?1:-1);}));
-            add(form,detail);display.show(1);
+            add(form,segment(new String[]{"请求","响应"},1,display::show));
+            add(form,sections);display.show(1);
         }
         sheet.primary("复制详情",()->sheet.work(IO,"准备日志",()->(data==null?row:data).toString(),json->{
             if(json.length()>200_000){sheet.fail("内容过大，请分段选中所需文本复制");return;}

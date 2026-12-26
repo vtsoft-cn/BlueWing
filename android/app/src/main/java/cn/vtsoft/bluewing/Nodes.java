@@ -6,7 +6,6 @@ import static cn.vtsoft.bluewing.CompanyVpnService.*;
 
 import android.net.Uri;
 import android.os.SystemClock;
-import android.text.format.DateUtils;
 import android.view.*;
 import android.widget.*;
 import org.json.JSONObject;
@@ -17,6 +16,13 @@ import java.util.*;
 
 final class Nodes extends Panel {
     private LinearLayout content,rows;
+    private LinkedPanes pane;
+    private LinkedPanes.Choices choices;
+    private Motion.Slot results;
+    private final Map<String,TextView> filters=new LinkedHashMap<>();
+    private int sectionDirection;
+    private TextView detailLatency;
+    private String selectedId;
     private TextView count;
     private TextView probe;
     private final Runnable searchNodes=()->{if(app.active(this))renderList();};
@@ -31,37 +37,63 @@ final class Nodes extends Panel {
     }
     static String latency(long ms){return ms<0?"超时":ms+" ms";}
     private static String when(long at){
-        return at<=0?"未更新":Math.abs(System.currentTimeMillis()-at)<60_000?"刚刚更新":
-            DateUtils.getRelativeTimeSpanString(at,System.currentTimeMillis(),DateUtils.MINUTE_IN_MILLIS).toString();
+        if(at<=0)return "未更新";
+        long minutes=(System.currentTimeMillis()-at)/60_000L;
+        if(minutes<1)return "刚刚更新";
+        if(minutes<60)return minutes+" 分钟前";
+        if(minutes<1440)return minutes/60+" 小时前";
+        if(minutes<10080)return minutes/1440+" 天前";
+        return new SimpleDateFormat("yyyy-MM-dd",Locale.ROOT).format(new Date(at));
     }
     @Override View render(){
+        if(embedded()){
+            LinearLayout frame=frame("订阅管理",false);
+            add(top(frame),link("＋ 新增",()->subscription(null)));
+            content=page();subscriptions();body(frame,content);return frame;
+        }
         LinearLayout frame=frame("节点与订阅",false);
         TextView add=link(app.subscriptions?"＋ 新增":"＋ 导入",()->{
             if(app.subscriptions)subscription(null);else new ExchangeFiles(app).importSheet();
         });
         add(top(frame),add);
-        content=page();
-        LinearLayout tabs=add(frame,col());pad(tabs,space(),0,space(),12);
+        if(columns())pane=new LinkedPanes(this,frame);
+        int inset=pane==null?space():WindowLayout.INSET;
+        LinearLayout tabs=add(frame,col());pad(tabs,inset,0,inset,12);
+        Motion.Slot body=add(frame,new Motion.Slot(this),M,0,1);
         add(tabs,segment(new String[]{"节点列表","订阅管理"},app.subscriptions?1:0,k->{
             if((k==1)==app.subscriptions)return;
             MAIN.removeCallbacks(searchNodes);
             app.switchNodeSection((ScrollView)content.getParent(),k==1);
             add.setText(app.subscriptions?"＋ 新增":"＋ 导入");
-            content.removeAllViews();
-            reading.clear();groups.clear();rows=null;count=null;probe=null;
-            if(app.subscriptions)subscriptions();else nodes();
-            Motion.enter(content,s,k==1?1:-1);
+            section(body,inset,k==1?1:-1);
         }));
+        section(body,inset,0);
+        return pane==null?frame:pane.root;
+    }
+    private void section(Motion.Slot body,int inset,int direction){
+        reading.clear();groups.clear();filters.clear();choices=null;rows=null;results=null;count=null;probe=null;detailLatency=null;
+        content=col();pad(content,inset,0,inset,18);
+        ScrollView list=scroll(content);
+        body.replace(list,direction,true);
+        if(pane!=null)pane.primary(list);
+        if(direction!=0)app.restoreScroll(list);
+        sectionDirection=direction;
         if(app.subscriptions)subscriptions();else nodes();
-        body(frame,content);return frame;
+        sectionDirection=0;
+    }
+    private void details(String title,int direction,java.util.function.Consumer<LinearLayout> render){
+        pane.show(title,sectionDirection!=0?sectionDirection:direction,sectionDirection!=0,render);
     }
     private void nodes(){
         List<JSONObject> nodes=list(NODES);
         if(nodes.isEmpty()){
-            gap(content,18);
+            if(pane!=null)details("节点详情",0,d->empty(d,R.drawable.ic_server,"从订阅导入节点",
+                "添加订阅后即可在左侧浏览线路，查看地址和延迟。","添加订阅",()->subscription(null)));
+            if(pane==null)gap(content,18);
             empty(content,R.drawable.ic_server,"还没有节点","导入 VLESS 链接或添加订阅，更新后在这里选择线路。","导入链接或文件",()->new ExchangeFiles(app).importSheet());
             gap(content,12);
-            add(content,button("添加订阅",false,()->subscription(null)));return;
+            if(pane==null)add(content,button("添加订阅",false,()->subscription(null)));
+            return;
         }
         groups.put("","全部");groups.put("*","收藏");
         boolean manual=false;
@@ -71,25 +103,83 @@ final class Nodes extends Panel {
         if(!groups.containsKey(app.filter))app.filter="";
         EditText query=search(content,app.query,"搜索节点名称或地址");query.setContentDescription("搜索节点");
         gap(content,12);
-        HorizontalScrollView choices=add(content,new HorizontalScrollView(app));choices.setHorizontalScrollBarEnabled(false);
-        LinearLayout chips=row();choices.addView(chips);
+        HorizontalScrollView categories=add(content,new HorizontalScrollView(app));categories.setHorizontalScrollBarEnabled(false);
+        LinearLayout chips=row();categories.addView(chips);
         for(Map.Entry<String,String> group:groups.entrySet()){
             String key=group.getKey();boolean selected=key.equals(app.filter);
-            TextView chip=one(mid(txt(group.getValue(),12,selected?s.accent:s.muted,selected)));
-            chip.setBackground(shape(selected?s.tint:s.card,20,selected?s.accent:s.edge,.8f));
-            chip.setMaxWidth(dp(170));pad(chip,14,8,14,8);chip.setSelected(selected);
-            action(chip,20,()->{if(!selected){app.filter=key;app.nodeLimit=BATCH;app.redraw();}});
+            TextView chip=one(mid(txt(group.getValue(),12,s.muted,true)));
+            chip.setMaxWidth(dp(170));pad(chip,14,8,14,8);
+            filters.put(key,chip);filterStyle(chip,selected);
+            action(chip,20,()->{
+                if(app.filter.equals(key))return;
+                MAIN.removeCallbacks(searchNodes);
+                TextView old=filters.get(app.filter);
+                sectionDirection=chip.getLeft()>old.getLeft()?1:-1;
+                app.filter=key;app.nodeLimit=BATCH;
+                filterStyle(old,false);filterStyle(chip,true);
+                categories.smoothScrollTo(Math.max(0,chip.getLeft()-dp(45)),0);
+                renderList();
+                sectionDirection=0;
+            });
             add(chips,chip);gap(chips,7);
-            if(selected)choices.post(()->choices.scrollTo(Math.max(0,chip.getLeft()-dp(45)),0));
+            if(selected)categories.post(()->categories.scrollTo(Math.max(0,chip.getLeft()-dp(45)),0));
         }
         LinearLayout summary=add(content,row(),M,51,0);count=flex(summary,heading(""));
         probe=add(summary,link("延迟测试",()->test(filtered())));
-        rows=add(content,col());
+        results=add(content,new Motion.Slot(this));
         watcher(query,t->{
             app.query=t;app.nodeLimit=BATCH;
             MAIN.removeCallbacks(searchNodes);MAIN.postDelayed(searchNodes,100);
         });
         renderList();
+    }
+    private void filterStyle(TextView chip,boolean selected){
+        chip.setSelected(selected);chip.setTextColor(selected?s.accent:s.muted);
+        if(chip.getBackground() instanceof android.graphics.drawable.RippleDrawable ripple){
+            android.graphics.drawable.GradientDrawable shape=(android.graphics.drawable.GradientDrawable)ripple.getDrawable(0);
+            shape.setColor(selected?s.tint:s.card);
+            shape.setStroke(max1(dp(.8f)),selected?s.accent:s.edge);
+        }else chip.setBackground(shape(selected?s.tint:s.card,20,selected?s.accent:s.edge,.8f));
+    }
+    private void showSelected(LinearLayout body,JSONObject node){
+        selectedId=app.inspectedNode=str(node,"id");
+        boolean active=is(NODES,selectedId);
+        boolean chosen=selectedId.equals(str(selected(NODES),"id"));
+        LinearLayout panel=add(body,card());
+        pad(panel,16,16,16,16);
+        LinearLayout info=add(panel,row());
+        add(info,badge(R.drawable.ic_server,s.icon),40,40,0);gap(info,12);
+        LinearLayout identity=flex(info,col());
+        add(identity,txt(str(node,"name"),16,s.ink,true));gap(identity,4);
+        add(identity,note(description(node)));
+        if(active||chosen)add(info,pill(active?phase:"已选",active&&online()?s.good:s.accent));
+        gap(panel,20);
+        add(panel,note("服务器"));
+        gap(panel,5);
+        TextView server=add(panel,txt(str(node,"server")+":"+node.optInt("port"),14,s.ink,true));
+        server.setTextIsSelectable(true);
+        gap(panel,14);
+        add(panel,note("节点来源"));gap(panel,5);
+        String source=groups.get(str(node,"groupId"));
+        add(panel,one(txt(str(node,"groupId").isEmpty()||source==null?"手动导入":source,14,s.ink,true)));
+        gap(panel,14);rule(panel);
+        LinearLayout latency=add(panel,row(),M,54,0);
+        detailLatency=flex(latency,note(""));
+        add(latency,link("测试延迟",()->test(Collections.singletonList(node))));
+        TextView connect=add(panel,button(active?(online()?"断开连接":"取消连接"):"连接此节点",!active,()->app.connect(NODES,node)));
+        connect.setEnabled(!"正在断开".equals(phase));
+        if(active)connect.setTextColor(s.bad);
+        gap(panel,10);
+        LinearLayout controls=add(panel,row());
+        if(!chosen&&!busy()){
+            flex(controls,button("设为当前",false,()->chooseNode(node)));
+            gap(controls,10);
+        }
+        flex(controls,button("管理节点",false,()->manage(node)));
+    }
+    private void chooseNode(JSONObject node){
+        run(IO,"选择节点",()->{update(app,data->data.put("active-"+NODES,str(node,"id")));return true;},
+            ok->app.message("已选择 "+str(node,"name")));
     }
     @Override void dispose(){MAIN.removeCallbacks(searchNodes);}
     private List<JSONObject> filtered(){
@@ -111,12 +201,23 @@ final class Nodes extends Panel {
         return result;
     }
     private void renderList(){
-        if(rows==null)return;
-        rows.removeAllViews();reading.clear();
+        if(results==null)return;
+        rows=col();reading.clear();
         List<JSONObject> filtered=filtered();
+        if(pane!=null){
+            choices=filtered.isEmpty()?null:add(rows,new LinkedPanes.Choices(this));detailLatency=null;
+            String preferred=str(selected(NODES),"id");
+            selectedId="";
+            for(int i=0;i<Math.min(filtered.size(),app.nodeLimit);i++){
+                String id=str(filtered.get(i),"id");
+                if(id.equals(app.inspectedNode)){selectedId=id;break;}
+                if(i==0||id.equals(preferred))selectedId=id;
+            }
+            if(filtered.isEmpty())details("节点详情",0,d->add(d,mid(note("没有匹配的节点"))));
+        }
         count.setText(app.getString(R.string.node_count,filtered.size()));
         appendRows(filtered,0);
-        if(!s.still){rows.setAlpha(.65f);rows.animate().alpha(1).setDuration(195).start();}
+        results.replace(rows,sectionDirection,true);
     }
     private void appendRows(List<JSONObject> filtered,int start){
         String activeId=str(selected(NODES),"id");
@@ -125,6 +226,24 @@ final class Nodes extends Panel {
             JSONObject node=filtered.get(index);
             String id=str(node,"id");boolean picked=id.equals(activeId);
             int color=index%2==0?s.icon:s.aux;
+            if(pane!=null){
+                boolean tight=app.windowLayout().primaryWidth<335*app.getResources().getConfiguration().fontScale;
+                String status=is(NODES,id)?"使用中":"已选";
+                String subtitle=tight?(picked?status+" · VLESS":"VLESS · "+("ws".equals(str(node,"transport"))?"WS":"TCP")):description(node);
+                LinkedPanes.Choices.Entry entry=choices.new Entry(R.drawable.ic_server,color,
+                    (node.optBoolean("starred")?"★ ":"")+str(node,"name"),subtitle,"查看节点 "+str(node,"name"),
+                    direction->details("节点详情",direction,d->{showSelected(d,node);readings();}));
+                if(picked){
+                    int ink=is(NODES,id)?s.good:s.accent;
+                    if(tight)entry.summary.setTextColor(ink);
+                    else entry.accessory(pill(status,ink));
+                }
+                TextView ms=one(txt("",12,s.good,true));
+                pad(ms,7,0,3,0);
+                entry.accessory(ms);reading.put(id,ms);
+                if(id.equals(selectedId))entry.select(false);
+                continue;
+            }
             LinearLayout card=add(rows,card());
             if(picked)card.setBackground(shape(s.card,s.radius,s.accent,1.4f));
             LinearLayout line=add(card,row());pad(line,12,9,4,9);
@@ -140,7 +259,7 @@ final class Nodes extends Panel {
                 if(is(NODES,id)){manage(node);return;}
                 if(busy()){app.connect(NODES,node);return;}
                 if(picked){app.go(MainActivity.HOME);return;}
-                run(IO,"选择节点",()->{update(app,data->data.put("active-"+NODES,id));return true;},ok->app.message("已选择 "+str(node,"name")));
+                chooseNode(node);
             });
             gap(rows,10);
         }
@@ -149,10 +268,14 @@ final class Nodes extends Panel {
             app.nodeLimit+=BATCH;appendRows(filtered,end);
         }));
         else if(filtered.isEmpty()){gap(rows,32);add(rows,mid(note(app.filter.equals("*")?"在节点菜单中添加收藏":"没有匹配的节点")));}
-        else add(rows,mid(note("轻点选择节点，点右侧菜单可连接、收藏或复制。")));
+        else if(pane==null)add(rows,mid(note("轻点选择节点，点右侧菜单可连接、收藏或复制。")));
         readings();
     }
     void readings(){
+        if(detailLatency!=null){
+            Long ms=app.timings.get(selectedId);
+            detailLatency.setText(app.testing.contains(selectedId)?"测试中…":ms==null?"尚未测速":"TCP · "+latency(ms));
+        }
         for(Map.Entry<String,TextView> row:reading.entrySet()){
             Long value=app.timings.get(row.getKey());
             row.getValue().setText(app.testing.contains(row.getKey())?"…":value==null?"":latency(value));
@@ -233,49 +356,70 @@ final class Nodes extends Panel {
     private void subscriptions(){
         List<JSONObject> all=list(SUBS);
         if(all.isEmpty()){
-            gap(content,18);empty(content,R.drawable.ic_rss,"还没有订阅","添加服务商的 HTTPS 订阅链接后，即可按来源管理节点。","添加订阅",()->subscription(null));
-            gap(content,12);add(content,button("选择配置文件",false,app::openDocument));return;
+            if(pane!=null)details("订阅详情",0,d->empty(d,R.drawable.ic_folder_open,"已有配置文件",
+                "从兼容的备份文件导入节点和订阅。","选择配置文件",app::openDocument));
+            if(pane==null)gap(content,18);
+            empty(content,R.drawable.ic_rss,"还没有订阅","添加服务商的 HTTPS 订阅链接后，即可按来源管理节点。","添加订阅",()->subscription(null));
+            if(pane==null){gap(content,12);add(content,button("选择配置文件",false,app::openDocument));}
+            return;
         }
         group(content,"订阅来源 · "+all.size(),"全部更新",()->refresh(all));
         Map<String,Integer> totals=new HashMap<>();
         for(JSONObject n:list(NODES))totals.merge(str(n,"groupId"),1,Integer::sum);
+        if(pane!=null)choices=add(content,new LinkedPanes.Choices(this));
+        String inspected=find(SUBS,app.inspectedFeed)==null?str(all.get(0),"id"):app.inspectedFeed;
         for(JSONObject sub:all){
             String id=str(sub,"id"),name=str(sub,"name");
-            LinearLayout entry=add(content,card());pad(entry,15,12,15,9);
-            LinearLayout line=add(entry,row());
-            add(line,badge(R.drawable.ic_rss,s.icon),40,40,0);gap(line,11);
-            LinearLayout label=flex(line,lines(name,totals.getOrDefault(id,0)+" 个节点 · "+when(sub.optLong("updated"))));
-            action(label,s.control,()->{app.showGroup(id);});
-            add(line,iconButton(R.drawable.ic_ellipsis,"管理 "+name,()->subscription(sub),false),48,48,0);
-            JSONObject usage=sub.optJSONObject("usage");
-            if(usage!=null){
-                long used=usage.optLong("download")+usage.optLong("upload"),total=usage.optLong("total");
-                long expiry=usage.optLong("expire")*1000;
-                if(usage.has("download")||usage.has("upload")){
-                    gap(entry,17);LinearLayout consumed=add(entry,row());
-                    flex(consumed,note("已用流量"));
-                    add(consumed,txt(Traffic.bytes(used)+(total>0?" / "+Traffic.bytes(total):""),13,s.ink,true));
-                    if(total>0){
-                        gap(entry,8);FrameLayout bar=add(entry,box(),M,6,0);bar.setBackground(tile(s.tint,4));
-                        View progress=new View(app);progress.setBackground(tile(used>=total?s.warn:s.accent,4));progress.setPivotX(0);
-                        progress.setScaleX(Math.min((float)used/total,1));bar.addView(progress);
-                    }
-                }
-                if(expiry>0){
-                    gap(entry,7);boolean expired=expiry<System.currentTimeMillis();
-                    add(entry,txt(new SimpleDateFormat("yyyy-MM-dd",Locale.ROOT).format(new Date(expiry))+(expired?" 已到期":" 到期"),12,expired?s.warn:s.muted,false));
-                }
-            }
-            if(!str(sub,"failure").isEmpty()){gap(entry,9);add(entry,txt(str(sub,"failure"),12,s.bad,false));}
-            gap(entry,12);rule(entry);LinearLayout footer=add(entry,row());gap(entry,1);
-            add(footer,icon(R.drawable.ic_clock_3,s.muted,14),14,14,0);gap(footer,6);
-            flex(footer,note(sub.optBoolean("auto")?"约每 12 小时更新":"手动更新"));
-            boolean busy=Transfer.updating(id);
-            TextView update=add(footer,link(busy?"更新中…":"更新",()->refresh(Collections.singletonList(sub))));
-            update.setEnabled(!busy);gap(content,12);
+            int count=totals.getOrDefault(id,0);
+            if(pane==null){feedCard(content,sub,count);continue;}
+            LinkedPanes.Choices.Entry entry=choices.new Entry(R.drawable.ic_rss,s.icon,name,
+                count+" 个节点 · "+when(sub.optLong("updated")),"查看订阅 "+name,direction->{
+                    app.inspectedFeed=id;
+                    details("订阅详情",direction,d->{
+                        feedCard(d,sub,count);
+                        add(d,button("查看订阅节点",true,()->app.showGroup(id)));
+                    });
+                });
+            if(id.equals(inspected))entry.select(false);
         }
+        if(pane!=null)gap(content,12);
         add(content,button("＋ 添加订阅",false,()->subscription(null)));
         gap(content,12);add(content,mid(note("用量和到期时间由订阅服务商提供。")));
+    }
+    private void feedCard(LinearLayout parent,JSONObject sub,int count){
+        String id=str(sub,"id"),name=str(sub,"name");
+        LinearLayout entry=add(parent,card());pad(entry,15,12,15,9);
+        LinearLayout line=add(entry,row());
+        add(line,badge(R.drawable.ic_rss,s.icon),40,40,0);gap(line,11);
+        LinearLayout label=flex(line,lines(name,count+" 个节点 · "+when(sub.optLong("updated"))));
+        action(label,s.control,()->{app.showGroup(id);});
+        add(line,iconButton(R.drawable.ic_ellipsis,"管理 "+name,()->subscription(sub),false),48,48,0);
+        JSONObject usage=sub.optJSONObject("usage");
+        if(usage!=null){
+            long used=usage.optLong("download")+usage.optLong("upload"),total=usage.optLong("total");
+            long expiry=usage.optLong("expire")*1000;
+            if(usage.has("download")||usage.has("upload")){
+                gap(entry,17);LinearLayout consumed=add(entry,row());
+                flex(consumed,note("已用流量"));
+                add(consumed,txt(Traffic.bytes(used)+(total>0?" / "+Traffic.bytes(total):""),13,s.ink,true));
+                if(total>0){
+                    gap(entry,8);FrameLayout bar=add(entry,box(),M,6,0);bar.setBackground(tile(s.tint,4));
+                    View progress=new View(app);progress.setBackground(tile(used>=total?s.warn:s.accent,4));progress.setPivotX(0);
+                    progress.setScaleX(Math.min((float)used/total,1));bar.addView(progress);
+                }
+            }
+            if(expiry>0){
+                gap(entry,7);boolean expired=expiry<System.currentTimeMillis();
+                add(entry,txt(new SimpleDateFormat("yyyy-MM-dd",Locale.ROOT).format(new Date(expiry))+(expired?" 已到期":" 到期"),12,expired?s.warn:s.muted,false));
+            }
+        }
+        if(!str(sub,"failure").isEmpty()){gap(entry,9);add(entry,txt(str(sub,"failure"),12,s.bad,false));}
+        gap(entry,12);rule(entry);LinearLayout footer=add(entry,row());gap(entry,1);
+        add(footer,icon(R.drawable.ic_clock_3,s.muted,14),14,14,0);gap(footer,6);
+        flex(footer,note(sub.optBoolean("auto")?"约每 12 小时更新":"手动更新"));
+        boolean busy=Transfer.updating(id);
+        TextView update=add(footer,link(busy?"更新中…":"更新",()->refresh(Collections.singletonList(sub))));
+        update.setEnabled(!busy);gap(parent,12);
     }
     private void refresh(List<JSONObject> requested){
         List<JSONObject> active=new ArrayList<>();
@@ -289,8 +433,8 @@ final class Nodes extends Panel {
                 catch(Exception e){result=Journal.describe(e);}
             }
             return active.size()==1?result:"已更新 "+count+" / "+active.size()+" 个订阅";
-        },msg->{app.message(msg);if(app.subscriptions)app.redraw();});
-        MAIN.postDelayed(()->{if(app.active(this)&&app.subscriptions)app.redraw();},180);
+        },msg->{app.message(msg);if(app.active(this)&&(app.subscriptions||embedded()))app.redraw();});
+        MAIN.postDelayed(()->{if(app.active(this)&&(app.subscriptions||embedded()))app.redraw();},180);
     }
     void subscription(JSONObject old){
         Sheet sheet=new Sheet(old==null?"添加订阅":"管理订阅").secure();
@@ -329,7 +473,7 @@ final class Nodes extends Panel {
                 SubscriptionJob.schedule(app);
                 return find(SUBS,id);
             },source->sheet.finish(()->{
-                if(app.subscriptions)app.redraw();else app.openNodes(true);
+                if(app.subscriptions||embedded())app.redraw();else app.openNodes(true);
                 if(now)refresh(Collections.singletonList(source));
             }));
         };

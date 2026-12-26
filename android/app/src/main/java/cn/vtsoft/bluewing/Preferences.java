@@ -11,11 +11,65 @@ import org.json.JSONArray;
 
 final class Preferences extends Panel {
     private LinearLayout versionItem;
+    private UpdateNotice notice;
+    /** Keep the entry point reachable even when About is below the fold.
+     * This only opens release notes. Downloads always require a second tap. */
+    static final class UpdateNotice {
+        private final Panel owner;
+        private final LinearLayout target;
+        private final TextView badge;
+        UpdateNotice(Panel page,LinearLayout toolbar){
+            owner=page;
+            target=page.row();page.pad(target,0,0,8,0);
+            page.add(toolbar,target,W,M,0);
+            badge=page.add(target,flag(page,""));
+            // Reserve room for the title in compact split-screen windows.
+            int width=page.columns()?page.app.windowLayout().primaryWidth:page.width()-2*page.space();
+            float font=page.app.getResources().getConfiguration().fontScale;
+            badge.setMaxWidth(page.dp(Math.max(112,width-Math.round(65*font))));
+            page.action(target,page.s.control,()->{
+                AppUpdates.Release release=page.app.updates.latest;
+                if(release!=null)new Preferences(page.app).details(release);
+            });
+            refresh();
+        }
+        void refresh(){
+            AppUpdates.Release release=owner.app.updates.latest;
+            target.setVisibility(release==null?View.GONE:View.VISIBLE);
+            if(release==null)return;
+            badge.setText(owner.app.getString(R.string.release_available,release.tag));
+            target.setContentDescription("查看新版本 "+release.tag);
+        }
+        static TextView flag(Panel page,String text){
+            TextView badge=page.one(page.txt(text,12,page.s.bad,true));
+            page.pad(badge,10,6,10,6);
+            badge.setBackground(page.tile(Skin.mix(page.s.card,page.s.bad,page.s.dark?.14f:.09f),20));
+            android.graphics.drawable.GradientDrawable dot=page.tile(page.s.bad,5);
+            dot.setBounds(0,0,page.dp(7),page.dp(7));
+            badge.setCompoundDrawablesRelative(dot,null,null,null);
+            badge.setCompoundDrawablePadding(page.dp(6));
+            return badge;
+        }
+    }
     private Runnable updateSheet;
     Preferences(MainActivity app){super(app);}
     @Override View render(){
+        if(embedded()){
+            LinearLayout frame=frame("关于 BlueWing",false),content=page();
+            LinearLayout info=add(content,card());
+            pad(info,20,18,20,18);
+            aboutContent(null,info);
+            body(frame,content);return frame;
+        }
         LinearLayout frame=frame("设置",false),content=page();
         top(frame).getChildAt(0).setContentDescription("设置页面");
+        notice=new UpdateNotice(this,top(frame));
+        appearance(content);
+        network(content);
+        diagnostics(content);
+        body(frame,content);return frame;
+    }
+    private void appearance(LinearLayout content){
         LinearLayout look=add(content,card());
         LinearLayout hero=add(look,row(),M,98,0);pad(hero,14,10,8,10);
         FrameLayout swatch=add(hero,box(),90,66,0);
@@ -26,6 +80,8 @@ final class Preferences extends Panel {
         action(hero,s.control,()->app.go(THEMES));
         LinearLayout modes=add(look,col());pad(modes,13,0,13,13);
         add(modes,appearanceMode());
+    }
+    private void network(LinearLayout content){
         group(content,"连接",null,null);
         LinearLayout networking=add(content,card());
         item(networking,R.drawable.ic_rss,s.icon,"订阅管理",list(SUBS).size()+" 个订阅",()->app.openNodes(true));
@@ -34,20 +90,26 @@ final class Preferences extends Panel {
         item(networking,R.drawable.ic_app_window,s.aux,"应用分流",app.getString(R.string.excluded_app_count,selected==null?0:selected.length()),()->app.go(APPS));
         rule(networking);
         item(networking,R.drawable.ic_folder_open,s.icon,"导入与备份","节点、订阅与本机加密备份",()->app.go(FILES));
+    }
+    private void diagnostics(LinearLayout content){
         group(content,"诊断与信息",null,null);
         LinearLayout help=add(content,card());
         item(help,R.drawable.ic_file_text,s.aux,"连接日志","错误详情、请求与响应",()->app.go(LOGS));
         rule(help);
         versionItem=add(help,col());
         updateVersion();
-        body(frame,content);return frame;
     }
     void updateVersion(){
-        if(versionItem==null)return;
+        if(notice!=null)notice.refresh();
+        if(versionItem==null){if(updateSheet!=null)updateSheet.run();return;}
         AppUpdates.Release next=app.updates.latest;
         versionItem.removeAllViews();
-        item(versionItem,R.drawable.ic_info,next!=null?s.accent:s.icon,"关于 BlueWing",
+        LinearLayout row=item(versionItem,R.drawable.ic_info,next!=null?s.accent:s.icon,"关于 BlueWing",
             "v"+BuildConfig.VERSION_NAME+(next==null?"":"  ·  新版本 "+next.tag),this::about);
+        if(next!=null){
+            row.addView(UpdateNotice.flag(this,"有更新"),row.getChildCount()-1);
+            row.setContentDescription("关于 BlueWing，有更新 "+next.tag);
+        }
         if(updateSheet!=null)updateSheet.run();
     }
     private void open(String url){
@@ -70,17 +132,33 @@ final class Preferences extends Panel {
     }
     private void about(){
         Sheet sheet=new Sheet("关于 BlueWing");
-        LinearLayout form=sheet.form;gap(form,10);
+        aboutContent(sheet,sheet.form);sheet.show();
+    }
+    private void aboutContent(Sheet sheet,LinearLayout form){
+        gap(form,10);
         ImageView logo=add(form,new ImageView(app),M,66,0);logo.setImageResource(R.drawable.bluewing);
-        gap(form,9);add(form,mid(txt("BlueWing",21,s.ink,true)));
+        gap(form,9);add(form,mid(txt(app.getString(R.string.app_name),21,s.ink,true)));
         add(form,mid(note("Android  ·  v"+BuildConfig.VERSION_NAME)));
-        AppUpdates updates=app.updates;
         gap(form,14);
+        if(BuildConfig.PREVIEW){
+            add(form,note("独立预览版，配置和正式版分开保存。此版本不检查正式版更新。"));
+        }else updateControls(sheet,form);
+        gap(form,16);add(form,txt("公网代理与企业网络接入",15,s.ink,true));gap(form,6);
+        add(form,note("VLESS · EasyConnect · aTrust · SoftEther"));
+        gap(form,16);add(form,note("本机配置和诊断记录使用 Android 密钥库保护。日志与备份请仅与可信人员共享。"));
+        gap(form,13);add(form,note("AGPL-3.0  ·  Lucide 图标  ·  Natural Earth 地图数据"));
+        LinearLayout links=add(form,row());
+        flex(links,link("历史版本",()->open(AppUpdates.REPO+"/releases")));
+        flex(links,link("复制项目地址",()->copyText("项目地址",AppUpdates.REPO,false)));
+    }
+    private void updateControls(Sheet sheet,LinearLayout form){
+        AppUpdates updates=app.updates;
         LinearLayout status=add(form,col());
-        TextView action=sheet.primary("检查更新",()->{
+        Runnable check=()->{
             if(updates.latest!=null)open(updates.latest.download());
             else updates.check();
-        });
+        };
+        TextView action=sheet==null?add(form,button("检查更新",true,check)):sheet.primary("检查更新",check);
         updateSheet=()->{
             status.removeAllViews();
             AppUpdates.Release next=updates.latest;
@@ -98,17 +176,9 @@ final class Preferences extends Panel {
             if(!updates.error.isEmpty())add(status,txt(updates.error,13,s.bad,false));
         };
         updateSheet.run();
-        sheet.onClosed(()->updateSheet=null);
+        if(sheet!=null)sheet.onClosed(()->updateSheet=null);
         gap(form,12);
         LinearLayout auto=add(form,card());
         choice(auto,"自动检查更新","仅提示 GitHub 正式版",updates.automatic(),updates::automatic);
-        gap(form,16);add(form,txt("公网代理与企业网络接入",15,s.ink,true));gap(form,6);
-        add(form,note("VLESS · EasyConnect · aTrust · SoftEther"));
-        gap(form,16);add(form,note("本机配置和诊断记录使用 Android 密钥库保护。日志与备份请仅与可信人员共享。"));
-        gap(form,13);add(form,note("AGPL-3.0  ·  Lucide 图标  ·  Natural Earth 地图数据"));
-        LinearLayout links=add(form,row());
-        flex(links,link("历史版本",()->open(AppUpdates.REPO+"/releases")));
-        flex(links,link("复制项目地址",()->copyText("项目地址",AppUpdates.REPO,false)));
-        sheet.show();
     }
 }

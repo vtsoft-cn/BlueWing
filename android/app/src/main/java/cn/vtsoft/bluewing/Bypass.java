@@ -6,6 +6,10 @@ import android.content.pm.*;
 import android.graphics.drawable.Drawable;
 import android.util.LruCache;
 import android.view.*;
+import android.view.animation.AlphaAnimation;
+import android.view.animation.AnimationSet;
+import android.view.animation.LayoutAnimationController;
+import android.view.animation.TranslateAnimation;
 import android.widget.*;
 import java.util.*;
 import org.json.JSONArray;
@@ -30,7 +34,8 @@ final class Bypass extends Panel {
             add(content,note("排除的应用直接使用本机网络。重新连接公网代理后生效。"));
             gap(content,13);
         }
-        EditText filter=search(content,"","查找应用或包名");
+        EditText filter=search(content,app.appSearch,"查找应用或包名");
+        search=app.appSearch.trim().toLowerCase(Locale.ROOT);
         filter.setContentDescription("查找应用或包名");
         summary=add(content,heading("正在读取应用…"));pad(summary,0,14,0,11);
         LinearLayout panel=add(content,card(),M,0,1);
@@ -40,7 +45,7 @@ final class Bypass extends Panel {
         list.setOnItemClickListener((v,row,i,id)->((Row)row.getTag()).toggle.toggle());
         JSONArray saved=current().optJSONArray("bypass");
         if(saved!=null)for(int i=0;i<saved.length();i++)excluded.add(saved.optString(i));
-        watcher(filter,q->{search=q.trim().toLowerCase(Locale.ROOT);show();});
+        watcher(filter,q->{app.appSearch=q;search=q.trim().toLowerCase(Locale.ROOT);show();});
         run(NETWORK,"读取应用",()->{
             PackageManager pm=app.getPackageManager();
             Intent launch=new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
@@ -53,7 +58,16 @@ final class Bypass extends Panel {
         },values->{
             if(!app.active(this))return;
             for(String name:excluded)index.put(name,values.getOrDefault(name,name));
-            index.putAll(values);ready=true;show();
+            index.putAll(values);ready=true;
+            if(Motion.enabled(s)){
+                AnimationSet reveal=new AnimationSet(true);
+                reveal.addAnimation(new TranslateAnimation(0,0,dp(22),0));
+                reveal.addAnimation(new AlphaAnimation(.25f,1));
+                reveal.setDuration(Motion.duration(s,210));reveal.setInterpolator(MainActivity.TAB_EASE);
+                list.setLayoutAnimation(new LayoutAnimationController(reveal,.09f));
+                list.scheduleLayoutAnimation();
+            }
+            show();
         });
         return frame;
     }

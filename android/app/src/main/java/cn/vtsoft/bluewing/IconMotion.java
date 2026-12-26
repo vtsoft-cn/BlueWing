@@ -11,7 +11,8 @@ import static cn.vtsoft.bluewing.R.drawable.*;
  * anchored. The extra drawing state is allocated on first interaction. */
 @android.annotation.SuppressLint({"ViewConstructor","AppCompatCustomView"})
 final class IconMotion extends ImageView {
-    private final int glyph,ink;
+    private final int glyph;
+    private int ink;
     private ValueAnimator animator;
     private final Glyph drawing;
     private Paint marking;
@@ -26,6 +27,13 @@ final class IconMotion extends ImageView {
         drawing=Glyph.supports(glyph)?new Glyph(app.skin,style):null;
         setImageResource(glyph);
         setColorFilter(ink);
+    }
+    void tint(int color){
+        if(ink==color)return;
+        ink=color;
+        if(marking!=null)marking.setColor(color);
+        setColorFilter(color);
+        invalidate();
     }
     void play(Skin skin){
         if(skin.still||"none".equals(skin.effect)||!isShown())return;

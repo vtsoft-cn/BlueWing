@@ -74,12 +74,78 @@ final class Motion {
         }
         v.setStateListAnimator(states);
     }
-    static void enter(View v,Skin s,int direction){
-        if(s.still)return;
-        v.animate().cancel();
-        float d=v.getResources().getDisplayMetrics().density;
-        v.setAlpha(.28f);v.setTranslationX(direction*17*d);
-        v.animate().alpha(1).translationX(0).setInterpolator(EASE).setDuration(duration(s,238)).start();
+
+    static boolean enabled(Skin s){return !s.still&&ValueAnimator.areAnimatorsEnabled();}
+
+    /** Same easing as a bottom-tab slide. The outgoing page is paint only:
+     * it cannot receive a tap, appear in accessibility or win a late race. */
+    @android.annotation.SuppressLint("ViewConstructor")
+    static final class Slot extends FrameLayout {
+        private final Skin skin;
+        private ValueAnimator slide;
+        Slot(Panel panel){super(panel.app);skin=panel.s;}
+        void replace(View next,int direction,boolean horizontal){
+            if(slide!=null)slide.cancel();
+            View previous=getChildAt(0);
+            boolean animate=direction!=0&&previous!=null&&getWidth()>0&&getHeight()>0&&enabled(skin);
+            if(previous!=null){
+                if(animate)getOverlay().add(previous);
+                else removeView(previous);
+            }
+            addView(next,new LayoutParams(M,getLayoutParams().height==W?W:M));
+            if(!animate)return;
+            float dp=getResources().getDisplayMetrics().density;
+            float distance=direction*(horizontal?getWidth():Math.min(144*dp,getHeight()*.27f));
+            if(horizontal&&getLayoutDirection()==LAYOUT_DIRECTION_RTL)distance=-distance;
+            final float step=distance;
+            ViewGroup blocks=horizontal?null:detailBlocks(next);
+            View[] rows=new View[6];
+            int count=0;
+            if(blocks!=null)for(int i=0;i<blocks.getChildCount()&&count<rows.length;i++){
+                View block=blocks.getChildAt(i);
+                if(block instanceof Space||block.getVisibility()!=VISIBLE)continue;
+                rows[count++]=block;
+            }
+            next.setAlpha(0);
+            if(horizontal)next.setTranslationX(step);else next.setTranslationY(step);
+            slide=ValueAnimator.ofFloat(0,1);
+            slide.setInterpolator(MainActivity.TAB_EASE);
+            slide.setDuration(duration(skin,horizontal?350:330));
+            slide.addUpdateListener(a->{
+                float t=(float)a.getAnimatedValue();
+                previous.setAlpha(Math.max(0,1-t*2.8f));
+                next.setAlpha(Math.min(1,t*1.45f));
+                if(horizontal){
+                    previous.setTranslationX(-step*.28f*t);next.setTranslationX(step*(1-t));
+                }else{
+                    previous.setTranslationY(-step*.48f*t);next.setTranslationY(step*(1-t));
+                    // Use the same interrupted clock as the glass cursor. Each
+                    // successive row follows the one above it with a short lag.
+                    for(int i=0;i<rows.length&&rows[i]!=null;i++){
+                        rows[i].setTranslationY(step*(.10f+.11f*i)*4*t*(1-t));
+                    }
+                }
+            });
+            slide.addListener(new AnimatorListenerAdapter(){
+                @Override public void onAnimationEnd(Animator a){
+                    getOverlay().remove(previous);
+                    next.setTranslationX(0);next.setTranslationY(0);next.setAlpha(1);
+                    for(View row:rows)if(row!=null)row.setTranslationY(0);
+                    slide=null;
+                }
+            });
+            slide.start();
+        }
+        @Override protected void onDetachedFromWindow(){
+            if(slide!=null)slide.cancel();
+            super.onDetachedFromWindow();
+        }
+        private ViewGroup detailBlocks(View view){
+            if(view instanceof ViewGroup group)for(int i=0;i<group.getChildCount();i++){
+                if(group.getChildAt(i) instanceof ScrollView sc&&sc.getChildAt(0) instanceof ViewGroup body)return body;
+            }
+            return null;
+        }
     }
     static void toggle(View content,ImageView arrow,Skin s,boolean expanded){
         if(s.still){

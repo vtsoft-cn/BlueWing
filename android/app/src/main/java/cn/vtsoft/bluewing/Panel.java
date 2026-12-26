@@ -28,16 +28,35 @@ abstract class Panel {
     static final PathInterpolator EASE=new PathInterpolator(.18f,.77f,.22f,1f);
     final MainActivity app;
     final Skin s;
+    private int panelWidth;
     Panel(MainActivity host){app=host;s=app.skin;}
     abstract View render();
+    final View renderIn(int width){panelWidth=width;return render();}
+    boolean embedded(){return panelWidth>0;}
     void tick(){}
     void dispose(){}
     void changed(){app.redraw();}
     boolean back(){return false;}
     int dp(float n){return app.dp(n);}
-    int width(){return app.getResources().getConfiguration().screenWidthDp;}
-    int height(){return app.getResources().getConfiguration().screenHeightDp;}
-    int space(){return width()<370?14:18;}
+    int width(){return embedded()?panelWidth:app.overviewWidth();}
+    int height(){return app.overviewHeight();}
+    int space(){return embedded()?WindowLayout.INSET:app.windowLayout().sidePadding;}
+    boolean columns(){return !embedded()&&app.windowLayout().columns;}
+    static void fitDialog(Dialog dialog,MainActivity app){
+        Window w=dialog.getWindow();
+        WindowLayout layout=app.windowLayout();
+        boolean centered=layout.width>=600;
+        w.setGravity(centered?Gravity.CENTER:Gravity.BOTTOM|Gravity.CENTER_HORIZONTAL);
+        w.setLayout(centered?app.dp(Math.min(560,layout.width-32)):M,W);
+        View container=dialog.findViewById(android.R.id.content);
+        if(container instanceof ViewGroup group&&group.getChildCount()>0&&group.getChildAt(0) instanceof LinearLayout sheet){
+            if(sheet.getBackground() instanceof GradientDrawable bg){
+                float r=app.dp(Math.max(12,app.skin.radius+4)),b=centered?r:0;
+                bg.setCornerRadii(new float[]{r,r,r,r,b,b,b,b});
+            }
+            sheet.getChildAt(0).setVisibility(centered?View.GONE:View.VISIBLE);
+        }
+    }
     void pad(View v,int l,int t,int r,int b){v.setPadding(dp(l),dp(t),dp(r),dp(b));}
     LinearLayout line(boolean vertical){
         LinearLayout v=new LinearLayout(app);
@@ -103,9 +122,28 @@ abstract class Panel {
     int toolbarHeight(){
         return Math.max(48,Math.round(30*app.getResources().getConfiguration().fontScale));
     }
+    // Large camera cutouts leave more room below the status icons. Raise
+    // only the ink, keeping 48 dp targets inside the system safe area.
+    LinearLayout toolbar(){
+        int spare=Math.max(0,app.statusInset()-dp(24));
+        int lift=height()>width()&&app.getResources().getConfiguration().fontScale<=1.3f?
+            Math.min(dp(5),spare/2):0;
+        if(lift==0)return row();
+        LinearLayout bar=new LinearLayout(app){
+            @Override public void onViewAdded(View v){
+                super.onViewAdded(v);
+                int shift=Math.min(lift,v.getPaddingTop());
+                v.setPadding(v.getPaddingLeft(),v.getPaddingTop()-shift,v.getPaddingRight(),
+                    v.getPaddingBottom()+2*lift-shift);
+            }
+        };
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        return bar;
+    }
     LinearLayout frame(String title,boolean back){
-        LinearLayout out=col();LinearLayout top=add(out,row(),M,toolbarHeight(),0);
-        pad(top,back?7:space(),0,10,0);
+        back=back&&!embedded();
+        LinearLayout out=col();LinearLayout top=add(out,toolbar(),M,toolbarHeight(),0);
+        pad(top,back?7:space(),0,embedded()?WindowLayout.INSET-8:10,0);
         if(back)add(top,iconButton(R.drawable.ic_arrow_left,"返回",app::goBack,false),48,48,0);
         TextView label=flex(top,one(txt(title,back?21:23,s.ink,true)));
         if(Build.VERSION.SDK_INT>=28)label.setAccessibilityHeading(true);
@@ -115,6 +153,7 @@ abstract class Panel {
     void body(LinearLayout frame,View contents){
         add(frame,scroll(contents),M,0,1);
     }
+
     TextView txt(CharSequence label,float size,int color,boolean bold){
         TextView v=new TextView(app);
         v.setTextColor(color);v.setText(label);v.setTextSize(TypedValue.COMPLEX_UNIT_SP,size);
@@ -419,7 +458,7 @@ abstract class Panel {
             w.setWindowAnimations(0);
             dialog.setContentView(container);
             dialog.show();app.dialogs.add(dialog);
-            w.setLayout(width()>600?dp(560):M,W);
+            fitDialog(dialog,app);
             w.setNavigationBarColor(s.card);
             if(Build.VERSION.SDK_INT>=30)w.setDecorFitsSystemWindows(true);
             container.requestFocus();

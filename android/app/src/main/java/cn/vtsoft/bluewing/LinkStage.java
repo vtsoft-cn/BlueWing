@@ -74,7 +74,6 @@ final class LinkStage extends FrameLayout {
         int w=right-left,h=bottom-top,b=button.getMeasuredWidth();
         int x=Math.round(thumbnail?SceneView.thumbnailX(w):SceneView.controlX(w,h));
         if(thumbnail&&!skin.mounted()){x=w/2;b=Math.min(b,Math.min(w,h)*2/3);}
-        button.layout(x-b/2,(h-b)/2,x-b/2+b,(h-b)/2+b);
         if(skin.mounted()){
             float optical=switch(skin.id){
                 case "letter"->78;
@@ -84,7 +83,11 @@ final class LinkStage extends FrameLayout {
                 default->71;
             };
             float scale=thumbnail?SceneView.thumbnailScale(w,h):h/SceneView.HEIGHT;
+            // A tablet's artwork can outgrow the phone's 72 dp hit box.
+            // Keep the complete circular emblem in its own drawing bounds.
+            if(!thumbnail)b=Math.max(b,(int)Math.ceil(scale*optical));
             button.mount(scale*optical);
         }
+        button.layout(x-b/2,(h-b)/2,x-b/2+b,(h-b)/2+b);
     }
 }
