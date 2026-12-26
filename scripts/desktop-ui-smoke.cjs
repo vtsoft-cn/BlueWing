@@ -542,9 +542,10 @@ if (!process.versions.electron) {
       const chart = box('.bw-traffic'), apps = box('.bw-leaders');
       const marker = document.querySelector('.bw-nav-marker');
       const artwork = document.querySelector('.bw-rail-art');
-      const rail = box('.bw-sidebar');
+      const rail = box('.bw-sidebar'), brand = box('.bw-brand h1'), mark = box('.bw-brand-mark');
       const flat = matchMedia('(prefers-reduced-transparency: reduce), (prefers-contrast: more)').matches;
       return {
+        brand: mark.left >= rail.left && brand.left >= mark.right + 6 && brand.right <= rail.right - 6,
         artwork: document.documentElement.dataset.scene === 'minimal' ? !artwork :
           !!artwork && artwork.querySelectorAll('svg:not(:empty)').length === 2 &&
           Math.abs(artwork.getBoundingClientRect().right - rail.right) <= 1 &&
@@ -602,7 +603,7 @@ if (!process.versions.electron) {
       assert.equal(settings.appearance.scene,scene.id);
       await tab('首页'); await capture('home-'+scene.id);
       assert.equal(await js('document.documentElement.dataset.scene'),scene.id);
-      assert.deepEqual(await sameLayout(),{artwork:true,top:true,bottom:true,switches:true,aperture:true},scene.id+' navigation and dashboard');
+      assert.deepEqual(await sameLayout(),{brand:true,artwork:true,top:true,bottom:true,switches:true,aperture:true},scene.id+' navigation and dashboard');
       await checkMenuPreview(scene.id);
       assert.equal(await js('document.querySelector(".bw-power-face").dataset.symbol'),scene.id);
       assert.equal(await js('document.querySelector(".bw-power-face").dataset.shell'),scene.id);

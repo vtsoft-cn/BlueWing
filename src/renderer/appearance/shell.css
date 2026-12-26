@@ -2,6 +2,7 @@ html {
   --bw-ink: #122239; --bw-base: #f4f7fc; --bw-card: #fff; --bw-tint: #e9f1ff;
   --bw-muted: #55647b; --bw-line: #dbe3ee; --bw-accent: #145add; --bw-on: #fff;
   --bw-positive: #00745c; --bw-upload: #7450c6; --bw-warn: #a14712;
+  --bw-rail-width: clamp(178px, 16vw, 232px);
   --bw-inset: clamp(16px, 2.05vw, 32px); --bw-gap: clamp(14px, 1.4vw, 22px);
   --bw-padding: clamp(16px, 1.75vw, 26px); --bw-radius: 17px;
   color-scheme: light; accent-color: var(--bw-accent);
@@ -38,7 +39,6 @@ html.dark {
 @keyframes bw-page-in { from { opacity: .46; translate: 0 6px; } to { opacity: 1; translate: 0 0; } }
 .bw-window { padding-left: var(--bw-inset); height: 36px; }
 .bw-window > div:last-child button { color: var(--bw-muted); width: 38px; display: grid; place-content: center; }
-.bw-workspace { --bw-rail-width: clamp(178px, 16vw, 232px); }
 .bw-sidebar {
   height: 100%; width: var(--bw-rail-width); background: var(--bw-card);
   color: var(--bw-muted); display: flex; flex-direction: column; flex-shrink: 0;

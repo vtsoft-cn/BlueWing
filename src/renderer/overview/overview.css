@@ -86,7 +86,7 @@
 .bw-access-dot {flex:none;width:7px;height:7px;border-radius:50%;background:var(--bw-muted);opacity:.62}
 .bw-access-row:not([data-status=idle]) .bw-access-dot {background:var(--bw-accent);opacity:1}
 .bw-access-row[data-status=connected] .bw-access-dot {background:var(--bw-positive)}
-.bw-access-row[data-status=failed] .bw-access-dot {background:var(--bw-warn)}
+.bw-access-row[data-warning=true] .bw-access-dot, .bw-access-row[data-status=failed] .bw-access-dot {background:var(--bw-warn)}
 .bw-access-row[data-status=failed] small {color:var(--bw-warn)}
 .bw-access-row button {display:inline-flex;flex:none;align-items:center;justify-content:center;border-radius:var(--bw-control);
   min-height:32px;transition:color .16s,background-color .16s,transform .18s var(--bw-glide)}
