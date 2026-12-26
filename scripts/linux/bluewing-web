@@ -1,0 +1,15 @@
+#!/bin/sh
+set -eu
+umask 077
+cd "$(dirname "$(readlink -f "$0")")"
+export BLUEWING_WEB_HOME="${BLUEWING_WEB_HOME:-${XDG_STATE_HOME:-$HOME/.local/state}/bluewing-web}"
+case "${1:-}" in
+    init|reset-password|--help|-h) exec ./runtime/node ./server/server.cjs "$@" ;;
+esac
+mkdir -p -- "$BLUEWING_WEB_HOME"
+exec 9< "$BLUEWING_WEB_HOME"
+if ! flock -n 9; then
+    echo '当前配置已有管理进程运行。' >&2
+    exit 1
+fi
+exec ./runtime/node ./server/server.cjs "$@"

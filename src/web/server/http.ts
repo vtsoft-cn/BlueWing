@@ -1,0 +1,87 @@
+import type { IncomingMessage, ServerResponse } from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import { RequestError } from './storage';
+import type { Access } from './access';
+import type { Manager } from './manager';
+
+const types: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
+  '.png': 'image/png', '.svg': 'image/svg+xml', '.webp': 'image/webp',
+};
+
+function assets() {
+  const files = new Map<string, { type: string; data: Buffer }>();
+  function add(url: string, file: string) {
+    const type = types[path.extname(file)];
+    if (type) files.set(url, { type, data: fs.readFileSync(file) });
+  }
+  add('/', 'public/index.html');
+  for (const name of fs.readdirSync('public/assets')) add('/assets/' + name, path.join('public/assets', name));
+  return files;
+}
+
+async function body(req: IncomingMessage, limit: number) {
+  if (req.headers['content-type']?.split(';')[0] !== 'application/json') throw new RequestError('请求类型无效。', 415);
+  const bytes: Buffer[] = [];
+  let size = 0;
+  for await (const data of req) {
+    if ((size += data.length) > limit) throw new RequestError('请求内容过长。', 413);
+    bytes.push(data);
+  }
+  try {
+    const value = JSON.parse(Buffer.concat(bytes).toString('utf8'));
+    if (!value || typeof value !== 'object' || Array.isArray(value)) throw Error();
+    return value;
+  } catch { throw new RequestError('请求内容无效。'); }
+}
+
+export function handler(manager: Manager, access: Access, hosts: string[], scheme: string) {
+  const files = assets();
+  return async (req: IncomingMessage, res: ServerResponse) => {
+    res.setHeader('Content-Security-Policy', "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'");
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Frame-Options', 'DENY');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    const json = (value: unknown) => res.end(JSON.stringify(value));
+    try {
+      const host = req.headers.host?.toLowerCase() || '';
+      const origin = req.headers.origin;
+      const url = req.url || '';
+      if (!hosts.includes(host) || ((origin !== undefined || req.method === 'POST') && origin !== scheme + '://' + host) ||
+        (req.headers['sec-fetch-site'] && !['none','same-origin'].includes(req.headers['sec-fetch-site'])))
+        throw new RequestError('请使用终端显示的管理地址访问。', 403);
+      if (req.method === 'GET' && files.has(url)) {
+        const file = files.get(url)!;
+        res.setHeader('Content-Type', file.type);
+        return res.end(file.data);
+      }
+      if (!url.startsWith('/api/')) throw new RequestError('页面不存在。', 404);
+      if (req.method === 'POST' && url === '/api/login') {
+        const input = await body(req, 1024);
+        return json({ token: await access.login(req.socket.remoteAddress || '', input.password) });
+      }
+      const auth = req.headers.authorization;
+      const token = access.require(auth);
+      if (req.method === 'GET' && (url === '/api/state' || url === '/api/logs')) return json(manager.snapshot(url === '/api/logs'));
+      if (req.method === 'POST' && url === '/api/logout') {
+        access.logout(token);
+        return json({ ok: true });
+      }
+      if (req.method === 'POST' && url === '/api/command') {
+        const { command, revision } = await body(req, 160 * 1024);
+        access.require(auth, true);
+        await manager.execute(command, revision);
+        return json(manager.snapshot(false));
+      }
+      throw new RequestError('接口不存在。', 404);
+    } catch (err) {
+      const known = err instanceof RequestError;
+      res.statusCode = known ? err.status : 500;
+      return json({ error: known ? err.message : '处理失败，请检查服务器数据目录和进程权限。' });
+    }
+  };
+}

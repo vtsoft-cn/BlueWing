@@ -1,0 +1,110 @@
+import { spawn, execFile, type ChildProcess } from 'node:child_process';
+import { createConnection, createServer } from 'node:net';
+import { setTimeout as delay } from 'node:timers/promises';
+import { stripVTControlCharacters } from 'node:util';
+import { RequestError } from './storage';
+import type { Event } from '../contract';
+
+const env = () => ({
+  HOME: process.env.HOME, PATH: '/usr/bin:/bin', LANG: 'C.UTF-8',
+  ENABLE_DEPRECATED_LEGACY_DNS_ADDRESS_FILTER: 'true',
+  ENABLE_DEPRECATED_MISSING_DOMAIN_RESOLVER: 'true',
+});
+
+async function freePort(port: number) {
+  await new Promise<void>((resolve, reject) => {
+    const server = createServer();
+    server.once('error', () => reject(new RequestError('本机端口 ' + port + ' 无法绑定，请检查端口占用。', 409)));
+    server.listen(port, '127.0.0.1', () => server.close(() => resolve()));
+  });
+}
+
+function ready(port: number) {
+  return new Promise<boolean>(resolve => {
+    const socket = createConnection({ host: '127.0.0.1', port, timeout: 240 });
+    const done = (ok = false) => { socket.destroy(); resolve(ok); };
+    socket.once('connect', () => socket.write(Buffer.from([5, 1, 0])));
+    socket.once('data', bytes => done(bytes[0] === 5 && bytes[1] === 0));
+    socket.once('timeout', () => done());
+    socket.once('error', () => done());
+    socket.once('close', () => done());
+  });
+}
+
+type Logger = (message: string, level?: Event['level']) => void;
+
+export class ProxyCore {
+  private process?: ChildProcess;
+  private closed?: Promise<void>;
+  startedAt: number | null = null;
+
+  constructor(private binary: string, private cwd: string, private log: Logger) {}
+
+  // The core consumes the configuration from a pipe, never a public file or argv.
+  async check(config: string) {
+    await new Promise<void>((resolve, reject) => {
+      const check = execFile(this.binary, ['check', '-c', 'stdin'], {
+        timeout: 10_000, killSignal: 'SIGKILL', cwd: this.cwd, env: env(),
+      }, error => {
+        if (!error) return resolve();
+        const missing = error.code === 'ENOENT' || error.code === 'EACCES';
+        reject(new RequestError(missing ? '无法运行代理核心，请检查安装包和执行权限。' :
+          '核心校验未通过，请检查节点协议、端口或 DNS 设置。', 422));
+      });
+      check.stdin!.on('error', () => {}).end(config);
+    });
+  }
+
+  async start(config: string, port: number) {
+    await freePort(port);
+    const child = spawn('/usr/bin/setpriv', ['--pdeathsig', 'TERM', '--', this.binary, 'run', '-c', 'stdin'],
+      { cwd: this.cwd, env: env(), stdio: ['pipe', 'pipe', 'pipe'] });
+    this.process = child;
+    child.stdin.on('error', () => {}).end(config);
+    this.closed = new Promise<void>(resolve => {
+      child.once('error', () => this.log('无法启动核心，请检查 util-linux 和文件权限。', 'error'));
+      child.once('close', (code, signal) => {
+        if (this.process === child) {
+          this.process = undefined;
+          this.startedAt = null;
+          this.log('代理进程已退出（' + (signal || code) + '）', 'error');
+        }
+        resolve();
+      });
+    });
+    for (const stream of [child.stdout, child.stderr]) {
+      stream.setEncoding('utf8');
+      let pending = '';
+      stream.on('data', chunk => {
+        const lines = (pending + chunk).split('\n');
+        pending = lines.pop()!.slice(-1024);
+        for (const line of lines) {
+          const message = stripVTControlCharacters(line).trim().slice(0, 768);
+          if (message) this.log(message, /FATAL|ERROR/.test(message) ? 'error' : /WARN/.test(message) ? 'warn' : 'info');
+        }
+      });
+    }
+    for (let i = 0; i < 60 && this.process === child; i++) {
+      await delay(80);
+      if (await ready(port) && this.process === child) {
+        this.startedAt = Date.now();
+        this.log('代理已启动，监听 127.0.0.1:' + port);
+        return;
+      }
+    }
+    await this.stop();
+    throw new RequestError('代理核心未正常启动，请查看运行日志。', 409);
+  }
+
+  async stop() {
+    const child = this.process;
+    if (!child) return;
+    this.process = undefined;
+    this.startedAt = null;
+    const force = setTimeout(() => child.kill('SIGKILL'), 3500);
+    child.kill('SIGTERM');
+    await this.closed;
+    clearTimeout(force);
+    this.log('代理已停止');
+  }
+}
