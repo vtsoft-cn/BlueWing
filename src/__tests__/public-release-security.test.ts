@@ -15,7 +15,7 @@ import { BackupService } from '../main/db/backup/BackupService';
 import { BackupTransaction } from '../main/db/backup/BackupTransaction';
 import { WebDAVClient } from '../main/net/WebDAVClient';
 import { guardedIpc, assertIpcData } from '../main/security/IpcSecurity';
-import { validateOpenVpnConfig, validateVpnId } from '../main/security/VpnConfigSecurity';
+import { readWireGuardProfile, validateVpnId } from '../main/security/VpnConfigSecurity';
 import { VpnDiagnostics } from '../main/vpn/VpnDiagnostics';
 import { ConfigGenerator } from '../main/core/ConfigGenerator';
 import { coreApiSecret, coreApiHeaders } from '../main/security/CoreApiAuth';
@@ -49,9 +49,13 @@ test('credential directory removes explicit grants to other Windows accounts', {
 });
 test('only passwords and keys are encrypted; ordinary configuration remains normal JSON', t => {
   const dir=temp(t), file=path.join(dir,'bluewing.json');
-  fs.writeFileSync(file,JSON.stringify({schemaVersion:2,nodes:[node],subscriptions:[{id:'sub',url:'https://sub.example/fixture-url-token'}],settings}));
-  const db=Database.getInstance(dir);
-  assert.equal(JSON.parse(fs.readFileSync(file,'utf8')).schemaVersion,2,'Opening configuration must not migrate it');
+  let db=Database.getInstance(dir);
+  db.saveNodes([node]);
+  db.saveSubscriptions([{id:'sub',url:'https://sub.example/fixture-url-token'} as any]);
+  db.saveSettings(settings);
+  Database.resetInstance();
+  db=Database.getInstance(dir);
+  assert.equal(JSON.parse(fs.readFileSync(file,'utf8')).schemaVersion,Database.CURRENT_SCHEMA_VERSION);
   db.flush();
   for (const name of ['bluewing.json','bluewing.json.bak']) {
     const disk=fs.readFileSync(path.join(dir,name),'utf8');
@@ -101,20 +105,20 @@ test('UUIDs, URLs and configuration stay readable while nested passwords and key
   const dir=temp(t),db=Database.getInstance(dir);
   const uuid='00000000-0000-4000-8000-000000000001';
   db.saveNodes([{...node,uuid,rawOutbound:{server:'proxy.example',uuid,password:'nested-password'}}]);
-  db.upsertVpnProfile({id:'vpn',type:'wireguard',name:'fixture',server:'vpn.example',createdAt:0,configText:'client\nremote vpn.example',privateKey:'fixture-key'});
+  db.upsertVpnProfile({id:'vpn',type:'wireguard',name:'fixture',server:'vpn.example',createdAt:0,configText:'client\nremote vpn.example',privateKey:'fixture-key'} as any);
   const disk=JSON.parse(fs.readFileSync(path.join(dir,'bluewing.json'),'utf8'));
   assert.equal(disk.nodes[0].uuid,uuid);assert.equal(disk.nodes[0].rawOutbound.uuid,uuid);
   assert.match(disk.nodes[0].rawOutbound.password,/^enc:dpapi:/);
-  assert.equal(disk.vpnProfiles[0].configText,'client\nremote vpn.example');assert.match(disk.vpnProfiles[0].privateKey,/^enc:dpapi:/);
+  assert.equal(disk.vpnProfiles[0].configText, undefined);assert.match(disk.vpnProfiles[0].privateKey,/^enc:dpapi:/);
 });
 
-test('obsolete encryption of ordinary configuration is skipped without attempting compatibility decryption', t => {
+test('unusable endpoint fields never become active or overwrite stored configuration', t => {
   const dir=temp(t),file=path.join(dir,'bluewing.json');
   const raw=JSON.stringify({schemaVersion:3,nodes:[{...node,password:undefined,uuid:'enc:dpapi:obsolete'}],subscriptions:[{id:'sub',url:'enc:dpapi:obsolete'}]});
   fs.writeFileSync(file,raw);let decryptCalls=0;
   CredentialSecurity.useProvider({isEncryptionAvailable:()=>true,decryptString(){decryptCalls++;throw Error('must not decode obsolete metadata');}});
   const db=Database.getInstance(dir);
-  assert.equal(decryptCalls,0);assert.equal(db.credentialStatus().mode,'reconfigure');
+  assert.equal(decryptCalls,0);assert.equal(db.credentialStatus().mode,'locked');
   assert.equal(db.getNodes().length,0);assert.equal(db.getSubscriptions().length,0);
   db.flushPending();assert.equal(fs.readFileSync(file,'utf8'),raw);
 });
@@ -152,10 +156,19 @@ test('import does not reuse a WebDAV password with a different server', t => {
   const preview=fs.readFileSync(path.join(dir,'bluewing.json'),'utf8');assert.ok(!preview.includes(settings.webdav.password));
 });
 
-test('rotating a legacy local backup never creates a new plaintext .bak copy', async t => {
+test('local snapshots refuse unrelated files without copying or overwriting them', async t => {
   const dir=temp(t),db=Database.getInstance(dir);db.saveNodes([node]);
   const target=path.join(dir,'BlueWing_latest.bluewingbackup');
-  fs.writeFileSync(target,JSON.stringify({schema_version:3,nodes:[node]}));
+  const raw=JSON.stringify({schema_version:3,nodes:[node]});
+  fs.writeFileSync(target,raw);
+  await assert.rejects(BackupService.createLocalBackup(), /未覆盖/);
+  assert.equal(fs.readFileSync(target,'utf8'),raw);
+  assert.ok(!fs.existsSync(target+'.bak')&&!fs.existsSync(target+'.tmp'));
+});
+test('local snapshot rotation keeps only re-openable protected backups', async t => {
+  const dir=temp(t),db=Database.getInstance(dir);db.saveNodes([node]);
+  const target=path.join(dir,'BlueWing_latest.bluewingbackup');
+  await BackupService.createLocalBackup();
   await BackupService.createLocalBackup();
   for(const file of [target,target+'.bak']){
     const text=fs.readFileSync(file,'utf8');
@@ -191,9 +204,12 @@ test('IPC checks main frame, window identity, page URL and structured payload be
   assert.throws(()=>assertIpcData([NaN]),/数值/);
   const nested:any={};nested.self=nested;assert.throws(()=>assertIpcData([nested]),/复杂/);
 });
-test('OpenVPN refuses executable hooks, plugins and external config/key inclusion', () => {
-  assert.doesNotThrow(()=>validateOpenVpnConfig('client\ndev tun\nremote vpn.example 443\nauth-user-pass\n<ca>\nfixture\n</ca>'));
-  for(const directive of ['plugin evil.dll','up powershell.exe','script-security 2','setenv opt plugin evil.dll','config other.ovpn','ca private-file.pem','auth-user-pass other.auth','pkcs11-providers evil.dll']) assert.throws(()=>validateOpenVpnConfig('client\n'+directive));
+test('unsupported VPN protocols, invalid IDs and external configuration cannot reach WireGuard', () => {
+  const wg = { id: 'vpn-1', type: 'wireguard', name: 'fixture', server: 'vpn.example', createdAt: 1 };
+  assert.equal(readWireGuardProfile({ ...wg, type: 'openvpn' }), undefined);
+  assert.deepEqual(readWireGuardProfile({ ...wg, configText: 'plugin example.dll', password: 'fixture' }), wg);
+  for (const value of [null, [], { ...wg, id: '../escape' }, { ...wg, port: 70000 }, { ...wg, hosts: { host: [4] } }])
+    assert.equal(readWireGuardProfile(value), undefined);
   for(const id of ['../escape','a/b','a\\b','']) assert.throws(()=>validateVpnId(id));
 });
 test('actual core requires its per-launch token and does not grant an external Origin access', async t => {

@@ -2,9 +2,8 @@ import { test, describe, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'fs';
 import path from 'path';
-import { Database } from '../main/db/Database';
+import { Database, UnsupportedDatabaseVersion } from '../main/db/Database';
 import { ConfigGenerator } from '../main/core/ConfigGenerator';
-import { mergeConnectionProfiles } from '../main/db/mergeConnectionProfiles';
 import { CredentialSecurity } from '../main/security/CredentialSecurity';
 import { ProxyNode, Subscription } from '../types';
 
@@ -28,10 +27,12 @@ describe('CredentialSecurity', () => {
     assert.equal(decrypted, raw, 'Decrypted string must match original raw string');
   });
 
-  test('Backward compatibility: returns legacy unencrypted text as-is', () => {
-    const legacy = 'plain-text-legacy-password';
-    assert.equal(CredentialSecurity.isEncrypted(legacy), false);
-    assert.equal(CredentialSecurity.decrypt(legacy), legacy);
+  test('stored credentials accept only OS-protected tokens', () => {
+    for (const value of ['fixture-plain', 'enc:b64:ZmFrZQ==', 'enc:unknown:abc', 'enc:dpapi:']) {
+      assert.equal(CredentialSecurity.isEncrypted(value), false);
+      assert.throws(() => CredentialSecurity.decrypt(value), /CREDENTIAL_STORE_LOCKED/);
+    }
+    assert.equal(CredentialSecurity.decrypt(''), '');
   });
 });
 
@@ -44,7 +45,39 @@ describe('Database Storage & Recovery', () => {
     cleanTestDir();
   });
 
-  test('Legacy pool migration preserves independent rules, saves a recovery copy and is idempotent', () => {
+  test('only current database versions are opened, even when a usable backup exists', () => {
+    fs.mkdirSync(TEST_DB_DIR, { recursive: true });
+    const file = path.join(TEST_DB_DIR, 'bluewing.json');
+    const backup = JSON.stringify({ schemaVersion: Database.CURRENT_SCHEMA_VERSION, nodes: [] });
+    fs.writeFileSync(file + '.bak', backup);
+    for (const schemaVersion of [undefined, 1, 2, '3', Database.CURRENT_SCHEMA_VERSION + 1]) {
+      const raw = JSON.stringify({ schemaVersion, nodes: [{ id: 'ignore' }] });
+      fs.writeFileSync(file, raw);
+      Database.resetInstance();
+      assert.throws(() => Database.getInstance(TEST_DB_DIR), UnsupportedDatabaseVersion);
+      assert.equal(fs.readFileSync(file, 'utf8'), raw);
+      assert.equal(fs.readFileSync(file + '.bak', 'utf8'), backup);
+      assert.equal(fs.readdirSync(TEST_DB_DIR).length, 2);
+    }
+  });
+
+  test('recovery refuses incompatible .bak and never overwrites an externally replaced database', () => {
+    const db = Database.getInstance(TEST_DB_DIR);
+    const file = path.join(TEST_DB_DIR, 'bluewing.json');
+    const raw = JSON.stringify({ schemaVersion: 2, nodes: [] });
+    fs.writeFileSync(file, raw);
+    assert.throws(() => db.flush(), UnsupportedDatabaseVersion);
+    assert.equal(fs.readFileSync(file, 'utf8'), raw);
+    assert.equal(fs.existsSync(file + '.tmp'), false);
+    fs.writeFileSync(file, '');
+    fs.writeFileSync(file + '.bak', raw);
+    Database.resetInstance();
+    assert.throws(() => Database.getInstance(TEST_DB_DIR), UnsupportedDatabaseVersion);
+    assert.equal(fs.readFileSync(file + '.bak', 'utf8'), raw);
+    assert.equal(fs.readFileSync(file, 'utf8'), '');
+  });
+
+  test('stored node names never trigger a merge or rewrite route selections', () => {
     const base: ProxyNode = {
       id: 'base', name: 'Demo', groupId: 'default', type: 'vless', server: 'gateway.example.org',
       port: 443, uuid: 'aaaaaaaa-1111-4444-8888-aaaaaaaaaaaa', tls: true,
@@ -52,36 +85,27 @@ describe('Database Storage & Recovery', () => {
     const clone = (id: string, label: string, smuxMode: ProxyNode['smuxMode'] = 'parallel') =>
       ({ ...base, id, name: 'Demo（' + label + '）', rawOutbound: ConfigGenerator.buildNodeOutbound({ ...base, id, smuxMode }) });
     const family = {
+      schemaVersion: Database.CURRENT_SCHEMA_VERSION,
       nodes: [base, clone('old', '连接复用', 'reuse'), clone('primary', '并发优化'),
         clone('media', 'Media 专用'), clone('tools', 'Tools 专用')],
       rules: ['media', 'tools'].map(id => ({ id, enabled: true, name: id, domains: [id + '.example.org'], outbound: id })),
       activeNodeId: 'primary',
     };
-    for (const patch of [{ uuid: 'different' }, { groupId: 'subscription' }, { credentialsUnavailable: true },
-      { rawOutbound: { ...family.nodes[4].rawOutbound, tls: { enabled: false } } }]) {
-      const conflict = structuredClone(family);
-      Object.assign(conflict.nodes[4], patch);
-      assert.equal(mergeConnectionProfiles(conflict), conflict);
-    }
     fs.mkdirSync(TEST_DB_DIR, { recursive: true });
     const file = path.join(TEST_DB_DIR, 'bluewing.json');
     fs.writeFileSync(file, JSON.stringify(family));
     const db = Database.getInstance(TEST_DB_DIR);
-    assert.equal(db.getActiveNodeId(), base.id);
-    assert.equal(db.getNodes().length, 1);
-    assert.equal(db.getNodes()[0].smuxMode, 'parallel');
-    assert.ok(db.getRules().every(r => r.independentConnection && r.outbound === base.id));
-    assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), family);
-    db.flush();
-    db.reloadFromDisk();
-    db.flush();
-    assert.equal(db.getNodes().length, 1);
-    const backups = fs.readdirSync(TEST_DB_DIR).filter(f => f.includes('before-pool-merge'));
-    assert.equal(backups.length, 1);
-    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(TEST_DB_DIR, backups[0]), 'utf8')), family);
+    for (let i = 0; i < 2; i++) {
+      assert.equal(db.getActiveNodeId(), family.activeNodeId);
+      assert.deepEqual(db.getNodes(), JSON.parse(JSON.stringify(family.nodes)));
+      assert.deepEqual(db.getRules(), family.rules);
+      db.flush();
+      db.reloadFromDisk();
+    }
+    assert.deepEqual(fs.readdirSync(TEST_DB_DIR).sort(), ['bluewing.json','bluewing.json.bak']);
   });
 
-  test('Initializes schema v2 and persists data in isolated directory', () => {
+  test('Initializes the current schema and persists data in isolated directory', () => {
     const db = Database.getInstance(TEST_DB_DIR);
     const nodes: ProxyNode[] = [
       { id: 'test-1', name: 'Node 1', type: 'socks', server: '1.1.1.1', port: 1080, groupId: 'default' },

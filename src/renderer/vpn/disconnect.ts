@@ -20,7 +20,7 @@ export async function disconnectProfile(profile: Pick<VpnProfile, 'id' | 'name'>
   }
   if (!await confirmVpnDisconnect(profile.name)) return;
   const latest = await api.snapshot();
-  const current = latest.states?.[profile.id] ?? (latest.state.profileId === profile.id ? latest.state : undefined);
+  const current = latest.states[profile.id];
   if (current?.state !== 'connected' || current.generation !== state.generation) {
     toast.info('连接状态已变化，未执行断开');
     return;

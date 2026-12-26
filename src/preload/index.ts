@@ -1,7 +1,7 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import type { AppUpdateState } from '../types/updates';
 import type { RuleHealth, QuickImportResult, ApplicationIdentity } from '../types';
-import { ProxyNode, Subscription, RouteRule, AppRule, DnsConfig, AppSettings, LogBatch, LatencyResult, TrafficStats, VpnProfile as EngineVpnProfile, VpnRuntimeInfo } from '../types';
+import { ProxyNode, Subscription, RouteRule, AppRule, DnsConfig, AppSettings, LogBatch, LatencyResult, TrafficStats, WireGuardProfile, WireGuardRuntime } from '../types';
 import { CorporateVpnAPI, VpnProfile, VpnState } from '../types/corporateVpn';
 
 export const api = {
@@ -13,7 +13,7 @@ export const api = {
     disconnect: (id?: string) => ipcRenderer.invoke('vpn:disconnect', id),
     discover: (id: string) => ipcRenderer.invoke('vpn:discover', id),
     certificate: (id: string) => ipcRenderer.invoke('vpn:certificate', id),
-    respond: (id: string, generation: number, value: string, profileId?: string) => ipcRenderer.invoke('vpn:respond', id, generation, value, profileId),
+    respond: (id: string, generation: number, value: string, profileId: string) => ipcRenderer.invoke('vpn:respond', id, generation, value, profileId),
     clearCredentials: (id: string) => ipcRenderer.invoke('vpn:clearCredentials', id),
     savePassword: (id: string, password: string, remember: boolean) => ipcRenderer.invoke('vpn:savePassword', id, password, remember),
     apply: () => ipcRenderer.invoke('vpn:apply'),
@@ -21,6 +21,7 @@ export const api = {
     readHttp: (id: string, name: string) => ipcRenderer.invoke('vpn:readHttp', id, name),
     openDiagnostics: (id: string) => ipcRenderer.invoke('vpn:openDiagnostics', id),
     clearDiagnostics: (id: string) => ipcRenderer.invoke('vpn:clearDiagnostics', id),
+    reprobe: (id: string, generation: number) => ipcRenderer.invoke('vpn:reprobe', id, generation),
     clearDiscoveredTargets: (id: string) => ipcRenderer.invoke('vpn:clearDiscoveredTargets', id),
     onState: (callback: (state: VpnState) => void) => {
       const handler = (_: unknown, state: VpnState) => callback(state);
@@ -184,7 +185,6 @@ export const api = {
       ipcRenderer.invoke('backup:quickImport', text),
     saveFile: (kind: 'transfer' | 'local'): Promise<boolean> => ipcRenderer.invoke('backup:saveFile', kind),
     exportData: (categories?: any, passphrase?: string): Promise<string> => ipcRenderer.invoke('backup:export', categories, passphrase),
-    exportAndroid: (categories?: any): Promise<string> => ipcRenderer.invoke('backup:exportAndroid', categories),
     previewImport: (content: string, categories?: any, passphrase?: string): Promise<any> =>
       ipcRenderer.invoke('backup:previewImport', content, categories, passphrase),
     importWithTransaction: (content: string, categories?: any, mode?: 'merge' | 'replace', passphrase?: string): Promise<any> =>
@@ -236,23 +236,23 @@ export const api = {
     openPath: (p: string): Promise<boolean> => ipcRenderer.invoke('system:openPath', p),
   },
 
-  // VPN 接入(应用内直接登录第三方 VPN 账号)
+  // WireGuard 端点
   vpn: {
-    getProfiles: (): Promise<EngineVpnProfile[]> => ipcRenderer.invoke('evpn:getProfiles'),
-    saveProfile: (profile: EngineVpnProfile): Promise<boolean> => ipcRenderer.invoke('evpn:saveProfile', profile),
+    getProfiles: (): Promise<WireGuardProfile[]> => ipcRenderer.invoke('evpn:getProfiles'),
+    saveProfile: (profile: WireGuardProfile): Promise<boolean> => ipcRenderer.invoke('evpn:saveProfile', profile),
     deleteProfile: (id: string): Promise<boolean> => ipcRenderer.invoke('evpn:deleteProfile', id),
     connect: (id: string): Promise<boolean> => ipcRenderer.invoke('evpn:connect', id),
-    disconnect: (): Promise<void> => ipcRenderer.invoke('evpn:disconnect'),
-    getState: (): Promise<VpnRuntimeInfo | null> => ipcRenderer.invoke('evpn:getState'),
-    onStateChange: (callback: (info: VpnRuntimeInfo | null) => void): (() => void) => {
-      const sub = (_e: unknown, info: VpnRuntimeInfo | null) => callback(info);
+    disconnect: (id: string, since: number): Promise<boolean> => ipcRenderer.invoke('evpn:disconnect', id, since),
+    getState: (): Promise<WireGuardRuntime | null> => ipcRenderer.invoke('evpn:getState'),
+    onStateChange: (callback: (info: WireGuardRuntime | null) => void): (() => void) => {
+      const sub = (_e: unknown, info: WireGuardRuntime | null) => callback(info);
       ipcRenderer.on('evpn:state', sub);
       return () => {
         ipcRenderer.removeListener('evpn:state', sub);
       };
     },
-    onProfilesChanged: (callback: (profiles: EngineVpnProfile[]) => void): (() => void) => {
-      const sub = (_e: unknown, profiles: EngineVpnProfile[]) => callback(profiles);
+    onProfilesChanged: (callback: (profiles: WireGuardProfile[]) => void): (() => void) => {
+      const sub = (_e: unknown, profiles: WireGuardProfile[]) => callback(profiles);
       ipcRenderer.on('evpn:profiles', sub);
       return () => {
         ipcRenderer.removeListener('evpn:profiles', sub);

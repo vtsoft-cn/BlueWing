@@ -71,7 +71,18 @@ export interface VpnChallenge {
   imageBase64?: string;
   mime?: string;
 }
+/** aTrust endpoint reachability, independent of the local policy check. */
+export interface ATrustHealth {
+  groups: number;
+  failedGroups: number;
+  checking: boolean;
+  lastCheckedAt: number;
+  lastSuccessAt: number;
+  nextProbeAt: number;
+  sessionRetrying: boolean;
+}
 export interface VpnState {
+  atrustHealth?: ATrustHealth;
   trafficProtected?: boolean;
   state:
     | 'idle'
@@ -97,7 +108,7 @@ export interface VpnState {
 export interface VpnSnapshot {
   profiles: VpnProfile[];
   state: VpnState;
-  states?: Record<string, VpnState>;
+  states: Record<string, VpnState>;
   defaultProfileId?: string;
   encryptionAvailable: boolean;
   passwordSaved?: Record<string, boolean>;
@@ -134,13 +145,14 @@ export interface CorporateVpnAPI {
   disconnect(id?: string): Promise<void>;
   discover(id: string): Promise<VpnAuthMethod[]>;
   certificate(id: string): Promise<VpnCertificate>;
-  respond(id: string, generation: number, value: string, profileId?: string): Promise<void>;
+  respond(id: string, generation: number, value: string, profileId: string): Promise<void>;
   clearCredentials(id: string): Promise<void>;
   savePassword(id: string, password: string, remember: boolean): Promise<void>;
   listHttp(id: string): Promise<import('./exchanges').ExchangeIndex[]>;
   readHttp(id: string, name: string): Promise<import('./exchanges').HttpExchange>;
   openDiagnostics(id: string): Promise<void>;
   clearDiagnostics(id: string): Promise<void>;
+  reprobe(id: string, generation: number): Promise<boolean>;
   clearDiscoveredTargets(id: string): Promise<void>;
   apply(): Promise<boolean>;
   onState(callback: (state: VpnState) => void): () => void;

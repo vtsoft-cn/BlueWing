@@ -7,20 +7,17 @@ import path from 'path';
 import fs from 'fs';
 import { Database } from '../Database';
 import { parseQuickInput, planQuickImport } from './QuickImport';
-import { backupProtection, MAX_BACKUP_FILE_BYTES } from '../../../utils/backupFormat';
+import { backupProtection, MAX_BACKUP_FILE_BYTES, PROFILE_TRANSFER_FORMAT } from '../../../utils/backupFormat';
 import type { Operation } from '../../log/Operation';
 import type { QuickImportResult } from '../../../types';
 import { BackupValidator } from './BackupValidator';
 import { WindowsBackupCodec } from './WindowsBackupCodec';
-import { AndroidBackupDecoder } from './AndroidBackupDecoder';
-import { AndroidBackupEncoder } from './AndroidBackupEncoder';
 import { BackupPreview, RawParsedBackupData } from './BackupPreview';
 import { BackupTransaction } from './BackupTransaction';
 import { UniversalSubscriptionParser } from '../../net/UniversalSubscriptionParser';
 import { ProfileRepository, validateProfile } from '../../vpn/ProfileRepository';
 import { ImportJournal } from './ImportJournal';
-import { BackupProtection, protectBackup, unprotectBackup } from '../../security/BackupProtection';
-import { withoutSecrets } from '../../security/SecretFields';
+import { BackupProtection, unprotectBackup } from '../../security/BackupProtection';
 import {
   BackupCategories,
   BackupPreviewResult,
@@ -37,7 +34,7 @@ export class BackupService {
     const subscriptions = db.getSubscriptions().filter(s => !s.credentialsUnavailable && s.url)
       .map(({ id, name, url }) => ({ id, name, url }));
     if (!nodes.length && !subscriptions.length) throw new Error('没有可导出的节点或订阅。');
-    const json = JSON.stringify({ format: 'bluewing-profiles-v1', nodes, subscriptions });
+    const json = JSON.stringify({ format: PROFILE_TRANSFER_FORMAT, nodes, subscriptions });
     if (Buffer.byteLength(json) > MAX_BACKUP_FILE_BYTES) throw new Error('配置过大。');
     return json;
   }
@@ -189,22 +186,6 @@ export class BackupService {
   }
 
   /**
-   * Exports Android compatible backup file content (.json).
-   */
-  public static async exportAndroidBackup(
-    categories: BackupCategories = { profiles: true, rules: true, settings: true }
-  ): Promise<string> {
-    const db = Database.getInstance();
-    return AndroidBackupEncoder.encode(
-      withoutSecrets(db.getNodes()),
-      withoutSecrets(db.getSubscriptions()),
-      db.getRules(),
-      withoutSecrets(db.getSettings()),
-      categories
-    );
-  }
-
-  /**
    * Maintains local automatic overwrite backup: BlueWing_latest.bluewingbackup and .bak.
    */
   public static async createLocalBackup(): Promise<{ success: boolean; filePath: string }> {
@@ -224,18 +205,17 @@ export class BackupService {
       new ProfileRepository(db.getDataDir()).export(), { local: true }
     );
 
-    fs.writeFileSync(tmpPath, content, 'utf8');
-
     if (fs.existsSync(targetPath)) {
       const previous = fs.readFileSync(targetPath, 'utf8');
-      let format: string | undefined;
-      try { format = JSON.parse(previous).format; } catch { /* Preserve malformed legacy content inside encryption. */ }
-      const alreadyProtected = format === 'bluewing-local-v1' || format === 'bluewing-encrypted-v1';
+      if (backupProtection(previous) !== 'local')
+        throw new Error('本地备份位置已有其他格式的文件，未覆盖。');
+      WindowsBackupCodec.decode(previous);
       const backupTemp = `${bakPath}.tmp`;
-      fs.writeFileSync(backupTemp, alreadyProtected ? previous : protectBackup(previous, { local: true }), { mode: 0o600 });
+      fs.writeFileSync(backupTemp, previous, { mode: 0o600 });
       fs.renameSync(backupTemp, bakPath);
     }
 
+    fs.writeFileSync(tmpPath, content, { mode: 0o600 });
     fs.renameSync(tmpPath, targetPath);
     return { success: true, filePath: targetPath };
   }
@@ -278,26 +258,18 @@ export class BackupService {
    * Parses raw text or buffer into normalized parsed backup structure.
    */
   public static parseRawContent(content: string | Buffer, passphrase?: string): RawParsedBackupData {
-    if (typeof content === 'string') content = unprotectBackup(content, passphrase);
+    content = unprotectBackup(typeof content === 'string' ? content : content.toString('utf8'), passphrase);
     const detection = BackupValidator.detectFormat(content);
 
-    if (detection.format === 'bluewing_android') {
-      const decoded = AndroidBackupDecoder.decode(content);
-      return {
-        format: 'bluewing_android',
-        nodes: decoded.nodes,
-        subscriptions: decoded.subscriptions,
-        rules: decoded.rules,
-        appRules: decoded.appRules,
-        settings: decoded.settings,
-        unparseableCount: decoded.unparseableCount,
-        warnings: decoded.warnings,
-      };
+    if (detection.format === 'bluewing_profiles') {
+      const { nodes = [], subscriptions = [] } = detection.rawJson;
+      if (!Array.isArray(nodes) || !Array.isArray(subscriptions) || (!nodes.length && !subscriptions.length))
+        throw new Error('跨设备文件缺少有效的节点或订阅。');
+      return { format: detection.format, nodes, subscriptions };
     }
 
     if (detection.format === 'bluewing_windows') {
-      const contentStr = typeof content === 'string' ? content : content.toString('utf8');
-      const decoded = WindowsBackupCodec.decode(contentStr);
+      const decoded = WindowsBackupCodec.decode(content);
       return {
         format: 'bluewing_windows',
         nodes: decoded.nodes || [],
@@ -338,6 +310,12 @@ export class BackupService {
         format: 'singbox_config',
         nodes,
       };
+    }
+
+    if (detection.rawJson && ('schema_version' in detection.rawJson || 'format' in detection.rawJson ||
+        'nodes' in detection.rawJson || 'subscriptions' in detection.rawJson || 'routing' in detection.rawJson ||
+        'profiles' in detection.rawJson || 'groups' in detection.rawJson)) {
+      throw new Error('备份格式或版本不受支持，请使用当前版本导出的备份或跨设备文件。');
     }
 
     // Try parsing as raw subscription links

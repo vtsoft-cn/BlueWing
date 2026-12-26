@@ -13,7 +13,6 @@ export function credentialKey(p: VpnProfile, kind: 'password' | 'session'): stri
   return `${p.id}:${kind}:v2:${profileIdentity(p)}`;
 }
 
-/** Detection only. Unbound legacy secrets are never reused or migrated silently. */
-export function legacyCredentialKey(p: VpnProfile, kind: 'password' | 'session'): string {
-  return `${p.id}:${kind}:${p.protocol}:${p.gateway.host}:${p.gateway.port}:${p.username}:${p.loginDomain}:${p.authMethod}`;
+export function isCredentialKey(key: string): boolean {
+  return /^[a-zA-Z0-9-]{1,64}:(password|session):v2:[a-f0-9]{64}$/.test(key);
 }

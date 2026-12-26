@@ -1,7 +1,6 @@
 /**
  * WindowsBackupCodec.ts
  * Codec for BlueWing Connect Windows native backup format (.bluewingbackup).
- * Schema version 3 with backward-compatibility for schema versions 1 and 2.
  * Supports partial category export/import, including non-secret corporate profiles.
  */
 
@@ -16,11 +15,12 @@ import {
   BackupCategories,
 } from '../../../types';
 import { VpnProfile } from '../../../types/corporateVpn';
+import { WINDOWS_BACKUP_VERSION } from '../../../utils/backupFormat';
 import { withoutSecrets } from '../../security/SecretFields';
 import { BackupProtection, protectBackup, unprotectBackup } from '../../security/BackupProtection';
 
 export class WindowsBackupCodec {
-  public static readonly CURRENT_SCHEMA_VERSION = 3;
+  public static readonly CURRENT_SCHEMA_VERSION = WINDOWS_BACKUP_VERSION;
 
   public static encode(
     nodes: ProxyNode[],
@@ -35,7 +35,7 @@ export class WindowsBackupCodec {
   ): string {
     const backup: Partial<BackupData> = {
       schema_version: this.CURRENT_SCHEMA_VERSION,
-      app_version: '1.0.3',
+      app_version: require('../../../../package.json').version,
       timestamp: Date.now(),
     };
     if(categories.corporateVpn&&corporateVpn)backup.corporateVpn=corporateVpn;
@@ -68,14 +68,15 @@ export class WindowsBackupCodec {
 
   public static decode(content: string, passphrase?: string): Partial<BackupData> {
     const parsed = JSON.parse(unprotectBackup(content, passphrase));
-    if (!parsed || typeof parsed !== 'object') {
-      throw new Error('Invalid JSON structure in backup');
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) ||
+        parsed.schema_version !== this.CURRENT_SCHEMA_VERSION) {
+      throw new Error('Windows 备份版本不受支持，请使用当前版本导出的备份。');
     }
-
-    if (!parsed.schema_version && !parsed.nodes && !parsed.subscriptions && !parsed.routing && !parsed.settings) {
-      throw new Error('Not a valid BlueWing Connect backup file');
+    if (!['nodes', 'subscriptions', 'corporateVpn', 'routing', 'settings', 'dns'].some(key => key in parsed))
+      throw new Error('Windows 备份中没有配置。');
+    for (const key of ['nodes', 'subscriptions', 'corporateVpn']) {
+      if (key in parsed && !Array.isArray(parsed[key])) throw new Error('Windows 备份中的列表格式不正确。');
     }
-
     return parsed;
   }
 }

@@ -40,7 +40,7 @@ export class CorporateVpnManager extends EventEmitter {
     this.privateProxy = new PrivateRouteProxy(() => policy.runtime().profiles
       .filter(r => policy.isActive(r.profile.id) && (r.profile.trafficMode || 'split') === 'split' && r.profile.autoDiscoverPrivate !== false)
       .map(r => ({ id: r.profile.id, port: r.profile.socksPort, user: r.socksUser, password: r.socksPassword,
-        generation: this.sessions.get(r.profile.id)?.snapshot().state.generation ?? 0 })), 11000, 15000,
+        generation: this.sessions.get(r.profile.id)?.currentState().generation ?? 0 })), 11000, 15000,
       () => !this.publicCore.settings().tunEnabled,
       (host, port) => {
         let changed = false;
@@ -76,13 +76,13 @@ export class CorporateVpnManager extends EventEmitter {
     return this.editor;
   }
   private requireEditable(id?: string): void {
-    const state = id && this.sessions.get(id)?.snapshot().state.state;
+    const state = id && this.sessions.get(id)?.currentState().state;
     if (state && !['idle', 'failed'].includes(state)) throw new Error('请先断开此 VPN 再修改配置，其他接入不受影响');
   }
   snapshot(): VpnSnapshot {
     const profiles = orderedVpnProfiles(this.profiles.list());
     const requiresCoreRebuild = signature(this.policy.runtime()) !== this.registered;
-    const states = Object.fromEntries(profiles.map(p => [p.id, this.sessions.get(p.id)?.snapshot().state
+    const states = Object.fromEntries(profiles.map(p => [p.id, this.sessions.get(p.id)?.currentState()
       ?? { state: 'idle' as const, generation: 0, coreAvailable: this.core.available(), trafficProtected: false, requiresCoreRebuild }]));
     const rank: Record<VpnState['state'], number> = { waiting_user: 0, starting: 1, authenticating: 2, applying_policy: 3, reconnect_wait: 4, connected: 5, stopping: 6, failed: 7, idle: 8 };
     const aggregate = Object.values(states).sort((a, b) => rank[a.state] - rank[b.state])[0] || { state: 'idle' as const, generation: 0 };
@@ -92,10 +92,10 @@ export class CorporateVpnManager extends EventEmitter {
       passwordSaved: Object.fromEntries(profiles.map(p => [p.id, p.rememberPassword && this.vault.has(credentialKey(p, 'password'))])),
       diagnostics: Object.fromEntries(profiles.map(p => [p.id, this.diagnostics.info(p)])),
       discoveredTargets: Object.fromEntries(profiles.map(p => [p.id, this.policy.discovery.targets(p)])),
-      warnings: [...this.policy.cacheWarnings, ...this.vault.migrationWarnings(profiles)],
+      warnings: [...this.policy.cacheWarnings],
     };
   }
-  async prepareRuntime(_allowReassign = false): Promise<VpnRuntime> {
+  async prepareRuntime(): Promise<VpnRuntime> {
     if (this.disposing) throw new Error('VPN_MANAGER_STOPPING');
     const runtime = this.policy.prepare(this.profiles.list());
     if (runtime.profiles.length) {
@@ -171,10 +171,10 @@ export class CorporateVpnManager extends EventEmitter {
   }
   async discover(id: string) { this.requireEditable(id); return this.session(id).discover(id); }
   async certificate(id: string) { this.requireEditable(id); return this.session(id).certificate(id); }
-  respond(id: string, generation: number, value: string, profileId?: string): void {
-    const matches = [...this.sessions.values()].filter(s => { const c = s.snapshot().state.challenge; return c?.id === id && c.generation === generation && (!profileId || c.profileId === profileId); });
-    if (matches.length !== 1) throw new Error('AUTH_CHALLENGE_EXPIRED');
-    matches[0].respond(id, generation, value);
+  respond(id: string, generation: number, value: string, profileId: string): void {
+    const session = this.sessions.get(profileId);
+    if (!session) throw new Error('AUTH_CHALLENGE_EXPIRED');
+    session.respond(id, generation, value);
   }
   clearCredentials(id: string): void { this.requireEditable(id); this.session(id).clearCredentials(id); }
   async savePassword(id: string, password: string, remember: boolean): Promise<void> { this.requireEditable(id); await this.session(id).savePassword(id, password, remember); }
@@ -182,6 +182,9 @@ export class CorporateVpnManager extends EventEmitter {
   readHttp(id: string, name: string) { this.profiles.get(id); return this.diagnostics.archive(id).read(name); }
   diagnosticFile(id: string): string { const info = this.diagnostics.info(this.profiles.get(id)); if (!info.exists) throw new Error('尚无诊断日志，请先尝试连接'); return info.path; }
   clearDiagnostics(id: string): void { this.profiles.get(id); this.diagnostics.clear(id); this.changed(); }
+  async reprobe(id: string, generation: number): Promise<boolean> {
+    return this.sessions.get(id)?.reprobe(id, generation) ?? false;
+  }
   async clearDiscoveredTargets(id: string): Promise<void> { this.requireEditable(id); this.policy.clearDiscovered(this.profiles.get(id), this.profiles.list()); this.changed(); }
   async dispose(): Promise<void> {
     this.disposing = true; await this.disconnect();

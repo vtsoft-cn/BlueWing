@@ -96,9 +96,9 @@ test('Two company sessions with real routing preserve priority, peer connectivit
   while (Date.now() < until) { try { if ((await request(mixedPort, 'http://223.5.5.5/')) === 'DIRECT') { ready = true; break; } } catch {} if (child.exitCode !== null) break; await sleep(100); }
   assert.ok(ready, log); manager.publicCoreStarted(runtime); const pid = child.pid;
   await Promise.all([manager.connect('alpha', 'fixture'), manager.connect('beta', 'fixture')]);
-  for (let i = 0; i < 100 && Object.values(manager.snapshot().states!).some(s => s.state !== 'connected'); i++) await sleep(100);
-  assert.equal(manager.snapshot().states!.alpha.state, 'connected', JSON.stringify(manager.snapshot().states));
-  assert.equal(manager.snapshot().states!.beta.state, 'connected', JSON.stringify(manager.snapshot().states));
+  for (let i = 0; i < 100 && Object.values(manager.snapshot().states).some(s => s.state !== 'connected'); i++) await sleep(100);
+  assert.equal(manager.snapshot().states.alpha.state, 'connected', JSON.stringify(manager.snapshot().states));
+  assert.equal(manager.snapshot().states.beta.state, 'connected', JSON.stringify(manager.snapshot().states));
   const detail = () => log + JSON.stringify({ attempts, states: manager!.snapshot().states, ports: repo.list().map(p => [p.id, p.socksPort]), rules: policy.runtime().profiles.map(r => ({ id: r.profile.id, route: JSON.parse(fs.readFileSync(r.routePath, 'utf8')), guard: JSON.parse(fs.readFileSync(r.guardPath, 'utf8')) })) });
   assert.equal(await request(mixedPort, 'http://10.40.1.1/'), 'ALPHA', detail());
   assert.equal(await request(mixedPort, 'http://10.80.1.1/'), 'BETA', log + JSON.stringify({ attempts, states: manager.snapshot().states, ports: repo.list().map(p => [p.id, p.socksPort]) }));
@@ -106,7 +106,7 @@ test('Two company sessions with real routing preserve priority, peer connectivit
   assert.equal(await request(mixedPort, 'http://192.168.77.12/'), 'BETA', 'Unknown-private discovery did not try the second connected VPN');
   assert.equal(await request(mixedPort, 'http://223.5.5.5/'), 'DIRECT');
   assert.equal(await request(mixedPort, 'http://1.1.1.1/'), 'PUBLIC');
-  const alphaGeneration = manager.snapshot().states!.alpha.generation;
+  const alphaGeneration = manager.snapshot().states.alpha.generation;
   cores.get('alpha')!.emit('event', { v: 1, type: 'error', code: 'VPN_TRANSPORT_DOWN', profileId: 'alpha', generation: alphaGeneration });
   await sleep(500); // Allow the core's watched source files to revoke alpha's routes.
   const attemptsBeforeGuard = attempts.length;
@@ -122,7 +122,7 @@ test('Two company sessions with real routing preserve priority, peer connectivit
   assert.equal(await request(mixedPort, 'http://10.80.1.1/'), 'BETA');
   await manager.disconnect('alpha');
   let moved = false; for (let i = 0; i < 30; i++) { try { if ((await request(mixedPort, 'http://10.99.0.1/')) === 'BETA') { moved = true; break; } } catch {} await sleep(100); } assert.ok(moved, log);
-  assert.equal(manager.snapshot().states!.beta.state, 'connected');
+  assert.equal(manager.snapshot().states.beta.state, 'connected');
   assert.equal(await request(mixedPort, 'http://10.80.1.1/'), 'BETA');
   assert.equal(child.pid, pid); assert.equal(child.exitCode, null);
   assert.ok(attempts.includes('alpha:192.168.77.12') && attempts.includes('beta:192.168.77.12'));

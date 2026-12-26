@@ -69,12 +69,10 @@ export class CorporatePolicy {
       for (const [id, value] of Object.entries(data)) {
         try {
           if (!/^[a-zA-Z0-9-]{1,64}$/.test(id)) throw new Error('invalid cache id');
-          const bound = value as any;
-          if (bound && typeof bound === 'object' && 'identity' in bound && 'value' in bound) {
-            if (typeof bound.identity !== 'string' || !/^[a-f0-9]{64}$/.test(bound.identity)) throw new Error('invalid identity');
-            result.set(id, validate(bound.value));
-            identities.set(id, bound.identity);
-          } else result.set(id, validate(value)); // Legacy cache: bind once to its existing profile.
+          if (!value || typeof value !== 'object' || !('identity' in value) || !('value' in value) ||
+              typeof value.identity !== 'string' || !/^[a-f0-9]{64}$/.test(value.identity)) throw new Error('invalid cache identity');
+          result.set(id, validate(value.value));
+          identities.set(id, value.identity);
         } catch { invalid = true; }
       }
     } catch { invalid = true; }
@@ -93,8 +91,8 @@ export class CorporatePolicy {
   getResources(id: string): VpnResources | undefined {
     return structuredClone(this.resources.get(id));
   }
-  isProtected(id?: string): boolean {
-    return !!id && this.guardedIds.has(id);
+  isProtected(id: string): boolean {
+    return this.guardedIds.has(id);
   }
   isActive(id: string): boolean { return this.activeIds.has(id); }
   setPacketEndpoint(id: string, value: { port: number; publicKey: string; loopbackInterface?: string; icmp?: { port: number; publicKey: string } }, profiles: VpnProfile[]): void {
@@ -263,11 +261,6 @@ export class CorporatePolicy {
           ] }] : []),
         ...(nonce ? [{ domain_suffix: [`${nonce}.${profile.id}.bluewing.invalid`], port: [1] }] : []),
       ] });
-      // Revoke the previous preview's broad domestic outlet even if an older
-      // public core is still watching its rule-set during an upgrade.
-      const legacyChinaPath = path.join(folder, 'china-active.json');
-      if (fs.existsSync(legacyChinaPath))
-        this.publish(legacyChinaPath, { version: 3, rules: [] });
       this.publish(guardPath, sourceRules(protectedNow ? all : [], true));
       this.publish(
         dnsPath,
@@ -330,7 +323,11 @@ export class CorporatePolicy {
     return this.runtime();
   }
   private boundCache<T>(values: Map<string, T>, identities: Map<string, string>): Record<string, unknown> {
-    return Object.fromEntries([...values].map(([id, value]) => [id, { identity: identities.get(id) || this.runtimeIdentities.get(id), value }]));
+    return Object.fromEntries([...values].map(([id, value]) => {
+      const identity = identities.get(id);
+      if (!identity) throw new Error('MISSING_CACHE_IDENTITY');
+      return [id, { identity, value }];
+    }));
   }
   private synchronizeIdentities(profiles: VpnProfile[]): void {
     for (const profile of profiles) {

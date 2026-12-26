@@ -1,5 +1,4 @@
 import { WebDAVClient } from './WebDAVClient';
-import { CredentialSecurity } from '../security/CredentialSecurity';
 import { BackupService } from '../db/backup/BackupService';
 import { Database } from '../db/Database';
 import { LogManager } from '../log/LogManager';
@@ -15,8 +14,7 @@ export class WebDAVSyncService {
     }
 
     try {
-      const realPassword = CredentialSecurity.decrypt(cfg.password || '');
-      const client = new WebDAVClient(cfg.serverUrl, cfg.username, realPassword);
+      const client = new WebDAVClient(cfg.serverUrl, cfg.username, cfg.password || '');
       const res = await client.testConnection();
       return res;
     } catch (e: any) {
@@ -39,8 +37,7 @@ export class WebDAVSyncService {
     }
 
     try {
-      const realPassword = CredentialSecurity.decrypt(cfg.password || '');
-      const client = new WebDAVClient(cfg.serverUrl, cfg.username, realPassword);
+      const client = new WebDAVClient(cfg.serverUrl, cfg.username, cfg.password || '');
       const remoteDir = (cfg.remotePath || 'BlueWingConnect').trim().replace(/^\/+|\/+$/g, '');
 
       // 1. Ensure remote directory exists
@@ -101,8 +98,7 @@ export class WebDAVSyncService {
     }
 
     try {
-      const realPassword = CredentialSecurity.decrypt(cfg.password || '');
-      const client = new WebDAVClient(cfg.serverUrl, cfg.username, realPassword);
+      const client = new WebDAVClient(cfg.serverUrl, cfg.username, cfg.password || '');
       const remoteDir = (cfg.remotePath || 'BlueWingConnect').trim().replace(/^\/+|\/+$/g, '');
       const latestName = `${remoteDir}/latest.bluewingbackup`;
 

@@ -2,7 +2,7 @@ import path from 'path';
 import { localRuleFile, ruleUrls, STATIC_RULES } from './RuleSources';
 import { attachProtocolPairs } from './ProtocolPair';
 import { coreApiSecret } from '../security/CoreApiAuth';
-import { ProxyNode, RouteRule, AppRule, DnsConfig, AppSettings, VpnSplitConfig } from '../../types';
+import { ProxyNode, RouteRule, AppRule, DnsConfig, AppSettings, WireGuardSplitConfig } from '../../types';
 import { addressPattern, isSiteOnly, validSiteRule } from '../../utils/sitePatterns';
 import { parseDnsAddress } from '../../utils/dnsAddress';
 import { isValidIpLiteral } from '../../utils/ip';
@@ -26,7 +26,7 @@ export class ConfigGenerator {
     settings: AppSettings,
     forceDisableTun?: boolean,
     corporateRuntime?: VpnRuntime,
-    vpn?: VpnSplitConfig | null
+    vpn?: WireGuardSplitConfig | null
   ): Record<string, any> {
     const selected = nodes.find(n => n.id === activeNodeId) || nodes[0];
     if (settings.routingMode !== 'direct' && selected?.credentialsUnavailable) throw new Error('所选节点凭据暂时不可读取，请重新填写密码或添加节点');
@@ -59,8 +59,7 @@ export class ConfigGenerator {
     }
 
     const useTun = settings.tunEnabled && !forceDisableTun;
-    // VPN 共存期间强制关闭 strict_route:其 WFP 过滤会掐断其他 VPN 适配器的流量
-    const strictRoute = vpn && vpn.adapterName ? false : settings.tunStrictRoute || false;
+    const strictRoute = settings.tunStrictRoute || false;
     if (useTun) {
       const tunInbound: any = {
         type: 'tun',
@@ -89,17 +88,6 @@ export class ConfigGenerator {
     // System outbounds
     outbounds.push({ type: 'direct', tag: 'direct' });
     outbounds.push({ type: 'block', tag: 'block' });
-    // VPN 内网出站:显式绑定到 VPN 虚拟网卡,覆盖 route.auto_detect_interface 的
-    // "绑物理网卡"默认——内网路由只存在于 VPN 网卡上,绑物理网卡的 direct 连接
-    // 会被路由约束判不可达。经此出站的连接即"经应用转发,再交还 VPN"的数据面。
-    if (vpn && vpn.adapterName) {
-      outbounds.push({
-        type: 'direct',
-        tag: 'vpn-corp',
-        bind_interface: vpn.adapterName,
-      });
-    }
-
     // Node outbounds;WireGuard 自 sing-box 1.11 起走 endpoint 架构,不再是普通出站
     const nodeTags: string[] = [];
     const endpoints: any[] = [];
@@ -116,7 +104,7 @@ export class ConfigGenerator {
       if (nodeOutbound) {
         // SMUX has no session heartbeat. Probe the underlying idle TCP socket
         // before a silent disconnect can strand new streams on the same link.
-        // Keep these runtime defaults out of raw imports and legacy matching.
+        // Keep runtime defaults out of raw imports.
         if (!node.rawOutbound && nodeOutbound.multiplex?.enabled && nodeOutbound.multiplex.protocol === 'smux') {
           nodeOutbound.tcp_keep_alive = '20s';
           nodeOutbound.tcp_keep_alive_interval = '5s';
@@ -187,11 +175,9 @@ export class ConfigGenerator {
       dnsServers.push({ tag: 'local', type: 'local' });
     }
 
-    // VPN 内网 DNS:查询经 vpn-corp 出站乘车企业 DNS(服务器在 VPN 网段内,
-    // 物理/默认路由不可达),供内网域名后缀规则使用
-    const vpnDnsReady = !!((vpn && (vpn.adapterName || vpn.wireguard)) && vpn.dnsServers && vpn.dnsServers.length > 0);
+    const vpnDnsReady = !!vpn?.dnsServers.length;
     if (vpnDnsReady && vpn) {
-      dnsServers.push(this.parseDnsServer('vpn-dns', vpn.dnsServers[0], vpn.wireguard ? 'vpn-wg' : 'vpn-corp'));
+      dnsServers.push(this.parseDnsServer('vpn-dns', vpn.dnsServers[0], 'vpn-wg'));
     }
 
     if (dns.mode === 'fakeip') {
@@ -210,7 +196,7 @@ export class ConfigGenerator {
     const mappings = activeHostMappings(dns.hosts);
 
     // VPN 内网域名走企业 DNS:必须排在 fakeip 接管规则之前——fakeip 的 inbound
-    // 通配会吞掉后续所有规则;内网域名拿到真实 IP 后由 ip_cidr 规则送进 vpn-corp。
+    // 通配会吞掉后续所有规则;内网域名拿到真实 IP 后由 ip_cidr 规则送进 vpn-wg。
     // 后缀去重 + 去掉起始句点(domain_suffix 语义即后缀匹配)
     if (vpnDnsReady && vpn) {
       const suffixes = ConfigGenerator.normalizeDomainSuffixes(vpn.domainSuffixes);
@@ -314,22 +300,9 @@ export class ConfigGenerator {
       },
     ];
 
-    // VPN 共存分流:必须排在 ip_is_private/geoip-private 直连规则之前——
-    // 私网规则会先把 10.x/172.16.x 等内网地址判直连(而 direct 出站绑定物理网卡,
-    // 内网路由不在其上,等于不可达),VPN 规则必须先于它命中。引擎进程自身
-    // (openvpn/openconnect 的隧道流量)固定 direct 出物理网卡,避免被 TUN 回收
-    // 或被代理(企业网关常对代理出口 IP 风控)。
-    // WireGuard 型 VPN 无外部网卡:注入 sing-box 原生 endpoint(vpn-wg),
-    // 内网 CIDR/域名直接路由到该隧道,其余流量照常走代理节点。
-    const vpnActive = !!(vpn && (vpn.adapterName || vpn.wireguard));
-    if (vpnActive && vpn) {
-      const vpnOutboundTag = vpn.wireguard ? 'vpn-wg' : 'vpn-corp';
-      if (!vpn.wireguard) {
-        routeRules.push({
-          process_name: ['openvpn.exe', 'openconnect.exe'],
-          outbound: 'direct',
-        });
-      }
+    // WireGuard 的内网规则必须先于局域网直连匹配。
+    if (vpn) {
+      const vpnOutboundTag = 'vpn-wg';
       const vpnSuffixes = ConfigGenerator.normalizeDomainSuffixes(vpn.domainSuffixes);
       if (vpnSuffixes.length > 0) {
         routeRules.push({
@@ -355,24 +328,22 @@ export class ConfigGenerator {
       }
       // WireGuard endpoint 自 sing-box 1.11 起独立于 outbounds,allowed_ips 收敛为
       // 内网段(路由含义由上面的分流规则承担)
-      if (vpn.wireguard) {
-        const wg = vpn.wireguard;
-        const peer: any = {
-          address: wg.server,
-          port: wg.port,
-          public_key: wg.peerPublicKey,
-          allowed_ips: ConfigGenerator.normalizeCidrs(vpn.routes),
-        };
-        if (wg.presharedKey) peer.pre_shared_key = wg.presharedKey;
-        endpoints.push({
-          type: 'wireguard',
-          tag: 'vpn-wg',
-          address: [wg.localAddress],
-          private_key: wg.privateKey,
-          peers: [peer],
-          mtu: wg.mtu || 1420,
-        });
-      }
+      const wg = vpn.wireguard;
+      const peer: any = {
+        address: wg.server,
+        port: wg.port,
+        public_key: wg.peerPublicKey,
+        allowed_ips: vpnCidrs,
+      };
+      if (wg.presharedKey) peer.pre_shared_key = wg.presharedKey;
+      endpoints.push({
+        type: 'wireguard',
+        tag: vpnOutboundTag,
+        address: [wg.localAddress],
+        private_key: wg.privateKey,
+        peers: [peer],
+        mtu: wg.mtu || 1420,
+      });
     }
 
     const addLan = () => routeRules.push(
@@ -681,8 +652,9 @@ export class ConfigGenerator {
         if (!isValidIpLiteral(s)) continue;
         cidr = s.includes(':') ? `${s}/128` : `${s}/32`;
       } else {
-        const [ip, bitsStr] = s.split('/');
-        if (!isValidIpLiteral(ip) || !/^\d{1,3}$/.test(bitsStr)) continue;
+        const [ip, bitsStr, extra] = s.split('/');
+        if (extra !== undefined || !isValidIpLiteral(ip) || !/^\d{1,3}$/.test(bitsStr) ||
+            Number(bitsStr) > (ip.includes(':') ? 128 : 32)) continue;
       }
       if (!out.includes(cidr)) out.push(cidr);
     }
@@ -743,7 +715,7 @@ export class ConfigGenerator {
 
     // HTTP 层 Host 缺失时回退 SNI:CDN(IP 直连)节点若以裸 IP 作 Host,
     // 会被 Cloudflare 以 403 (Direct IP access not allowed) 拒绝——
-    // 订阅未携带 host 参数或旧版导入的节点均无 transportHost,统一在此兜底
+    // 订阅没有指定 transportHost 时，使用节点的握手域名
     const host = node.transportHost || node.sni || undefined;
 
     if (node.transport === 'xhttp') {

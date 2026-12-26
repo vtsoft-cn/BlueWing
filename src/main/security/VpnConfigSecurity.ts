@@ -1,26 +1,47 @@
-// Supported OpenVPN directives exclude code loading, shell hooks, management and
-// external config/file inclusion. Inline certificate/key data remain supported.
-const allowed = new Set(('client dev dev-type proto remote remote-random remote-random-hostname resolv-retry nobind persist-key persist-tun remote-cert-tls verify-x509-name auth-nocache auth-user-pass cipher data-ciphers data-ciphers-fallback auth verb mute connect-retry connect-retry-max connect-timeout server-poll-timeout key-direction tls-version-min tls-version-max tls-cipher tls-ciphersuites tls-auth tls-crypt ca cert key reneg-sec tun-mtu mssfix sndbuf rcvbuf keepalive ping ping-restart float explicit-exit-notify pull pull-filter route-nopull route route-ipv6 redirect-gateway dhcp-option fast-io allow-compression comp-lzo compress tls-client auth-retry connect-retry').split(' '));
-const inline = new Set(['ca','cert','key','tls-auth','tls-crypt']);
+import type { WireGuardProfile } from '../../types';
+
 export function validateVpnId(id: string): void {
   if (typeof id !== 'string' || !/^[a-zA-Z0-9-]{1,64}$/.test(id)) throw new Error('VPN 配置 ID 不正确');
 }
-export function validateOpenVpnConfig(content: string): void {
-  if (content.length > 2 * 1024 * 1024) throw new Error('OpenVPN 配置过大');
-  let block = '';
-  for (const raw of content.split(/\r?\n/)) {
-    const line = raw.trim();
-    if (!line || /^[#;]/.test(line)) continue;
-    if (block) { if (line === `</${block}>`) block = ''; continue; }
-    const opening = /^<([^>]+)>$/.exec(line);
-    if (opening) {
-      if (!inline.has(opening[1])) throw new Error(`不支持的 OpenVPN 内联块：${opening[1]}`);
-      block = opening[1]; continue;
-    }
-    const [option, ...args] = line.replace(/^--/, '').split(/\s+/);
-    if (!allowed.has(option) || /[\\\r\n]/.test(option)) throw new Error(`OpenVPN 配置包含不允许的指令：${option}`);
-    if (inline.has(option) && args[0] !== '[inline]') throw new Error('证书与密钥必须使用内联块，不能读取外部文件');
-    if (option === 'auth-user-pass' && args.length) throw new Error('认证信息请填写在账号密码字段中');
+
+const strings = (value: unknown): value is string[] =>
+  Array.isArray(value) && value.every(item => typeof item === 'string');
+
+/** Project both IPC and persisted records onto the same supported fields. */
+export function readWireGuardProfile(input: unknown): WireGuardProfile | undefined {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return;
+  const p = input as WireGuardProfile;
+  if (p.type !== 'wireguard' || typeof p.name !== 'string' || !p.name.trim() ||
+      typeof p.server !== 'string' || !p.server.trim() || !Number.isSafeInteger(p.createdAt) || p.createdAt < 0) return;
+  try { validateVpnId(p.id); } catch { return; }
+  const result: WireGuardProfile = {
+    id: p.id, type: 'wireguard', name: p.name, server: p.server, createdAt: p.createdAt,
+  };
+  for (const key of ['privateKey', 'peerPublicKey', 'presharedKey', 'localAddress', 'corpDns'] as const) {
+    const value = p[key];
+    if (value === undefined) continue;
+    if (typeof value !== 'string') return;
+    result[key] = value;
   }
-  if (block) throw new Error('OpenVPN 内联块未结束');
+  for (const key of ['port', 'wireguardMtu', 'lastConnected'] as const) {
+    const value = p[key];
+    if (value === undefined) continue;
+    if (!Number.isSafeInteger(value) || value < 0 || (key !== 'lastConnected' && value > 65535)) return;
+    result[key] = value;
+  }
+  for (const key of ['extraRoutes', 'customDomains'] as const) {
+    if (p[key] === undefined) continue;
+    if (!strings(p[key])) return;
+    result[key] = [...p[key]];
+  }
+  if (p.hosts !== undefined) {
+    if (!p.hosts || typeof p.hosts !== 'object' || Array.isArray(p.hosts) || !Object.values(p.hosts).every(strings)) return;
+    result.hosts = Object.fromEntries(Object.entries(p.hosts).map(([name, ips]) => [name, [...ips]]));
+  }
+  return result;
+}
+
+export function readWireGuardProfiles(input: unknown): WireGuardProfile[] {
+  if (!Array.isArray(input)) return [];
+  return input.map(readWireGuardProfile).filter((p): p is WireGuardProfile => p !== undefined);
 }

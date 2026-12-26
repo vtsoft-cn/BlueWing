@@ -23,6 +23,7 @@ export function parseQuickInput(content: string, decode: (content: string) => Ra
   if (content.startsWith('{')) {
     let data;
     try { data = JSON.parse(content); } catch {}
+    if (data && ('format' in data || 'schema_version' in data)) return decode(content);
     if (Array.isArray(data?.proxies) && data.proxies.some((p: unknown) => p && typeof p === 'object')) {
       return { format: 'singbox_config' as const, nodes: UniversalSubscriptionParser.parse(content) };
     }

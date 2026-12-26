@@ -2,24 +2,16 @@ import React, { useState, useEffect } from 'react';
 import { ModalCloseX, ModalShell } from '../components/ModalShell';
 import { useModalClose } from '../components/ModalShell';
 import { KeyRound, Settings2, Check } from 'lucide-react';
-import { VpnProfile, VpnProfileType } from '../../types';
+import { WireGuardProfile } from '../../types';
 import { Portal } from '../components/Portal';
 import { Button, FieldLabel, inputCls, Input } from '../components/ui';
 import { VpnTargetsFields } from '../components/VpnTargetsFields';
 
 interface VpnProfileEditorModalProps {
-  profile?: VpnProfile | null;
-  onSave: (profile: VpnProfile) => void;
+  profile?: WireGuardProfile | null;
+  onSave: (profile: WireGuardProfile) => void;
   onClose: () => void;
 }
-
-export const TYPE_GROUPS: {
-  id: VpnProfileType;
-  label: string;
-  hint: string;
-}[] = [
-  { id: 'wireguard', label: 'WireGuard', hint: '使用密钥和内网网段配置隧道' },
-];
 
 export const VpnProfileEditorModal: React.FC<VpnProfileEditorModalProps> = ({ profile, onSave, onClose }) => (
   <Portal>
@@ -31,7 +23,7 @@ export const VpnProfileEditorModal: React.FC<VpnProfileEditorModalProps> = ({ pr
 
 // 面板必须是 ModalShell 的真实子组件:useModalClose 的 Context 只提供给 children
 const VpnProfileEditorPanel: React.FC<VpnProfileEditorModalProps> = ({ profile, onSave, onClose }) => {
-  const [formData, setFormData] = useState<Partial<VpnProfile>>({
+  const [formData, setFormData] = useState<Partial<WireGuardProfile>>({
     type: 'wireguard',
     name: '',
     server: '',
@@ -78,8 +70,9 @@ const VpnProfileEditorPanel: React.FC<VpnProfileEditorModalProps> = ({ profile, 
       }
     }
 
-    const final: VpnProfile = {
-      ...(formData as VpnProfile),
+    const final: WireGuardProfile = {
+      ...formData,
+      type: 'wireguard',
       id: profile?.id || `vpn-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
       name: formData.name || '',
       server: formData.server || '',
@@ -110,7 +103,7 @@ const VpnProfileEditorPanel: React.FC<VpnProfileEditorModalProps> = ({ profile, 
               <h2 id="vpn-engine-editor-title">
                 {profile?.id ? '编辑 WireGuard' : '添加 WireGuard'}
               </h2>
-              <p>填写服务器与账号，保存后从列表连接。</p>
+              <p>填写服务器、密钥和内网网段，保存后从列表启用。</p>
             </div>
             <ModalCloseX onClick={requestClose} />
           </header>

@@ -1,4 +1,6 @@
 // Shared with the renderer for prompting only. The main process authenticates the file.
+export const PROFILE_TRANSFER_FORMAT = 'bluewing-profiles-v1';
+export const WINDOWS_BACKUP_VERSION = 3;
 export const PORTABLE_BACKUP_FORMAT = 'bluewing-encrypted-v1';
 export const LOCAL_BACKUP_FORMAT = 'bluewing-local-v1';
 export const MAX_BACKUP_FILE_BYTES = 46 * 1024 * 1024;

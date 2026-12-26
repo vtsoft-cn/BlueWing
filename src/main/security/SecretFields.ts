@@ -1,7 +1,7 @@
 import { CredentialSecurity } from './CredentialSecurity';
 
 const nodeFields = ['password', 'privateKey', 'presharedKey', 'authStr', 'obfs'];
-const engineFields = ['password', 'l2tpPsk', 'privateKey', 'presharedKey'];
+const wireGuardFields = ['privateKey', 'presharedKey'];
 type Locked = (field: string) => void;
 
 function fields<T>(value: T, names: string[], seal: boolean, locked?: Locked): T {
@@ -32,8 +32,7 @@ export function storedNode<T>(node: T, seal: boolean, locked?: Locked): T {
   if (next.rawOutbound && typeof next.rawOutbound === 'object') next.rawOutbound=walk(next.rawOutbound);
   return next;
 }
-export const storedEngine = <T>(profile: T, seal: boolean, locked?: Locked): T => fields(profile, engineFields, seal, locked);
-export const storedSubscription = <T>(value: T, _seal: boolean, _locked?: Locked): T => ({...value});
+export const storedWireGuard = <T>(profile: T, seal: boolean, locked?: Locked): T => fields(profile, wireGuardFields, seal, locked);
 export function storedSettings<T>(settings: T, seal: boolean, locked?: Locked): T {
   const next = fields(settings, ['inboundPass'], seal, locked) as any;
   if (next.webdav) next.webdav = fields(next.webdav, ['password', 'backupPassphrase'], seal, locked ? key => locked('webdav.' + key) : undefined);

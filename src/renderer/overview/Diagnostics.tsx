@@ -31,7 +31,7 @@ export function Diagnostics({ nodes, rules, settings, activeNodeId, coreState, a
     [settings.systemProxyEnabled || settings.tunEnabled, '接管方式', settings.tunEnabled ? 'TUN 模式' : settings.systemProxyEnabled ? '系统代理' : '应用手动配置', 'settings'],
     [true, '公网出口', direct ? '本机直连' : active.name, 'nodes'],
     [!error, '企业 VPN', error ? '无法读取' : loading ? '正在读取' :
-      Object.values(snapshot.states ?? {main: snapshot.state}).filter(s => s.state === 'connected').length + ' 个已连接', 'vpn-access'],
+      Object.values(snapshot.states).filter(s => s.state === 'connected').length + ' 个已连接', 'vpn-access'],
     [true, '分流规则', rules.filter(r => r.enabled).length + ' 条已启用', 'routing'],
     [true, '应用分流', appRules.filter(a => a.enabled).length + ' 条已启用', 'app-routing'],
     [true, 'DNS 策略', dns.mode === 'fakeip' ? 'Fake IP' : '标准解析', 'dns'],

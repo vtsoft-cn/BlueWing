@@ -76,11 +76,12 @@ test('local files unlock without prompts and never apply settings or overwrite t
   }
 });
 
-test('transfer remaps source IDs, does not adopt imported IDs as references to local nodes', t => {
+test('Windows backup remaps source IDs, does not adopt imported IDs as references to local nodes', t => {
   const db = reset(t);
   ok(BackupService.quickImport(link));
   const local = db.getNodes()[0];
   const content = JSON.stringify({
+    schema_version:3,
     subscriptions:[{id:'s1',name:'Demo',url:sub}],
     nodes:[{...local,groupId:'s1',uuid:'other'}],
     routing:{rules:[{id:'r',name:'Fixture',domains:['host.invalid'],outbound:local.id,enabled:true}]},

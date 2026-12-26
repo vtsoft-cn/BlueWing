@@ -11,6 +11,7 @@ import { CorporateVpnSession } from '../main/vpn/CorporateVpnSession';
 import { CorporatePolicy } from '../main/vpn/CorporatePolicy';
 import { ProfileRepository, validateProfile } from '../main/vpn/ProfileRepository';
 import { CredentialVault } from '../main/vpn/CredentialVault';
+import { credentialKey } from '../main/vpn/ProfileIdentity';
 import { VpnCoreProcess } from '../main/vpn/VpnCoreProcess';
 import { PrivateRouteCandidate, PrivateRouteProxy } from '../main/vpn/PrivateRouteProxy';
 
@@ -37,7 +38,7 @@ async function fixture(t: any, retryDelays: number[] = []) {
   t.mock.method(CorporateVpnSession.prototype as any, 'verifyPolicy', async () => {});
   t.after(async () => { await manager.dispose(); fs.rmSync(dir, { recursive: true, force: true }); });
   manager.publicCoreStarted(await manager.prepareRuntime());
-  const emit = (id: string, type: string, data?: any, code?: string) => cores.get(id)!.emit('event', { v: 1, type, data, code, profileId: id, generation: manager.snapshot().states![id].generation });
+  const emit = (id: string, type: string, data?: any, code?: string) => cores.get(id)!.emit('event', { v: 1, type, data, code, profileId: id, generation: manager.snapshot().states[id].generation });
   const ready = async (id: string) => { emit(id, 'resources', { targets: [], hosts: {}, dnsServers: [] }); emit(id, 'tunnelReady'); await settle(); };
   return { dir, profiles, policy, manager, cores, emit, ready, applications: () => applications };
 }
@@ -49,19 +50,85 @@ test('Two profiles own separate native endpoints, states and independently revoc
   for (const id of ['alpha', 'beta']) {
     const configured = f.cores.get(id)!.commands.filter(c => c.type === 'configure');
     assert.equal(configured.length, 1); assert.deepEqual(configured[0].endpoints.map((e: any) => e.profile.id), [id]);
-    assert.equal(f.manager.snapshot().states![id].state, 'authenticating');
+    assert.equal(f.manager.snapshot().states[id].state, 'authenticating');
     await f.ready(id);
   }
-  assert.equal(f.manager.snapshot().states!.alpha.state, 'connected');
-  assert.equal(f.manager.snapshot().states!.beta.state, 'connected');
+  assert.equal(f.manager.snapshot().states.alpha.state, 'connected');
+  assert.equal(f.manager.snapshot().states.beta.state, 'connected');
   await f.manager.disconnect('alpha');
   const runtime = f.policy.runtime();
-  assert.equal(f.manager.snapshot().states!.beta.state, 'connected');
+  assert.equal(f.manager.snapshot().states.beta.state, 'connected');
   assert.deepEqual(rules(runtime.profiles.find(r => r.profile.id === 'alpha')!.guardPath), []);
   assert.ok(rules(runtime.profiles.find(r => r.profile.id === 'beta')!.routePath).length > 0);
   assert.equal(f.cores.get('beta')!.commands.some(c => c.type === 'disconnect'), false);
   await f.manager.disconnect();
-  assert.equal(f.manager.snapshot().states!.beta.state, 'idle');
+  assert.equal(f.manager.snapshot().states.beta.state, 'idle');
+});
+
+test('aTrust checks, cache rotation and expiry stay with the active profile generation', async t => {
+  const f = await fixture(t, [1]);
+  const a = f.profiles.save({ ...f.profiles.get('alpha'), protocol: 'atrust', rememberSession: true });
+  const b = f.profiles.get('beta');
+  // Avoid a dependency on the user's key store, while exercising real identity keys.
+  const secrets = new Map<string, string>();
+  const vault = f.manager.vault;
+  t.mock.method(vault, 'has', (key: string) => secrets.has(key));
+  t.mock.method(vault, 'set', (key: string, value: string) => secrets.set(key, value));
+  t.mock.method(vault, 'remove', (key: string) => secrets.delete(key));
+  f.manager.publicCoreStarted(await f.manager.prepareRuntime());
+  for (const id of [a.id, b.id]) {
+    await f.manager.connect(id, 'fixture');
+    await f.ready(id);
+  }
+  const generation = f.manager.snapshot().states.alpha.generation;
+  const alpha = f.cores.get('alpha')!;
+  const data = { groups: 3, failedGroups: 1, checking: false, lastCheckedAt: Date.now(),
+    lastSuccessAt: Date.now() - 1000, nextProbeAt: Date.now() + 15000, sessionRetrying: true };
+  const late = (type: string, value: unknown) => alpha.emit('event', {
+    v: 1, type, data: value, profileId: a.id, generation: generation - 1,
+  });
+  f.emit('beta', 'atrustHealth', data);
+  late('atrustHealth', data);
+  f.emit('alpha', 'atrustHealth', { ...data, failedGroups: 40 });
+  assert.equal(f.manager.snapshot().states.alpha.atrustHealth, undefined);
+  assert.equal(f.manager.snapshot().states.beta.atrustHealth, undefined);
+  f.emit('alpha', 'atrustHealth', { ...data, sid: 'sensitive', nodes: ['private.example'] });
+  assert.deepEqual(f.manager.snapshot().states.alpha.atrustHealth, data);
+  assert.equal(f.manager.snapshot().states.alpha.state, 'connected');
+  assert.ok(f.policy.isActive('alpha'));
+  const applications = f.applications();
+  assert.equal(await f.manager.reprobe('beta', generation), false);
+  assert.equal(await f.manager.reprobe('alpha', generation - 1), false);
+  assert.equal(await f.manager.reprobe('unknown', generation), false);
+  t.mock.method(alpha, 'request', async (type: string, request: any) => {
+    assert.equal(type, 'reprobe');
+    assert.deepEqual(request, { profileId: 'alpha', generation });
+    return { type: 'probeResult', ...request, data: true };
+  });
+  assert.equal(await f.manager.reprobe('alpha', generation), true);
+  assert.equal(f.applications(), applications);
+  secrets.set(credentialKey(b, 'session'), 'neighbor');
+  secrets.set(credentialKey(a, 'password'), 'password');
+  f.emit('alpha', 'sessionUpdated', 'rotated');
+  late('sessionUpdated', 'stale');
+  assert.equal(secrets.get(credentialKey(a, 'session')), 'rotated');
+  f.emit('alpha', 'error', undefined, 'ATRUST_SESSION_EXPIRED');
+  f.emit('alpha', 'sessionUpdated', 'late');
+  await settle();
+  assert.equal(secrets.has(credentialKey(a, 'session')), false);
+  assert.equal(secrets.get(credentialKey(b, 'session')), 'neighbor');
+  assert.equal(secrets.get(credentialKey(a, 'password')), 'password');
+  const states = f.manager.snapshot().states;
+  assert.equal(states.alpha.error, 'ATRUST_SESSION_EXPIRED');
+  assert.equal(states.alpha.state, 'failed');
+  assert.equal(states.alpha.atrustHealth, undefined);
+  assert.ok(f.policy.isProtected('alpha'));
+  assert.ok(!f.policy.isActive('alpha'));
+  assert.equal(states.beta.state, 'connected');
+  assert.ok(f.policy.isActive('beta'));
+  assert.equal(f.cores.get('beta')!.commands.some(c => ['disconnect', 'reprobe'].includes(c.type)), false);
+  assert.equal(alpha.commands.filter(c => c.type === 'connect').length, 1);
+  assert.equal(await f.manager.reprobe('alpha', generation), false);
 });
 
 test('unexpected public core exit retains each company guard until explicit disconnect or reconnect', async t => {
@@ -70,8 +137,8 @@ test('unexpected public core exit retains each company guard until explicit disc
   f.manager.publicCoreStopped(true);
   await settle();
   for (const id of ['alpha', 'beta']) {
-    assert.equal(f.manager.snapshot().states![id].state, 'failed');
-    assert.equal(f.manager.snapshot().states![id].error, 'PUBLIC_CORE_CHANGED');
+    assert.equal(f.manager.snapshot().states[id].state, 'failed');
+    assert.equal(f.manager.snapshot().states[id].error, 'PUBLIC_CORE_CHANGED');
     assert.equal(f.policy.isProtected(id), true);
     assert.equal(f.policy.isActive(id), false);
   }
@@ -80,7 +147,7 @@ test('unexpected public core exit retains each company guard until explicit disc
   assert.equal(f.policy.isProtected('beta'), true);
   f.manager.publicCoreStarted(await f.manager.prepareRuntime());
   await f.manager.connect('beta', 'fixture'); await f.ready('beta');
-  assert.equal(f.manager.snapshot().states!.beta.state, 'connected');
+  assert.equal(f.manager.snapshot().states.beta.state, 'connected');
 });
 
 test('Simultaneous MFA is bound to profile and generation; cancelling one does not cancel the other', async t => {
@@ -89,15 +156,15 @@ test('Simultaneous MFA is bound to profile and generation; cancelling one does n
     await f.manager.connect(id, 'fixture');
     f.emit(id, 'challenge', { id: 'same-fixture-challenge', kind: 'otp', title: 'OTP', expiresAt: Date.now() + 60000 });
   }
-  const generation = f.manager.snapshot().states!.alpha.generation;
-  assert.throws(() => f.manager.respond('same-fixture-challenge', generation, '123456'), /EXPIRED/);
+  const generation = f.manager.snapshot().states.alpha.generation;
+  assert.throws(() => f.manager.respond('same-fixture-challenge', generation, '123456', undefined as any), /EXPIRED/);
   f.manager.respond('same-fixture-challenge', generation, '123456', 'alpha');
   assert.equal(f.cores.get('alpha')!.commands.filter(c => c.type === 'respond').length, 1);
   assert.equal(f.cores.get('beta')!.commands.filter(c => c.type === 'respond').length, 0);
-  const beta = f.manager.snapshot().states!.beta;
+  const beta = f.manager.snapshot().states.beta;
   await f.manager.disconnect('alpha');
-  assert.deepEqual(f.manager.snapshot().states!.beta.challenge, beta.challenge);
-  assert.equal(f.manager.snapshot().states!.beta.state, 'waiting_user');
+  assert.deepEqual(f.manager.snapshot().states.beta.challenge, beta.challenge);
+  assert.equal(f.manager.snapshot().states.beta.state, 'waiting_user');
   assert.throws(() => f.manager.respond('same-fixture-challenge', generation - 1, 'old', 'beta'), /EXPIRED/);
 });
 
@@ -107,7 +174,7 @@ test('One reconnect timer and failure guard cannot tear down another connected c
   f.emit('alpha', 'error', undefined, 'VPN_TRANSPORT_DOWN');
   for (let i = 0; i < 60 && f.cores.get('alpha')!.commands.filter(c => c.type === 'connect').length < 2; i++) await new Promise(r => setTimeout(r, 10));
   assert.equal(f.cores.get('alpha')!.commands.filter(c => c.type === 'connect').length, 2);
-  assert.equal(f.manager.snapshot().states!.beta.state, 'connected');
+  assert.equal(f.manager.snapshot().states.beta.state, 'connected');
   assert.equal(f.cores.get('beta')!.commands.some(c => c.type === 'disconnect'), false);
   assert.equal(f.policy.isActive('beta'), true);
 });
@@ -127,7 +194,7 @@ test('Editing an inactive profile and resolving its port collision preserves act
   await f.manager.connect('beta', 'fixture'); await f.ready('beta');
   assert.equal(f.profiles.get('alpha').socksPort, alpha.socksPort);
   assert.equal(f.profiles.get('alpha').dnsPort, alpha.dnsPort);
-  assert.equal(f.manager.snapshot().states!.alpha.state, 'connected');
+  assert.equal(f.manager.snapshot().states.alpha.state, 'connected');
   assert.equal(f.manager.snapshot().defaultProfileId, 'beta');
   assert.equal(f.policy.runtime().profiles[0].profile.id, 'beta');
   for (const r of f.policy.runtime().profiles) assert.equal(rules(r.internetPath!).some((rule: any) => rule.type === 'logical'), r.profile.id === 'beta');
@@ -152,7 +219,7 @@ test('A scoped readiness probe survives a shared-core rebuild and validates the 
     { running: () => running, pid: () => pid, settings: () => ({ mixedPort: (server.address() as net.AddressInfo).port }) }, [], 'alpha');
   t.after(async () => { await session.dispose(); server.close(); fs.rmSync(dir, { recursive: true, force: true }); });
   const replaced = setTimeout(() => { pid = 11; running = true; }, 150); t.after(() => clearTimeout(replaced));
-  await (session as any).verifyPolicy('nonce.alpha.bluewing.invalid', 'fresh-core-nonce', 0, 10);
+  await (session as any).verifyPolicy('nonce.alpha.bluewing.invalid', 'fresh-core-nonce', 0);
   assert.equal(pid, 11);
 });
 

@@ -5,15 +5,11 @@ import path from 'path';
 import { ConfigGenerator } from '../main/core/ConfigGenerator';
 import { Database } from '../main/db/Database';
 import {
+  WindowsNetQuery,
   psEscape,
   parseJsonList,
-  classifyAdapterRoutes,
-  maskToPrefixLength,
-  toNetworkCidr,
-  ipInCidr,
 } from '../main/system/vpn/WindowsNetQuery';
-import { isRetiredVpnProfile } from '../utils/vpnProfiles';
-import { ProxyNode, RouteRule, AppRule, DnsConfig, AppSettings, VpnProfile, VpnSplitConfig } from '../types';
+import { ProxyNode, DnsConfig, AppSettings, WireGuardProfile, WireGuardSplitConfig } from '../types';
 
 const TEST_DB_DIR = path.resolve(__dirname, 'temp_db_vpn_test');
 
@@ -66,37 +62,42 @@ const sampleDns: DnsConfig = {
   servers: [],
 };
 
-const sampleVpn: VpnSplitConfig = {
-  adapterName: 'BlueWing VPN abc123',
+const sampleVpn: WireGuardSplitConfig = {
+  wireguard: {
+    server: 'wg.example.com', port: 51820, privateKey: 'fixture-key', peerPublicKey: 'fixture-peer',
+    localAddress: '10.1.2.1/32', presharedKey: 'fixture-psk', mtu: 1330,
+  },
   routes: ['10.1.0.0/16', '172.16.8.0/24'],
   dnsServers: ['10.1.2.53'],
   domainSuffixes: ['corp.example.com', '.double.dot'],
 };
 
-function generateWithVpn(vpn?: VpnSplitConfig | null, tunEnabled = false) {
+function generateWithVpn(vpn?: WireGuardSplitConfig | null, tunEnabled = false) {
   const settings = { ...defaultSettings, tunEnabled, tunStrictRoute: true };
   return ConfigGenerator.generate('node-test', [sampleNode], [], [], sampleDns, settings, undefined, undefined, vpn);
 }
 
 describe('ConfigGenerator VPN 注入', () => {
-  test('注入 vpn-corp 出站(bind_interface 指向 VPN 网卡)', () => {
+  test('WireGuard 端点只允许指定内网网段，内网 DNS 通过同一端点解析', () => {
     const config = generateWithVpn(sampleVpn);
-    const outbound = config.outbounds.find((o: any) => o.tag === 'vpn-corp');
-    assert.ok(outbound, 'vpn-corp outbound must exist');
-    assert.equal(outbound.type, 'direct');
-    assert.equal(outbound.bind_interface, sampleVpn.adapterName);
-    // 注入 dns server
+    const endpoints = config.endpoints.filter((item: any) => item.tag === 'vpn-wg');
+    assert.equal(endpoints.length, 1);
+    const [wg] = endpoints;
+    assert.equal(wg.type, 'wireguard');
+    assert.equal(wg.mtu, 1330);
+    assert.equal(wg.peers[0].pre_shared_key, 'fixture-psk');
+    assert.deepEqual(wg.peers[0].allowed_ips, sampleVpn.routes);
     const vpnDns = config.dns.servers.find((s: any) => s.tag === 'vpn-dns');
     assert.ok(vpnDns, 'vpn-dns server must exist');
     assert.equal(vpnDns.server, '10.1.2.53');
-    assert.equal(vpnDns.detour, 'vpn-corp');
+    assert.equal(vpnDns.detour, 'vpn-wg');
   });
 
-  test('VPN 规则位于私网直连规则之前,且域名/进程规则齐备', () => {
+  test('WireGuard 优先于私网直连，不向其他 VPN 进程开放直连规则', () => {
     const config = generateWithVpn(sampleVpn);
     const rules = config.route.rules;
-    const vpnCidrIdx = rules.findIndex((r: any) => r.outbound === 'vpn-corp' && Array.isArray(r.ip_cidr));
-    const vpnDomainIdx = rules.findIndex((r: any) => r.outbound === 'vpn-corp' && Array.isArray(r.domain_suffix));
+    const vpnCidrIdx = rules.findIndex((r: any) => r.outbound === 'vpn-wg' && Array.isArray(r.ip_cidr));
+    const vpnDomainIdx = rules.findIndex((r: any) => r.outbound === 'vpn-wg' && Array.isArray(r.domain_suffix));
     const privateIdx = rules.findIndex((r: any) => r.ip_is_private === true);
     assert.ok(vpnCidrIdx >= 0, 'ip_cidr vpn rule must exist');
     assert.ok(vpnDomainIdx >= 0, 'domain_suffix vpn rule must exist');
@@ -105,9 +106,7 @@ describe('ConfigGenerator VPN 注入', () => {
     assert.deepEqual(rules[vpnCidrIdx].ip_cidr, ['10.1.0.0/16', '172.16.8.0/24']);
     assert.deepEqual(rules[vpnDomainIdx].domain_suffix, ['corp.example.com', 'double.dot']);
 
-    const procRule = rules.find((r: any) => Array.isArray(r.process_name) && r.outbound === 'direct');
-    assert.ok(procRule, 'engine process direct rule must exist');
-    assert.ok(procRule.process_name.includes('openvpn.exe'));
+    assert.ok(!rules.some((r: any) => Array.isArray(r.process_name)));
   });
 
   test('内网域名 DNS 规则先于 fakeip 接管规则', () => {
@@ -138,7 +137,7 @@ describe('ConfigGenerator VPN 注入', () => {
     assert.equal(corp.server, 'vpn-dns');
     assert.deepEqual(local.domain_suffix, ['example.com']);
     const rules = config.route.rules;
-    const vpn = rules.findIndex((r:any)=>r.outbound==='vpn-corp' && r.domain_suffix?.includes('corp.example.com'));
+    const vpn = rules.findIndex((r:any)=>r.outbound==='vpn-wg' && r.domain_suffix?.includes('corp.example.com'));
     const direct = rules.findIndex((r:any)=>r.outbound==='direct' && r.domain_suffix?.includes('example.com'));
     assert.ok(vpn>=0 && direct>vpn);
   });
@@ -158,7 +157,7 @@ describe('ConfigGenerator VPN 注入', () => {
     assert.equal(dual.answer.length, 2, 'A+AAAA merged into one rule');
     // 路由:固定解析域名精确匹配走 VPN
     const hostRoute = config.route.rules.find(
-      (r: any) => r.outbound === 'vpn-corp' && Array.isArray(r.domain),
+      (r: any) => r.outbound === 'vpn-wg' && Array.isArray(r.domain),
     );
     assert.ok(hostRoute, 'host domain route must exist');
     assert.equal(hostRoute.domain.length, 2);
@@ -167,14 +166,14 @@ describe('ConfigGenerator VPN 注入', () => {
   test('引擎 VPN 无 hosts 时不注入 predefined/域名路由', () => {
     const config = generateWithVpn(sampleVpn);
     assert.ok(!config.dns.rules.some((r: any) => r.action === 'predefined'));
-    assert.ok(!config.route.rules.some((r: any) => r.outbound === 'vpn-corp' && Array.isArray(r.domain)));
+    assert.ok(!config.route.rules.some((r: any) => r.outbound === 'vpn-wg' && Array.isArray(r.domain)));
   });
 
-  test('TUN 模式下 VPN 共存强制关闭 strict_route', () => {
+  test('WireGuard 启用和停用均保留 TUN 严格路由设置', () => {
     const config = generateWithVpn(sampleVpn, true);
     const tun = config.inbounds.find((i: any) => i.type === 'tun');
     assert.ok(tun, 'tun inbound must exist');
-    assert.equal(tun.strict_route, false);
+    assert.equal(tun.strict_route, true);
     // 无 VPN 时保留用户设置
     const noVpn = generateWithVpn(null, true);
     const tun2 = noVpn.inbounds.find((i: any) => i.type === 'tun');
@@ -183,9 +182,9 @@ describe('ConfigGenerator VPN 注入', () => {
 
   test('无 VPN 时不注入任何 vpn 元素', () => {
     const config = generateWithVpn(null);
-    assert.ok(!config.outbounds.some((o: any) => o.tag === 'vpn-corp'));
+    assert.ok(!config.outbounds.some((o: any) => o.tag === 'vpn-wg'));
     assert.ok(!config.dns.servers.some((s: any) => s.tag === 'vpn-dns'));
-    assert.ok(!config.route.rules.some((r: any) => r.outbound === 'vpn-corp'));
+    assert.ok(!config.route.rules.some((r: any) => r.outbound === 'vpn-wg'));
   });
 
   test('Hosts 启用/VPN 分流时省略 default_domain_resolver(出站解析须经 dns.rules)', () => {
@@ -270,62 +269,14 @@ describe('WindowsNetQuery 纯逻辑', () => {
     assert.deepEqual(parseJsonList('not json'), []);
   });
 
-  test('classifyAdapterRoutes 剔除链路本地/直连子网/on-link 主机路由,识别全隧道', () => {
-    const { corp, fullTunnel } = classifyAdapterRoutes(
-      [
-        '10.1.0.0/16',
-        '127.0.0.0/8',
-        '169.254.0.0/16',
-        '224.0.0.0/4',
-        '255.255.255.255/32',
-        '10.8.0.0/24',
-        '10.8.0.6/32',
-        '10.8.0.255/32',
-        '0.0.0.0/1',
-        '128.0.0.0/1',
-      ],
-      '10.8.0.0/24'
-    );
-    assert.deepEqual(corp, ['10.1.0.0/16']);
-    assert.equal(fullTunnel, true);
-  });
-
-  test('toNetworkCidr 主机地址归位到网络地址', () => {
-    assert.equal(toNetworkCidr('10.8.0.6', 24), '10.8.0.0/24');
-    assert.equal(toNetworkCidr('10.203.17.131', 24), '10.203.17.0/24');
-    assert.equal(toNetworkCidr('172.16.5.9', 12), '172.16.0.0/12');
-    assert.equal(toNetworkCidr('1.2.3.4', 32), '1.2.3.4/32');
-    assert.equal(toNetworkCidr('1.2.3.4', 0), '0.0.0.0/0');
-    assert.equal(toNetworkCidr('bad', 24), null);
-    assert.equal(toNetworkCidr('1.2.3.4', 40), null);
-  });
-
-  test('ipInCidr 包含判断', () => {
-    assert.equal(ipInCidr('10.8.0.255', '10.8.0.0/24'), true);
-    assert.equal(ipInCidr('10.8.1.1', '10.8.0.0/24'), false);
-    assert.equal(ipInCidr('8.8.8.8', '0.0.0.0/0'), true);
-    assert.equal(ipInCidr('8.8.8.8', 'bad-cidr'), false);
-  });
-
-  test('maskToPrefixLength 点分掩码换算与非法识别', () => {
-    assert.equal(maskToPrefixLength('255.255.0.0'), 16);
-    assert.equal(maskToPrefixLength('255.255.255.255'), 32);
-    assert.equal(maskToPrefixLength('0.0.0.0'), 0);
-    assert.equal(maskToPrefixLength('255.0.255.0'), -1);
-    assert.equal(maskToPrefixLength('abc'), -1);
+  test('拒绝查询非 IP 目标', async () => {
+    assert.equal(await WindowsNetQuery.bestRoute("x'; echo test"), undefined);
   });
 });
 
-describe('引擎纯逻辑', () => {
-  test('only WireGuard remains active in the legacy profile store', () => {
-    assert.equal(isRetiredVpnProfile({type:'wireguard'}),false);
-    for (const type of ['ikev2','l2tp','sstp','openvpn','softether','anyconnect','fortinet','globalprotect','pulse','nc','f5','array'] as const) {
-      assert.equal(isRetiredVpnProfile({type}),true, type);
-    }
-  });
+describe('WireGuard 分流', () => {
   test('WireGuard 型 VPN:注入 vpn-wg endpoint,内网 CIDR 路由到隧道且先于私网直连', () => {
-    const wgVpn: VpnSplitConfig = {
-      adapterName: '',
+    const wgVpn: WireGuardSplitConfig = {
       routes: ['10.7.0.0/16'],
       dnsServers: ['10.7.0.1'],
       domainSuffixes: ['corp.wg'],
@@ -339,8 +290,8 @@ describe('引擎纯逻辑', () => {
     const ep = config.endpoints?.find((e: any) => e.tag === 'vpn-wg');
     assert.ok(ep, 'vpn-wg endpoint must exist');
     assert.equal(ep.peers[0].allowed_ips[0], '10.7.0.0/16');
-    // 无 vpn-corp 出站/无引擎进程直连规则(WG 无外部进程)
-    assert.ok(!config.outbounds.some((o: any) => o.tag === 'vpn-corp'));
+    // 只有内置端点，不需要额外出站或外部进程。
+    assert.ok(!config.outbounds.some((o: any) => o.tag === 'vpn-wg'));
     assert.ok(!config.route.rules.some((r: any) => Array.isArray(r.process_name)));
     // 分流规则指向 vpn-wg 且先于 ip_is_private
     const rules = config.route.rules;
@@ -368,34 +319,56 @@ describe('Database VPN 档案存取', () => {
     if (fs.existsSync(TEST_DB_DIR)) fs.rmSync(TEST_DB_DIR, { recursive: true, force: true });
   });
 
-  test('新增/更新/删除档案,密码加密落盘、明文读回', () => {
+  test('拒绝保存已下线的档案，只从磁盘加载和备份当前字段', () => {
     const db = Database.getInstance(TEST_DB_DIR);
-    const profile: VpnProfile = {
+    const current = { id: 'vpn-wg', name: 'WireGuard', type: 'wireguard' as const, server: 'wg.example', createdAt: 1 };
+    const retired = ['ikev2','l2tp','sstp','openvpn','softether','anyconnect','fortinet','globalprotect','pulse','nc','f5','array']
+      .map(type => ({ ...current, id: type, type, password: 'stale-password' }));
+    for (const record of retired) assert.equal(db.upsertVpnProfile(record as any), false);
+    assert.equal(db.upsertVpnProfile(current), true);
+    const file = path.join(TEST_DB_DIR, 'bluewing.json');
+    const disk = JSON.parse(fs.readFileSync(file, 'utf8'));
+    disk.vpnProfiles = [...retired, { ...current, configText: 'stale-config', username: 'stale-account' }];
+    fs.writeFileSync(file, JSON.stringify(disk));
+    Database.resetInstance();
+    const fresh = Database.getInstance(TEST_DB_DIR);
+    assert.deepEqual(fresh.getVpnProfiles().map(p => p.id), [current.id]);
+    assert.equal(fresh.upsertVpnProfile(current), true);
+    for (const item of [file, file + '.bak']) {
+      const profiles = JSON.parse(fs.readFileSync(item, 'utf8')).vpnProfiles;
+      assert.deepEqual(profiles, [current]);
+    }
+  });
+
+  test('新增、更新和删除 WireGuard 档案，密钥加密落盘后可正常读取', () => {
+    const db = Database.getInstance(TEST_DB_DIR);
+    const profile: WireGuardProfile = {
       id: 'vpn-1',
       name: '公司 VPN',
-      type: 'ikev2',
+      type: 'wireguard',
       server: 'vpn.corp.example.com',
-      username: 'alice',
-      password: 's3cret"quoted',
+      privateKey: 's3cret"quoted',
+      presharedKey: 'test-shared-key',
       createdAt: Date.now(),
     };
     db.upsertVpnProfile(profile);
     assert.equal(db.getVpnProfiles().length, 1);
-    assert.equal(db.getVpnProfiles()[0].password, 's3cret"quoted');
+    assert.equal(db.getVpnProfiles()[0].privateKey, 's3cret"quoted');
 
-    // 落盘内容必须是密文(b64 兜底)
+    // 两种密钥都必须经过系统加密。
     const raw = JSON.parse(fs.readFileSync(path.join(TEST_DB_DIR, 'bluewing.json'), 'utf8'));
-    assert.ok(raw.vpnProfiles[0].password.startsWith('enc:'), 'on-disk password must be encrypted');
+    assert.match(raw.vpnProfiles[0].privateKey, /^enc:dpapi:/);
+    assert.match(raw.vpnProfiles[0].presharedKey, /^enc:dpapi:/);
 
     // 更新
     db.upsertVpnProfile({ ...profile, name: '公司 VPN 2' });
     assert.equal(db.getVpnProfiles()[0].name, '公司 VPN 2');
 
-    // 重新加载实例:密码解密回明文
+    // 重新加载实例时解密密钥。
     Database.resetInstance();
     const db2 = Database.getInstance(TEST_DB_DIR);
     assert.equal(db2.getVpnProfiles().length, 1);
-    assert.equal(db2.getVpnProfiles()[0].password, 's3cret"quoted');
+    assert.equal(db2.getVpnProfiles()[0].privateKey, 's3cret"quoted');
 
     // 删除
     assert.equal(db2.deleteVpnProfile('vpn-1'), true);

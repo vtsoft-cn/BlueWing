@@ -11,7 +11,7 @@ import { CorporateVpnManager } from '../main/vpn/CorporateVpnManager';
 import { CorporatePolicy } from '../main/vpn/CorporatePolicy';
 import { ProfileRepository } from '../main/vpn/ProfileRepository';
 import { CredentialVault } from '../main/vpn/CredentialVault';
-import { credentialKey, legacyCredentialKey, profileIdentity } from '../main/vpn/ProfileIdentity';
+import { credentialKey, profileIdentity } from '../main/vpn/ProfileIdentity';
 import { VpnEngineManager } from '../main/system/vpn/VpnEngineManager';
 import { Database } from '../main/db/Database';
 import { Operation, failureCode } from '../main/log/Operation';
@@ -75,19 +75,23 @@ test('an unavailable password store cannot block a manually entered VPN password
   assert.notEqual(f.manager.snapshot().state.state,'failed');
 });
 
-test('legacy credentials are preserved but require explicit rebinding to the full identity', async t => {
+test('unbound records are never read, offered for reuse or copied into the current vault', async t => {
   const f = await fixture(t);
   f.vault.remove(`${f.profile.id}:`);
-  const legacy = legacyCredentialKey(f.profile, 'password');
-  f.vault.set(legacy, 'fixture-legacy-secret');
+  const file = path.join(f.repo.dir, 'vpn-vault.json');
+  const invalid = 'alpha:password:other';
+  fs.writeFileSync(file, JSON.stringify({ [invalid]: 'dpapi:fixture' }));
+  const vault = new CredentialVault(f.repo.dir, encryption);
+  assert.equal(vault.get(invalid), undefined);
+  assert.throws(() => vault.set(invalid, 'fixture-secret'), /INVALID_CREDENTIAL_KEY/);
   assert.equal(f.manager.snapshot().passwordSaved?.alpha, false);
-  assert.ok(f.manager.snapshot().warnings?.some(w => w.includes('重新输入一次密码')));
-  await assert.rejects(f.manager.connect('alpha', ''), /CREDENTIAL_REENTRY_REQUIRED/);
+  assert.deepEqual(f.manager.snapshot().warnings, []);
+  await assert.rejects(f.manager.connect('alpha', ''), /请输入密码/);
   assert.equal(f.core.commands.some(c => c.type === 'connect'), false);
-  assert.equal(f.vault.get(legacy), 'fixture-legacy-secret');
-  await f.manager.savePassword('alpha', 'fixture-rebound-secret', true);
-  assert.equal(f.vault.needsReentry(f.profile), false);
-  assert.equal(f.vault.get(credentialKey(f.profile, 'password')), 'fixture-rebound-secret');
+  const key = credentialKey(f.profile, 'password');
+  vault.set(key, 'fixture-new-secret');
+  assert.deepEqual(Object.keys(JSON.parse(fs.readFileSync(file, 'utf8'))), [key]);
+  assert.equal(new CredentialVault(f.repo.dir, encryption).get(key), 'fixture-new-secret');
   assert.notEqual(credentialKey(f.profile, 'session'), credentialKey({ ...f.profile, tls: { ...f.profile.tls, serverName: 'other.example' } }, 'session'));
 });
 
@@ -164,21 +168,31 @@ test('regression: manual public-core stop must cancel the in-flight two-second s
 
 test('regression: WireGuard must not report connected with the routing core stopped', async t => {
   const profile: any = { id: 'wg-fixture', name: 'fixture', type: 'wireguard', server: '192.0.2.1', privateKey: Buffer.alloc(32, 1).toString('base64'), peerPublicKey: Buffer.alloc(32, 2).toString('base64'), localAddress: '10.7.0.2/32', extraRoutes: ['10.77.0.0/16'] };
-  t.mock.method(Database, 'getInstance', () => ({ getVpnProfiles: () => [profile, { ...profile, id: 'ras', type: 'ikev2' }, { ...profile, id: 'oc', type: 'anyconnect' }], upsertVpnProfile() {} }) as any);
+  t.mock.method(Database, 'getInstance', () => ({ getVpnProfiles: () => [profile, { ...profile, id: 'ras', type: 'ikev2' }, { ...profile, id: 'oc', type: 'anyconnect' },
+    { ...profile, id: 'broken', privateKey: '' }, { ...profile, id: 'bad-route', extraRoutes: ['10.12.0.0/33'] },
+  ], upsertVpnProfile() { return true; } }) as any);
   t.mock.method(LogManager, 'getInstance', () => ({ addLog() {} }) as any);
   const manager: VpnEngineManager = new (VpnEngineManager as any)();
   t.after(async () => manager.shutdown());
   await manager.connect(profile.id);
-  console.log('WireGuard while routing core stopped:', manager.getState()?.state);
   assert.notEqual(manager.getState()?.state, 'connected');
   assert.equal(manager.getState()?.state, 'enabled');
   assert.ok(manager.getSplitConfig()?.wireguard);
-  for (const id of ['ras','oc']) {
+  for (const id of ['ras','oc','broken','bad-route']) {
     assert.equal(await manager.connect(id), false);
     assert.equal(manager.getState()?.profileId, profile.id);
     assert.ok(manager.getSplitConfig()?.wireguard);
   }
+  const first = manager.getState()!;
   await manager.disconnect();
   assert.equal(manager.getSplitConfig(),null);
+  assert.equal(await manager.connect(profile.id), true);
+  const second = manager.getState()!;
+  assert.notEqual(second.since, first.since);
+  assert.equal(await manager.disconnectIfCurrent(profile.id, first.since), false);
+  assert.equal(await manager.disconnectIfCurrent('unrelated', second.since), false);
+  assert.equal(manager.getState()?.state, 'enabled');
+  assert.equal(await manager.disconnectIfCurrent(profile.id, second.since), true);
+  assert.equal(manager.getSplitConfig(), null);
   assert.equal(manager.getState()?.state,'disconnected');
 });

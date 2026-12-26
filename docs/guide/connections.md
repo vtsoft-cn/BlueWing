@@ -19,7 +19,9 @@
 | SoftEther | 使用原生协议、Virtual HUB 和账号密码。TUN 下支持 IPv4 TCP、UDP 和 ICMP。 |
 | WireGuard | 实验功能，位于“更多接入方式”，按密钥与隧道参数配置。 |
 
-当前内置企业隧道使用 IPv4。EasyConnect、aTrust 主要转发 TCP。旧版 Windows RAS、OpenVPN 和 OpenConnect 配置可备份或删除，无法再发起连接。之前通过 L2TP、SSTP 或 OpenVPN 连接 SoftEther 的用户，需要先确认服务器是否支持原生协议，再新建接入。
+当前内置企业隧道使用 IPv4。EasyConnect、aTrust 主要转发 TCP。使用 SoftEther 时，请确认网关已开启原生协议。
+
+WireGuard 由路由核心管理。**已启用** 表示已经选定隧道配置。请启动代理核心并访问目标内网来确认实际连通性。修改密钥、地址或网段前，先断开该接入。
 
 ## 选择流量入口
 

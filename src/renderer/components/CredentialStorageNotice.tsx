@@ -12,10 +12,7 @@ export function CredentialStorageNotice() {
       if(document.hidden || reading || !live) return;
       reading=true;
       void api.settings.credentialStatus().then(status=>{
-      if(!live)return;
-      setNotice(status.mode==='normal'?'':status.mode==='reconfigure'
-        ? '旧加密配置已跳过，请重新添加。其他配置正常存储，只有密码和密钥使用 Windows 密码保护。'
-        : '密码暂时无法读取或保存，软件仍可使用。本次修改仅在当前会话生效，原始配置已保留。');
+        if (live) setNotice(status.message);
       }).catch(()=>{}).finally(()=>{reading=false;});
     };
     refresh();

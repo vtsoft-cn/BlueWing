@@ -10,7 +10,7 @@ import { execFileSync, spawn } from 'child_process';
 import { waitForCore } from './helpers/core-readiness';
 import { ProfileRepository } from '../main/vpn/ProfileRepository';
 import { CorporatePolicy } from '../main/vpn/CorporatePolicy';
-import { CorporateVpnSession as CorporateVpnManager } from '../main/vpn/CorporateVpnSession';
+import { CorporateVpnManager } from '../main/vpn/CorporateVpnManager';
 import { CredentialVault } from '../main/vpn/CredentialVault';
 import { VpnCoreProcess } from '../main/vpn/VpnCoreProcess';
 import { ConfigGenerator } from '../main/core/ConfigGenerator';
@@ -735,7 +735,7 @@ test('A running public proxy installs a newly saved VPN on connect and skips the
     applyRouting: async isCurrent => { applications++; if (!isCurrent()) return false; return sb.start(config()); },
   });
   sb.setConfigEnricher(async value => {
-    applyCorporateConfig(value, await vpn.prepareRuntime(true));
+    applyCorporateConfig(value, await vpn.prepareRuntime());
     value.inbounds.find((i: any) => i.tag === 'speedtest-in').listen_port = speedPort;
   });
   const configured = () => vpn.publicCoreStarted(vpn.policy.runtime());

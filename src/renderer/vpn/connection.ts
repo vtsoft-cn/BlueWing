@@ -12,7 +12,6 @@ export const labels: Record<VpnState['state'], string> = {
   reconnect_wait: '等待重试',
 };
 export const errorLabels: Record<string, string> = {
-  CREDENTIAL_REENTRY_REQUIRED: 'VPN 凭据已升级身份隔离，请重新输入一次密码。旧格式记录仍加密保留，不会用于其他网关或账号。',
   TLS_CERT_CHANGED:
     '网关证书与之前记录的不一致，已停止发送登录信息。请检查网关地址，并确认是否更换过证书。',
   TLS_CERT_EXPIRED: '网关证书已过期，请检查系统时间或联系网关管理员更新证书。',
@@ -27,6 +26,8 @@ export const errorLabels: Record<string, string> = {
   RESOURCE_RULE_INVALID: '网关下发的分流规则有误，已停止应用。请查看错误详情中的规则位置。',
   RESOURCE_LIMIT_EXCEEDED: '网关下发的资源超出处理上限。请查看错误详情中的具体限制。',
   RESOURCE_EMPTY: '网关没有下发可用的分流规则或静态域名映射，请确认账号的资源授权。',
+  ATRUST_SESSION_EXPIRED: 'aTrust 登录已过期，请重新连接并完成身份验证。',
+  ATRUST_NO_REACHABLE_NODE: 'aTrust 网关已认证，但没有可用的接入线路。请检查网络后重新连接。',
   ATRUST_TRUSTED_ENDPOINT_REQUIRED: '网关要求可信终端，当前接入未通过终端识别（75500503）。这一步发生在密码认证之后；请使用官方 aTrust 客户端完成接入，当前协议暂不兼容此网关要求。',
   GATEWAY_UNREACHABLE: '无法连接网关，请检查服务器地址、端口和物理网络。',
   AUTH_TIMEOUT: '认证等待超时，请重新连接。',
@@ -59,6 +60,18 @@ export function needsPassword(profile: VpnProfile, saved: boolean, state?: VpnSt
   if (profile.authMethod === 'auth/smsCheckCode') return false;
   if (!saved) return true;
   return state?.state === 'failed' && [
-    'AUTH_FAILED', 'CREDENTIAL_REENTRY_REQUIRED', '请输入密码', 'AUTH_OR_TUNNEL_FAILED',
+    'AUTH_FAILED', '请输入密码', 'AUTH_OR_TUNNEL_FAILED',
   ].includes(state.error || '');
+}
+
+export function aTrustExpiresAt(health: VpnState['atrustHealth']): number {
+  return health ? (health.nextProbeAt || health.lastCheckedAt + 60_000) + 30_000 : 0;
+}
+
+/** Keep connection lifecycle and endpoint reachability separate. */
+export function aTrustWarning(health: VpnState['atrustHealth'], now = Date.now()): string | undefined {
+  if (!health || now >= aTrustExpiresAt(health)) return '线路待验证';
+  if (health.failedGroups === health.groups) return '线路暂不可达';
+  if (health.failedGroups > 0) return '部分线路异常';
+  if (health.sessionRetrying) return '会话待确认';
 }

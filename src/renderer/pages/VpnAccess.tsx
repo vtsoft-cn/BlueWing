@@ -1,7 +1,7 @@
 import { useSelectionMotion } from '../hooks/motion';
-import { isRetiredVpnProfile } from '../../utils/vpnProfiles';
 import React, { useCallback, useEffect, useId, useRef, useState } from 'react';
 import {
+  AlertCircle,
   ArrowRight,
   Check,
   CheckCircle2,
@@ -43,10 +43,11 @@ import { isValidDomain, isValidIpLiteral } from '../../utils/ip';
 import { captchaAnswer, SWITCH_TO_SMS } from '../../utils/vpnChallenge';
 import { orderedVpnProfiles, vpnRouting, vpnTrafficModes } from '../../utils/vpnRouting';
 import { confirmVpnDisconnect, disconnectProfile } from '../vpn/disconnect';
-import { errorLabels, labels } from '../vpn/connection';
+import { aTrustWarning, errorLabels, labels } from '../vpn/connection';
+import { ATrustStatus, useATrustClock } from '../vpn/ATrustStatus';
 import { useVpnSnapshot } from '../vpn/useVpnSnapshot';
-import { VpnProfile as EngineVpnProfile, VpnProfileType, VpnRuntimeInfo } from '../../types';
-import { VpnProfileEditorModal, TYPE_GROUPS } from './VpnProfileEditorModal';
+import { WireGuardProfile, WireGuardRuntime } from '../../types';
+import { VpnProfileEditorModal } from './VpnProfileEditorModal';
 import { vpnProviderList, vpnProviders } from '../vpn/providers';
 import {
   newVpnProfile,
@@ -145,83 +146,51 @@ export const VpnAccess: React.FC<{
   const profileStrip = useSelectionMotion(selectedId || '');
   const tabStrip = useSelectionMotion(selectedId + '|' + detailTab);
   const [addPickerOpen, setAddPickerOpen] = useState(initialAdd);
-  // ---- 协议引擎类档案(WireGuard 及历史记录,与原生协议并列在同一列表) ----
-  const [engineProfiles, setEngineProfiles] = useState<EngineVpnProfile[]>([]);
-  const [engineRuntime, setEngineRuntime] = useState<VpnRuntimeInfo | null>(null);
-  const [engineEditorFor, setEngineEditorFor] = useState<EngineVpnProfile | null | undefined>(undefined);
-  const isEngine = (id: string): boolean => id.startsWith('eng-');
-  const refreshEngineProfiles = useCallback(async (): Promise<EngineVpnProfile[]> => {
-    if (!window.electronAPI?.vpn) return [];
+  // WireGuard 由路由核心启用，独立于企业接入会话。
+  const [engineProfiles, setEngineProfiles] = useState<WireGuardProfile[]>([]);
+  const [engineRuntime, setEngineRuntime] = useState<WireGuardRuntime | null>(null);
+  const [engineEditorFor, setEngineEditorFor] = useState<WireGuardProfile | null | undefined>(undefined);
+  const refreshEngineProfiles = useCallback(async (): Promise<WireGuardProfile[]> => {
     const list = await window.electronAPI.vpn.getProfiles();
     setEngineProfiles(list);
     return list;
   }, []);
   useEffect(() => {
     void refreshEngineProfiles();
-    void window.electronAPI?.vpn?.getState().then(setEngineRuntime);
-    const offState = window.electronAPI?.vpn?.onStateChange((info) => setEngineRuntime(info));
-    const offProfiles = window.electronAPI?.vpn?.onProfilesChanged((list) => setEngineProfiles(list));
+    void window.electronAPI.vpn.getState().then(setEngineRuntime);
+    const offState = window.electronAPI.vpn.onStateChange((info) => setEngineRuntime(info));
+    const offProfiles = window.electronAPI.vpn.onProfilesChanged((list) => setEngineProfiles(list));
     return () => { offState?.(); offProfiles?.(); };
   }, [refreshEngineProfiles]);
   // 引擎类在主列表里的稳定 id 前缀(避免与 corporate id 撞)
   const engineKey = (id: string): string => `eng-${id}`;
-  // 引擎档案的显示摘要
-  const engineGatewayText = (p: EngineVpnProfile): string => {
-    if (p.type === 'openvpn') return p.server ? `${p.server}${p.port ? ':' + p.port : ''}` : '内嵌 .ovpn';
-    if (p.type === 'wireguard') return p.server;
-    return p.server;
-  };
-  const ENGINE_LABELS: Record<string, string> = {
-    ikev2: 'IKEv2', l2tp: 'L2TP/IPsec', sstp: 'SSTP', openvpn: 'OpenVPN',
-    anyconnect: 'AnyConnect', fortinet: 'FortiClient', globalprotect: 'GlobalProtect',
-    pulse: 'Pulse/Ivanti', nc: 'Juniper NC', f5: 'F5 BIG-IP', array: 'Array AG',
-    softether: 'SoftEther', wireguard: 'WireGuard',
-  };
-  const engineBadge = (state?: string): { text: string; tone: string } => {
-    switch (state) {
-      case 'enabled': return { text: '已启用', tone: 'vpn-badge-warn' };
-      case 'connecting': return { text: '连接中', tone: 'vpn-badge-warn' };
-      case 'connected': return { text: '已连接', tone: 'vpn-badge-ok' };
-      case 'disconnecting': return { text: '断开中', tone: '' };
-      case 'error': return { text: '失败', tone: 'vpn-badge-bad' };
-      default: return { text: '', tone: '' };
-    }
-  };
-  const engineStateFor = (id: string): VpnRuntimeInfo | null =>
+  const engineStateFor = (id: string): WireGuardRuntime | null =>
     engineRuntime && engineRuntime.profileId === id && engineRuntime.state !== 'disconnected'
       ? engineRuntime
       : null;
   const [expanded, setExpanded] = useState(false);
   const detailRef = useRef<HTMLDivElement>(null);
-  const stateFor = (id: string): VpnState => snapshot.states?.[id] || (snapshot.state.profileId === id ? snapshot.state : {
+  const stateFor = (id: string): VpnState => snapshot.states[id] ?? {
     state: 'idle', generation: 0, coreAvailable: snapshot.state.coreAvailable, requiresCoreRebuild: snapshot.state.requiresCoreRebuild,
-  });
+  };
   const state = stateFor(selectedId);
-  const connectedCount = Object.values(snapshot.states || { legacy: snapshot.state }).filter(s => s.state === 'connected').length;
-  const runningStates = Object.values(snapshot.states || { legacy: snapshot.state }).filter(s => !['idle', 'failed'].includes(s.state));
+  const activeStates = Object.values(snapshot.states);
+  const healthClock = useATrustClock(activeStates);
+  const connectedCount = activeStates.filter(s => s.state === 'connected').length;
+  const runningStates = activeStates.filter(s => !['idle', 'failed'].includes(s.state));
   const runningCount = runningStates.length;
   const defaultProfile = snapshot.profiles.find(p => p.id === snapshot.defaultProfileId);
   const active = !['idle', 'failed'].includes(state.state);
-  const engineItems = engineProfiles.map((p) => ({
-    key: engineKey(p.id),
-    engineProfile: p,
-    name: p.name,
-    host: engineGatewayText(p),
-    label: ENGINE_LABELS[p.type] || p.type,
-  }));
   const profiles = [
-    // 协议引擎类档案(WireGuard 及历史记录)
-    ...engineItems
-      .filter((item) =>
-        `${item.name} ${item.host} ${item.label}`.toLowerCase().includes(search.toLowerCase()))
-      .map((item) => ({
-        engine: item.engineProfile,
-        id: item.key,
-        name: item.name,
-        host: item.host,
-        label: item.label,
+    ...engineProfiles
+      .filter((p) => `${p.name} ${p.server} WireGuard`.toLowerCase().includes(search.toLowerCase()))
+      .map((p) => ({
+        engine: p,
+        id: engineKey(p.id),
+        name: p.name,
+        host: p.server,
+        label: 'WireGuard',
       })),
-    // 原生协议档案(EasyConnect/aTrust)
     ...snapshot.profiles
       .filter((profile) =>
         `${profile.name} ${profile.gateway.host} ${vpnProviders[profile.protocol].name}`
@@ -237,7 +206,6 @@ export const VpnAccess: React.FC<{
       })),
   ];
   const selected = profiles.find((profile) => profile.id === selectedId);
-  const retired = selected?.engine && isRetiredVpnProfile(selected.engine);
   const selectedState =
     selected && !selected.engine && state.profileId === selected.id
       ? state.state
@@ -412,10 +380,11 @@ export const VpnAccess: React.FC<{
     }
     run(async () => {
       if (item.engine) {
-        if (engineStateFor(item.engine.id)) {
-          try { await window.electronAPI?.vpn?.disconnect(); } catch { /* 断开失败不阻塞删除 */ }
+        if (!await window.electronAPI.vpn.deleteProfile(item.engine.id)) {
+          toast.info('接入配置已变化，请刷新后重试');
+          await refreshEngineProfiles();
+          return;
         }
-        await window.electronAPI?.vpn?.deleteProfile(item.engine.id);
         await refreshEngineProfiles();
       } else {
         if (!['idle', 'failed'].includes(stateFor(item.id).state)) {
@@ -488,11 +457,11 @@ export const VpnAccess: React.FC<{
           </button>
         )}
       </header>
-      {snapshot.states && <div className="vpn-multi-summary" role="status" aria-label="多 VPN 连接状态">
+      <div className="vpn-multi-summary" role="status" aria-label="多 VPN 连接状态">
         <span><Network size={15} />已连接 <strong>{connectedCount}</strong> 个接入
           {defaultProfile && <small>默认策略：{defaultProfile.name} · 优先级 {defaultProfile.routingPriority ?? 100}</small>}</span>
         {runningCount > 0 && <button className="vpn-text-button" disabled={busy} onClick={disconnectAll}>断开全部</button>}
-      </div>}
+      </div>
       {!!snapshot.warnings?.length && <div className="vpn-notice warning" role="status">
         <ShieldCheck size={18} />
         <div>{snapshot.warnings.map(warning => <p key={warning}>{warning}</p>)}</div>
@@ -586,7 +555,11 @@ export const VpnAccess: React.FC<{
               />
             </label>
             <div ref={profileStrip} className="vpn-profile-items bw-sliding" role="region" aria-label="VPN 接入列表" tabIndex={0}>
-              {profiles.map((profile) => { const itemState = stateFor(profile.id); return (
+              {profiles.map((profile) => {
+                const itemState = stateFor(profile.id);
+                const warning = !profile.engine && profile.profile.protocol === 'atrust' && itemState.state === 'connected'
+                  ? aTrustWarning(itemState.atrustHealth, healthClock) : undefined;
+                return (
                 // 卡片容器不能用 <button>:内部要嵌删除按钮,button 嵌 button 非法
                 <div
                   key={profile.id}
@@ -609,16 +582,17 @@ export const VpnAccess: React.FC<{
                   <div className="vpn-profile-item-top">
                     {profile.engine ? (
                       <span className="vpn-provider-mark violet small" aria-hidden="true">
-                        {ENGINE_LABELS[profile.engine.type]?.slice(0, 2).toUpperCase() || 'EN'}
+                        WG
                       </span>
                     ) : (
                       <ProviderMark protocol={profile.profile.protocol} small />
                     )}
                     <strong>{profile.name}</strong>
                     {profile.engine
-                      ? engineStateFor(profile.engine.id)?.state === 'connected' && (
+                      ? engineStateFor(profile.engine.id)?.state === 'enabled' && (
                           <CheckCircle2 size={15} className="vpn-success-text shrink-0" />
                         )
+                      : warning ? <AlertCircle size={15} className="vpn-warning-text shrink-0" />
                       : itemState.state === 'connected' && (
                           <CheckCircle2 size={15} className="vpn-success-text shrink-0" />
                         )}
@@ -637,7 +611,7 @@ export const VpnAccess: React.FC<{
                   <span className="vpn-profile-protocol">
                     {profile.label}
                     {!['idle'].includes(itemState.state) && (
-                      <span>{labels[itemState.state]}</span>
+                      <span className={warning ? 'vpn-warning-text' : undefined}>{warning || labels[itemState.state]}</span>
                     )}
                   </span>
                 </div>
@@ -665,22 +639,21 @@ export const VpnAccess: React.FC<{
                 <header className="vpn-connection-header">
                   <div className="vpn-connection-identity">
                     <span className="vpn-provider-mark blue" aria-hidden="true">
-                      {(ENGINE_LABELS[selected.engine.type] || 'EN').slice(0, 2).toUpperCase()}
+                      WG
                     </span>
                     <div className="min-w-0">
                       <div className="vpn-connection-title">
                         <h3>{selected.name}</h3>
                         {(() => {
-                          const rt = engineStateFor(selected.engine.id);
-                          const st = rt?.state || 'disconnected';
-                          const map: Record<string, string> = { enabled: '已启用', connected: '已连接', connecting: '连接中', error: '失败', disconnecting: '断开中' };
-                          return st !== 'disconnected' ? (
-                            <span className={`vpn-state-badge ${st === 'connected' ? 'ok' : st === 'error' ? 'bad' : 'warn'}`}>{map[st]}</span>
-                          ) : null;
+                          const runtime = engineStateFor(selected.engine.id);
+                          if (!runtime) return null;
+                          return runtime.state === 'enabled'
+                            ? <span className="vpn-state-badge ok">已启用</span>
+                            : <span className="vpn-state-badge bad">失败</span>;
                         })()}
                       </div>
                       <p>
-                        {ENGINE_LABELS[selected.engine.type] || selected.engine.type}
+                        {selected.label}
                         <span>·</span>
                         <span className="font-mono">{selected.host}</span>
                       </p>
@@ -691,7 +664,7 @@ export const VpnAccess: React.FC<{
                       className="vpn-icon-button"
                       aria-label="编辑接入配置"
                       title="编辑接入配置"
-                      disabled={retired}
+                      disabled={engineStateFor(selected.engine.id)?.state === 'enabled'}
                       onClick={() => setEngineEditorFor(selected.engine)}
                     >
                       <Pencil size={17} />
@@ -699,9 +672,6 @@ export const VpnAccess: React.FC<{
                   </div>
                 </header>
                 <div className="vpn-connection-body">
-                  {retired && (
-                    <div className="vpn-notice" role="status">此接入方式已停用。原配置已保留，可在左侧列表中删除。{selected.engine.type === 'softether' && ' 如需使用原生 SoftEther，请从“新增接入”选择 SoftEther。'}</div>
-                  )}
                   {(engineStateFor(selected.engine.id)?.state === 'enabled') && (
                     <div className="vpn-notice" role="status">
                       {coreState === 'running' ? 'WireGuard 配置已启用，尚未验证对端握手。' : 'WireGuard 配置已启用，等待代理核心启动后生效。'}
@@ -714,37 +684,34 @@ export const VpnAccess: React.FC<{
                   )}
                   <div className="vpn-connect-actions">
                     {(() => {
-                      if (retired) return null;
                       const rt = engineStateFor(selected.engine.id);
-                      const st = rt?.state || 'disconnected';
-                      return ['connected', 'connecting', 'enabled'].includes(st) ? (
+                      return rt?.state === 'enabled' ? (
                         <button
                           className="vpn-button primary"
-                          disabled={busy || st === 'connecting'}
+                          disabled={busy}
                           aria-haspopup="dialog"
                           onClick={() => run(async () => {
                             if (!await confirmVpnDisconnect(selected.name)) return;
-                            const vpn = window.electronAPI.vpn;
-                            const current = await vpn?.getState();
-                            if (!vpn || current?.profileId !== selected.engine.id || current.state !== st) {
+                            if (!await window.electronAPI.vpn.disconnect(rt.profileId, rt.since)) {
                               toast.info('连接状态已变化，未执行断开');
                               return;
                             }
-                            await vpn.disconnect();
                             toast.success('已断开「' + selected.name + '」');
                             await refreshEngineProfiles();
                           })}
                         >
                           <Unplug size={16} />
-                          {st === 'connecting' ? '连接中...' : '断开连接'}
+                          断开连接
                         </button>
                       ) : (
                         <button
                           className="vpn-button primary"
-                          onClick={async () => {
-                            await window.electronAPI?.vpn?.connect(selected.engine.id);
+                          disabled={busy}
+                          onClick={() => run(async () => {
+                            if (!await window.electronAPI.vpn.connect(selected.engine.id))
+                              toast.warn('无法启用 WireGuard，请检查密钥、隧道地址和内网网段。');
                             await refreshEngineProfiles();
-                          }}
+                          })}
                         >
                           <Unplug size={16} />
                           连接 VPN
@@ -809,7 +776,7 @@ export const VpnAccess: React.FC<{
                       <span>登录域：{selected.profile.loginDomain}</span>
                     )}
                   </div>
-                  {selected.profile.protocol === 'atrust' && <div className="vpn-auth-entry">
+                  {selected.profile.protocol === 'atrust' && !selectedActive && <div className="vpn-auth-entry">
                     <div className="vpn-section-heading"><div><h3>登录方式</h3><p>选择与官方客户端一致的入口，切换后按该入口重新验证。</p></div>
                       <button type="button" className="vpn-button compact" disabled={busy || active || authLookup?.pending} onClick={() => {
                         if (authKey) void discoverAuth(selected.id, authKey);
@@ -978,6 +945,7 @@ export const VpnAccess: React.FC<{
                         </div>
                       </div>
                     )}
+                    {selectedState === 'connected' && selected.profile.protocol === 'atrust' && <ATrustStatus key={selected.profile.id} state={state} now={healthClock} />}
                     <div className="vpn-connect-actions">
                       <div className="vpn-credential-summary">
                         <p>
@@ -1423,14 +1391,9 @@ export const VpnAccess: React.FC<{
               setAddPickerOpen(false);
               openEditor(newVpnProfile(protocol));
             }}
-            onPickEngine={(type) => {
+            onPickEngine={() => {
               setAddPickerOpen(false);
-              // 空白引擎档案带类型直开编辑器(管理在主列表:连接/编辑/删除)
-              setEngineEditorFor({
-                id: '', name: '', server: '', username: '', password: '',
-                type, splitTunnel: true, useMfa: false, authUserPass: false,
-                configText: '', extraRoutes: [], createdAt: Date.now(),
-              });
+              setEngineEditorFor(null);
             }}
           />
         </Portal>
@@ -1439,7 +1402,7 @@ export const VpnAccess: React.FC<{
         <VpnProfileEditorModal
           profile={engineEditorFor}
           onSave={async (profile) => {
-            const ok = await window.electronAPI?.vpn?.saveProfile(profile);
+            const ok = await window.electronAPI.vpn.saveProfile(profile);
             if (ok) {
               await refreshEngineProfiles();
               setSelectedId(engineKey(profile.id));
@@ -1462,7 +1425,7 @@ export const VpnAccess: React.FC<{
 const AddTypePicker: React.FC<{
   onClose: () => void;
   onPickCorporate: (protocol: VpnProtocol) => void;
-  onPickEngine: (type: VpnProfileType) => void;
+  onPickEngine: () => void;
 }> = ({ onClose, onPickCorporate, onPickEngine }) => {
   const { exiting, requestClose } = useModalExit(onClose);
   const backdrop = useBackdrop(requestClose);
@@ -1539,21 +1502,18 @@ const AddTypePicker: React.FC<{
               {showExperimental && <>
                 <p className="vpn-type-experimental-note" role="note">WireGuard 为实验功能，启用配置后请确认内网资源可用。</p>
                 <div className="vpn-type-engine-grid">
-                  {TYPE_GROUPS.map((t) => (
-                    <button
-                      key={t.id}
-                      type="button"
-                      className="vpn-provider-option vpn-type-engine"
-                      onClick={() => { if (clickGuard()) return; onPickEngine(t.id); }}
-                    >
-                      <span className="vpn-provider-mark neutral" aria-hidden="true">WG</span>
-                      <span className="vpn-type-copy">
-                        <strong>{t.label}</strong>
-                        {t.hint && <small>{t.hint}</small>}
-                      </span>
-                      <ChevronRight className="vpn-type-arrow" size={15} aria-hidden="true" />
-                    </button>
-                  ))}
+                  <button
+                    type="button"
+                    className="vpn-provider-option vpn-type-engine"
+                    onClick={() => { if (clickGuard()) return; onPickEngine(); }}
+                  >
+                    <span className="vpn-provider-mark neutral" aria-hidden="true">WG</span>
+                    <span className="vpn-type-copy">
+                      <strong>WireGuard</strong>
+                      <small>使用密钥和内网网段配置隧道</small>
+                    </span>
+                    <ChevronRight className="vpn-type-arrow" size={15} aria-hidden="true" />
+                  </button>
                 </div>
               </>}
             </div>
@@ -1571,7 +1531,7 @@ export const VpnAccessStatus: React.FC<{
 }> = ({ onOpen, showSummary = true }) => {
   const { snapshot } = useVpnSnapshot();
   const { state } = snapshot;
-  const connectedCount = Object.values(snapshot.states || { legacy: state }).filter(s => s.state === 'connected').length;
+  const connectedCount = Object.values(snapshot.states).filter(s => s.state === 'connected').length;
   const challengeName = snapshot.profiles.find(p => p.id === state.challenge?.profileId)?.name;
   const [challengeOpen, setChallengeOpen] = useState(true);
   const challengeRoot = useRef<HTMLDivElement>(null);

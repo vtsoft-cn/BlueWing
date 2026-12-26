@@ -40,9 +40,6 @@ export class LogManager {
 
     this.logFilePath = path.join(this.logDir, 'bluewing.log');
 
-    // 0. 清理旧轮转机制的历史归档文件(最多 5 份,向前兼容清理)
-    this.cleanupLegacyArchives();
-
     // 1. Load historical logs from disk on startup
     this.loadHistoryFromDisk();
 
@@ -228,16 +225,6 @@ export class LogManager {
       await fs.promises.writeFile(tmp, Buffer.concat([marker, tail.subarray(start)]));
       await fs.promises.rename(tmp, file);
     } finally { await fs.promises.rm(tmp, { force: true }); }
-  }
-
-  /** 启动时清理历史归档文件(轮转机制已由原地裁剪取代) */
-  private cleanupLegacyArchives() {
-    for (let i = 1; i <= 5; i++) {
-      try {
-        const oldFile = path.join(this.logDir, `bluewing.${i}.log`);
-        if (fs.existsSync(oldFile)) fs.rmSync(oldFile, { force: true });
-      } catch {}
-    }
   }
 
   public getLogs(ids?: string[]): LogEntry[] {

@@ -1,8 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import { atomicJSON } from './ProfileRepository';
-import { VpnProfile } from '../../types/corporateVpn';
-import { credentialKey, legacyCredentialKey } from './ProfileIdentity';
+import { isCredentialKey } from './ProfileIdentity';
 
 export interface EncryptionProvider {
   isEncryptionAvailable(): boolean;
@@ -19,21 +18,22 @@ export class CredentialVault {
   ) {
     this.file = path.join(dir, 'vpn-vault.json');
     if (fs.existsSync(this.file)) {
-      this.data = JSON.parse(fs.readFileSync(this.file, 'utf8'));
-      if (
-        !this.data ||
-        typeof this.data !== 'object' ||
-        Array.isArray(this.data)
-      )
+      const records = JSON.parse(fs.readFileSync(this.file, 'utf8'));
+      if (!records || typeof records !== 'object' || Array.isArray(records))
         throw new Error('CREDENTIAL_STORE_LOCKED');
+      for (const [key, value] of Object.entries(records)) {
+        if (!isCredentialKey(key)) continue;
+        if (typeof value !== 'string' || !value.startsWith('dpapi:')) throw new Error('CREDENTIAL_STORE_LOCKED');
+        this.data[key] = value;
+      }
     }
   }
   available(): boolean {
     try {
-    return (
-      this.provider.isEncryptionAvailable() &&
-      this.provider.getSelectedStorageBackend?.() !== 'basic_text'
-    );
+      return (
+        this.provider.isEncryptionAvailable() &&
+        this.provider.getSelectedStorageBackend?.() !== 'basic_text'
+      );
     } catch { return false; }
   }
   set(key: string, value: string): void {
@@ -41,6 +41,7 @@ export class CredentialVault {
       throw new Error(
         'CREDENTIAL_STORE_LOCKED：系统加密不可用，请使用不记住密码模式',
       );
+    if (!isCredentialKey(key)) throw new Error('INVALID_CREDENTIAL_KEY');
     const cipher = this.provider.encryptString(value);
     const next = { ...this.data, [key]: `dpapi:${cipher.toString('base64')}` };
     atomicJSON(this.file, next);
@@ -61,13 +62,6 @@ export class CredentialVault {
     return (
       typeof this.data[key] === 'string' && this.data[key].startsWith('dpapi:')
     );
-  }
-  needsReentry(p: VpnProfile): boolean {
-    return p.rememberPassword && !this.has(credentialKey(p, 'password')) && this.has(legacyCredentialKey(p, 'password'));
-  }
-  migrationWarnings(profiles: VpnProfile[]): string[] {
-    return profiles.some(p => this.needsReentry(p))
-      ? ['VPN 凭据已升级身份隔离。旧格式记录仍加密保留，请重新输入一次密码以绑定当前网关和账号。'] : [];
   }
   remove(prefix: string): void {
     const next = { ...this.data };

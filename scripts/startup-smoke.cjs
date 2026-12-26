@@ -7,8 +7,8 @@ const seed=String.raw`
 const {app,safeStorage}=require('electron'),fs=require('fs'),path=require('path');
 app.setPath('userData',__DATA__);app.whenReady().then(()=>{
  const protectedValue='enc:dpapi:'+safeStorage.encryptString('fixture-password').toString('base64');
- const node=__MODE__==='reconfigure'?{id:'fixture',name:'Fixture',type:'vless',uuid:protectedValue,server:'192.0.2.1',port:443}:{id:'fixture',name:'Fixture',type:'trojan',password:protectedValue,server:'192.0.2.1',port:443};
- fs.writeFileSync(path.join(__DATA__,'bluewing.json'),JSON.stringify({schemaVersion:3,nodes:[node],subscriptions:[],activeNodeId:'fixture',settings:{autoConnectOnLaunch:['locked','reconfigure'].includes(__MODE__),systemProxyEnabled:false,tunEnabled:false,closeToTray:__MODE__==='normal'}}));
+ const node=__MODE__==='invalid-record'?{id:'fixture',name:'Fixture',type:'vless',uuid:protectedValue,server:'192.0.2.1',port:443}:{id:'fixture',name:'Fixture',type:'trojan',password:protectedValue,server:'192.0.2.1',port:443};
+ fs.writeFileSync(path.join(__DATA__,'bluewing.json'),JSON.stringify({schemaVersion:3,nodes:[node],subscriptions:[],activeNodeId:'fixture',settings:{autoConnectOnLaunch:['locked','invalid-record'].includes(__MODE__),systemProxyEnabled:false,tunEnabled:false,closeToTray:__MODE__==='normal'}}));
 }).then(()=>app.quit()).catch(e=>{console.error(e);app.exit(1);});`;
 const main=String.raw`
 const {app,BrowserWindow,dialog}=require('electron'),fs=require('fs'),path=require('path'),assert=require('assert/strict');
@@ -55,7 +55,7 @@ app.on('browser-window-created',(_,win)=>{win.webContents.once('did-finish-load'
  try{
   assert.equal(beforeReadyReads,0);assert.equal(networkStarts,0);
   const status=await win.webContents.executeJavaScript('window.electronAPI.settings.credentialStatus()');
-  assert.equal(status.mode,mode==='disk-error'?'normal':mode);
+  assert.equal(status.mode,mode==='disk-error'?'normal':mode==='invalid-record'?'locked':mode);
   const nodes=await win.webContents.executeJavaScript('window.electronAPI.nodes.getAll()');
   if(mode==='normal'||mode==='disk-error')assert.equal(nodes[0].password,'fixture-password');
   else{
@@ -89,4 +89,4 @@ app.on('browser-window-created',(_,win)=>{win.webContents.once('did-finish-load'
 });});
 require(path.join(root,'dist/main/index.js'));`;
 function run(file){return new Promise((resolve,reject)=>{const env={...process.env};delete env.ELECTRON_RUN_AS_NODE;const child=spawn(electron,[file],{cwd:root,env,windowsHide:true,stdio:'inherit'});const timer=setTimeout(()=>{child.kill();reject(Error('Startup smoke timeout: '+path.basename(file)));},30000);child.on('error',reject);child.on('exit',code=>{clearTimeout(timer);code===0?resolve():reject(Error('Startup smoke failed: '+path.basename(file)+' ('+code+')'));});});}
-(async()=>{for(const mode of ['normal','locked','reconfigure','disk-error']){const dir=path.join(base,mode);fs.mkdirSync(dir,{recursive:true});for(const [name,template]of [['seed',seed],['main',main]]){const file=path.join(base,mode+'-'+name+'.cjs');fs.writeFileSync(file,template.replaceAll('__ROOT__',JSON.stringify(root)).replaceAll('__DATA__',JSON.stringify(dir)).replaceAll('__MODE__',JSON.stringify(mode)));await run(file);}}})().catch(e=>{console.error(e.stack);process.exitCode=1;});
+(async()=>{for(const mode of ['normal','locked','invalid-record','disk-error']){const dir=path.join(base,mode);fs.mkdirSync(dir,{recursive:true});for(const [name,template]of [['seed',seed],['main',main]]){const file=path.join(base,mode+'-'+name+'.cjs');fs.writeFileSync(file,template.replaceAll('__ROOT__',JSON.stringify(root)).replaceAll('__DATA__',JSON.stringify(dir)).replaceAll('__MODE__',JSON.stringify(mode)));await run(file);}}})().catch(e=>{console.error(e.stack);process.exitCode=1;});

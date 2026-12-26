@@ -1,7 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Building2, ChevronRight, Eye, EyeOff, LoaderCircle, Network } from 'lucide-react';
 import type { VpnProfile, VpnState } from '../../types/corporateVpn';
-import { errorLabels, labels, needsPassword, quickAction } from '../vpn/connection';
+import { useATrustClock } from '../vpn/ATrustStatus';
+import { aTrustWarning, errorLabels, labels, needsPassword, quickAction } from '../vpn/connection';
 import { disconnectProfile } from '../vpn/disconnect';
 import { ModalCloseX, ModalShell } from '../components/ModalShell';
 import { Portal } from '../components/Portal';
@@ -61,8 +62,11 @@ export function QuickVpn({profile, state, detail, saved, available, first, onOpe
   const needsInput = !active && needsPassword(profile, saved, state);
   const disabled = status === 'stopping' || pending === operationName || (!active && !available);
   const action = quickAction(status);
+  const healthClock = useATrustClock([state]);
+  const warning = profile.protocol === 'atrust' && status === 'connected' ? aTrustWarning(state?.atrustHealth, healthClock) : undefined;
   const caption = !available && !active ? 'VPN 组件不可用' :
     status === 'failed' && state?.error ? errorLabels[state.error] || state.error :
+    warning ? warning + ' · 查看线路详情' :
     status === 'connected' || status === 'idle' ? detail : labels[status];
 
   useEffect(() => { if (active || !available) ask(false); }, [active, available]);
@@ -80,7 +84,7 @@ export function QuickVpn({profile, state, detail, saved, available, first, onOpe
       if (operation.current !== job) return;
       const message = (error instanceof Error ? error.message : String(error))
         .replace(/^Error invoking remote method '[^']+': (?:Error: )?/, '');
-      if (job === 'connect' && !secret && ['请输入密码','CREDENTIAL_REENTRY_REQUIRED'].includes(message)) {
+      if (job === 'connect' && !secret && message === '请输入密码') {
         ask(true);
       } else {
         toast.error(profile.name + ' · ' + (errorLabels[message] || message));
@@ -96,12 +100,12 @@ export function QuickVpn({profile, state, detail, saved, available, first, onOpe
     }
   }
 
-  return <div className="bw-access-row" data-status={status}>
+  return <div className="bw-access-row" data-status={status} data-warning={!!warning}>
     <span className="bw-tool-tile">{first ? <Building2 size={19}/> : <Network size={19}/>}</span>
     <div>
       <div className="bw-access-name"><strong title={profile.name}>{profile.name}</strong>
-        <span role="status" className="bw-access-dot" title={labels[status]}>
-          <span className="sr-only">{labels[status]}</span>
+        <span role="status" className="bw-access-dot" title={warning || labels[status]}>
+          <span className="sr-only">{warning || labels[status]}</span>
         </span>
       </div>
       <small title={caption}>{caption}</small>

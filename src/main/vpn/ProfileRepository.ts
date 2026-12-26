@@ -283,21 +283,20 @@ export class ProfileRepository {
       dnsPort: 0,
     }));
   }
-  reassignPorts(id?: string): void {
-    let port =
-      Math.max(
-        21078,
-        ...this.profiles.flatMap((p) => [p.socksPort, p.dnsPort]),
-      ) + 1;
-    if (port + this.profiles.length * 2 > 65535)
-      throw new Error('VPN 接入 本机端口租约已耗尽');
-    const next = this.profiles.map((p) => id && p.id !== id ? p : ({
-      ...p,
-      socksPort: port++,
-      dnsPort: port++,
-    }));
-    atomicJSON(this.file, { schemaVersion: 1, profiles: next });
-    this.profiles = next;
+  reassignPorts(id: string): void {
+    const current = this.get(id);
+    const used = new Set(this.profiles.flatMap(p => [p.socksPort, p.dnsPort]));
+    // Advance past the last failed pair, wrapping once. Other sessions keep their leases.
+    let port = Math.max(21080, current.dnsPort + 1);
+    for (let i = 0; i <= used.size; i++, port += 2) {
+      if (port > 65534) port = 21080;
+      if (used.has(port) || used.has(port + 1)) continue;
+      const next = this.profiles.map(p => p.id === id ? { ...p, socksPort: port, dnsPort: port + 1 } : p);
+      atomicJSON(this.file, { schemaVersion: 1, profiles: next });
+      this.profiles = next;
+      return;
+    }
+    throw new Error('VPN 接入本机端口已耗尽');
   }
   import(input: unknown, mode: 'merge' | 'replace'): number {
     const incoming = list(input, 32).map(validateProfile);

@@ -1,11 +1,20 @@
 import { defaultAppearance } from '../../types/appearance';
 import path from 'path';
 import fs from 'fs';
-import { ProxyNode, Subscription, RouteRule, AppRule, DnsConfig, AppSettings, VpnProfile } from '../../types';
+import { ProxyNode, Subscription, RouteRule, AppRule, DnsConfig, AppSettings, WireGuardProfile } from '../../types';
+import { readWireGuardProfile, readWireGuardProfiles } from '../security/VpnConfigSecurity';
 import { CredentialSecurity } from '../security/CredentialSecurity';
-import { storedNode, storedEngine, storedSubscription, storedSettings } from '../security/SecretFields';
+import { storedNode, storedWireGuard, storedSettings } from '../security/SecretFields';
 import { ImportJournal } from './backup/ImportJournal';
-import { mergeConnectionProfiles } from './mergeConnectionProfiles';
+
+export class UnsupportedDatabaseVersion extends Error {}
+
+function requireCurrentSchema(data: unknown): void {
+  if (!data || typeof data !== 'object' || Array.isArray(data) ||
+      !('schemaVersion' in data) || data.schemaVersion !== Database.CURRENT_SCHEMA_VERSION) {
+    throw new UnsupportedDatabaseVersion('数据文件版本不受支持。原文件已保留，请使用当前版本创建的配置。');
+  }
+}
 
 export class Database {
   public static readonly CURRENT_SCHEMA_VERSION = 3;
@@ -22,24 +31,22 @@ export class Database {
   private appRules: AppRule[] = [];
   private dns: DnsConfig;
   private settings: AppSettings;
-  private vpnProfiles: VpnProfile[] = [];
+  private vpnProfiles: WireGuardProfile[] = [];
 
   private saveTimer: NodeJS.Timeout | null = null;
   private lockedRecords = 0;
   private lockedSettings: string[] = [];
   private sessionOnly = false;
   private pendingChanges = false;
-  private reconfigureRecords = 0;
-  private preserveBeforePoolMerge = false;
 
   public credentialStatus() {
     return {
-      mode: this.lockedRecords || this.lockedSettings.length ? 'locked' as const : this.sessionOnly ? 'session' as const : this.reconfigureRecords ? 'reconfigure' as const : 'normal' as const,
+      mode: this.lockedRecords || this.lockedSettings.length ? 'locked' as const : this.sessionOnly ? 'session' as const : 'normal' as const,
       lockedRecords: this.lockedRecords, lockedSettings: [...this.lockedSettings], pendingChanges: this.pendingChanges,
       message: this.lockedRecords || this.lockedSettings.length
         ? '已保存的密码暂时无法读取，原始配置已保留。软件可继续使用，本次修改仅在会话中生效。'
         : this.sessionOnly ? '系统加密暂不可用，本次修改仅在当前会话使用，尚未保存。原始配置保持不变。'
-        : this.reconfigureRecords ? '检测到不再支持的旧加密配置，已跳过这些记录并保留原文件，请重新添加配置。密码和密钥仍使用安全存储。' : '',
+        : '',
     };
   }
 
@@ -228,15 +235,8 @@ export class Database {
         try {
           const data = JSON.parse(raw);
           this.applyData(data);
-
-          // Auto-migrate schema if version is older
-          if (!data.schemaVersion || data.schemaVersion < Database.CURRENT_SCHEMA_VERSION) {
-            console.log('Legacy configuration loaded; storage format will update on the next explicit save');
-            // Opening a configuration is read-only. Upgrade encryption only on
-            // a real save, after Electron and its OS credential store are ready.
-          }
         } catch (jsonErr: any) {
-          if (String(jsonErr?.message).includes('CREDENTIAL_STORE_LOCKED')) throw jsonErr;
+          if (jsonErr instanceof UnsupportedDatabaseVersion || CredentialSecurity.isLockedError(jsonErr)) throw jsonErr;
           console.error('Database JSON parse error, isolating corrupt file:', jsonErr);
           const corruptPath = `${this.dbPath}.corrupted.${Date.now()}`;
           try {
@@ -249,49 +249,44 @@ export class Database {
       }
     } catch (e) {
       console.error('Failed to load database:', e);
-      if (String((e as Error)?.message).includes('CREDENTIAL_STORE_LOCKED')) throw e;
+      if (e instanceof UnsupportedDatabaseVersion || CredentialSecurity.isLockedError(e)) throw e;
     }
   }
 
-  private applyData(data: any, tolerateLocked = true): void {
+  private applyData(data: any): void {
+    requireCurrentSchema(data);
     let lockedRecords = 0;
-    let reconfigureRecords = 0;
-    const ordinary = (value:any, keys:string[]):boolean => {
-      if (keys.some(key=>typeof value?.[key] === 'string' && value[key].startsWith('enc:'))) { reconfigureRecords++; return false; }
-      return true;
+    // Ordinary fields are JSON values. An encrypted token in one is not a usable endpoint.
+    const validRecord = (value: any, keys: string[]): boolean => {
+      if (!value?.id) return false;
+      if (!keys.some(key => typeof value[key] === 'string' && value[key].startsWith('enc:'))) return true;
+      lockedRecords++;
+      return false;
     };
     const lockedSettings: string[] = [];
     const decode = <T>(value: T, fn: (value:T, seal:boolean, onLocked?:(field:string)=>void)=>T): T => {
       let unavailable = false;
-      const next = fn(value, false, tolerateLocked ? () => { unavailable = true; } : undefined);
+      const next = fn(value, false, () => { unavailable = true; });
       if (unavailable) { lockedRecords++; return { ...next, credentialsUnavailable: true }; }
       return next;
     };
-    // Stage all decryption before replacing any live data, including strict retry.
-    const nodes = Array.isArray(data.nodes) ? data.nodes.filter((n:any)=>ordinary(n,['uuid','rawOutbound','xhttpExtraHeaders'])).map((n:ProxyNode)=>decode(n, storedNode)).filter((n:any)=>n?.id) : this.nodes;
-    const subscriptions = Array.isArray(data.subscriptions) ? data.subscriptions.filter((s:any)=>ordinary(s,['url'])).map((s:Subscription)=>decode(s, storedSubscription)).filter((s:any)=>s?.id) : this.subscriptions;
-    const vpnProfiles = Array.isArray(data.vpnProfiles) ? data.vpnProfiles.filter((p:any)=>ordinary(p,['configText'])).map((p:VpnProfile)=>decode(p,storedEngine)).filter((p:any)=>p?.id&&p.server) : this.vpnProfiles;
+    const nodes = Array.isArray(data.nodes)
+      ? data.nodes.filter((n: ProxyNode) => validRecord(n, ['uuid', 'rawOutbound', 'xhttpExtraHeaders']))
+          .map((n: ProxyNode) => decode(n, storedNode))
+      : [];
+    const subscriptions = Array.isArray(data.subscriptions)
+      ? data.subscriptions.filter((s: Subscription) => validRecord(s, ['url']))
+      : [];
+    const vpnProfiles = readWireGuardProfiles(data.vpnProfiles).map(profile => decode(profile, storedWireGuard));
     const settings = data.settings && typeof data.settings === 'object'
-      ? {...this.settings,...storedSettings(data.settings,false,tolerateLocked ? key=>lockedSettings.push(key) : undefined)} : this.settings;
+      ? {...this.settings,...storedSettings(data.settings,false,key => lockedSettings.push(key))} : this.settings;
     this.nodes = nodes; this.subscriptions = subscriptions; this.vpnProfiles = vpnProfiles; this.settings = settings;
     this.lockedRecords = lockedRecords; this.lockedSettings = lockedSettings;
-    this.reconfigureRecords = reconfigureRecords;
     this.sessionOnly = !!lockedRecords || !!lockedSettings.length; this.pendingChanges = false;
     if (Array.isArray(data.rules)) this.rules = data.rules.filter((r:any)=>r?.id);
     if (Array.isArray(data.appRules)) this.appRules = data.appRules.filter((r:any)=>r?.id);
     if (data.dns && typeof data.dns === 'object') this.dns = {...this.dns,...data.dns};
     if (typeof data.activeNodeId === 'string') this.activeNodeId = data.activeNodeId;
-    this.preserveBeforePoolMerge = false;
-    if (this.credentialStatus().mode === 'normal' && Array.isArray(data.rules) && Array.isArray(data.nodes)) {
-      const input = { nodes: this.nodes, rules: this.rules, activeNodeId: this.activeNodeId };
-      const merged = mergeConnectionProfiles(input);
-      if (merged !== input) {
-        this.nodes = merged.nodes;
-        this.rules = merged.rules;
-        this.activeNodeId = merged.activeNodeId;
-        this.preserveBeforePoolMerge = true;
-      }
-    }
   }
 
   private recoverFromBackup(): void {
@@ -305,7 +300,7 @@ export class Database {
         this.flush();
         return;
       } catch (e) {
-        if (String((e as Error)?.message).includes('CREDENTIAL_STORE_LOCKED')) throw e;
+        if (e instanceof UnsupportedDatabaseVersion || CredentialSecurity.isLockedError(e)) throw e;
         console.error('Failed to recover from .bak backup:', e);
       }
     }
@@ -361,12 +356,12 @@ export class Database {
         schemaVersion: Database.CURRENT_SCHEMA_VERSION,
         activeNodeId: this.activeNodeId,
         nodes: this.nodes.map(n => storedNode(n, true)),
-        subscriptions: this.subscriptions.map(s => storedSubscription(s, true)),
+        subscriptions: this.subscriptions,
         rules: this.rules,
         appRules: this.appRules,
         dns: this.dns,
         settings: diskSettings,
-        vpnProfiles: this.vpnProfiles.map(p => storedEngine(p, true)),
+        vpnProfiles: this.vpnProfiles.map(p => storedWireGuard(p, true)),
       };
 
       const jsonStr = JSON.stringify(data, null, 2);
@@ -378,26 +373,21 @@ export class Database {
       if (fs.existsSync(this.dbPath)) {
         try {
           const previous = JSON.parse(fs.readFileSync(this.dbPath, 'utf8'));
+          requireCurrentSchema(previous);
           if (Array.isArray(previous.nodes)) previous.nodes = previous.nodes.map((n: ProxyNode) => storedNode(storedNode(n, false), true));
-          if (Array.isArray(previous.subscriptions)) previous.subscriptions = previous.subscriptions.map((s: Subscription) => storedSubscription(storedSubscription(s, false), true));
-          if (Array.isArray(previous.vpnProfiles)) previous.vpnProfiles = previous.vpnProfiles.map((p: VpnProfile) => storedEngine(storedEngine(p, false), true));
+          if (Array.isArray(previous.vpnProfiles)) previous.vpnProfiles = readWireGuardProfiles(previous.vpnProfiles).map((p: WireGuardProfile) => storedWireGuard(storedWireGuard(p, false), true));
           if (previous.settings) previous.settings = storedSettings(storedSettings(previous.settings, false), true);
           const backupTemp = `${bakPath}.tmp`;
           fs.writeFileSync(backupTemp, JSON.stringify(previous), { mode: 0o600 });
           fs.renameSync(backupTemp, bakPath);
-          if (this.preserveBeforePoolMerge) {
-            fs.copyFileSync(bakPath, `${this.dbPath}.before-pool-merge-${Date.now()}.bak`, fs.constants.COPYFILE_EXCL);
-          }
         } catch (error) {
-          if (this.preserveBeforePoolMerge || CredentialSecurity.isLockedError(error)) throw error;
+          if (error instanceof UnsupportedDatabaseVersion || CredentialSecurity.isLockedError(error)) throw error;
         }
       }
 
       // 3. Rename temp file to target file
       fs.renameSync(tempPath, this.dbPath);
-      this.preserveBeforePoolMerge = false;
       this.sessionOnly = false; this.pendingChanges = false;
-      this.reconfigureRecords = 0;
      
     } catch (e) {
       try {
@@ -523,16 +513,19 @@ export class Database {
 
   // ---- VPN 账号(应用内直接登录第三方 VPN) ----
 
-  public getVpnProfiles(): VpnProfile[] {
+  public getVpnProfiles(): WireGuardProfile[] {
     return this.vpnProfiles;
   }
 
   /** 新增或按 id 整体替换 */
-  public upsertVpnProfile(profile: VpnProfile): void {
+  public upsertVpnProfile(input: WireGuardProfile): boolean {
+    const profile = readWireGuardProfile(input);
+    if (!profile || input.credentialsUnavailable) return false;
     const idx = this.vpnProfiles.findIndex((p) => p.id === profile.id);
     if (idx >= 0) this.vpnProfiles[idx] = { ...profile, id: this.vpnProfiles[idx].id };
     else this.vpnProfiles.push(profile);
     this.save();
+    return true;
   }
 
   public deleteVpnProfile(id: string): boolean {
@@ -547,7 +540,6 @@ export class Database {
   }
 
   public saveDns(dns: DnsConfig): void {
-    // 旧版本数据可能没有 hosts 字段,统一归一化避免 undefined 下发
     this.dns = { ...dns, hosts: Array.isArray(dns.hosts) ? dns.hosts : [] };
     this.save();
   }

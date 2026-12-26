@@ -4,6 +4,7 @@ import { VpnSnapshot } from '../../types/corporateVpn';
 export function useVpnSnapshot() {
   const [snapshot, setSnapshot] = useState<VpnSnapshot>({
     profiles: [],
+    states: {},
     state: { state: 'idle', generation: 0 },
     encryptionAvailable: false,
   });

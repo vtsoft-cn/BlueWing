@@ -4,7 +4,7 @@ import type { VpnSnapshot } from '../../types/corporateVpn';
 export const protocolName = { softether: 'SoftEther', atrust: 'aTrust', easyconnect: 'EasyConnect' };
 
 export function vpnState(snapshot: VpnSnapshot, id: string) {
-  return snapshot.states?.[id] ?? (snapshot.state.profileId === id ? snapshot.state : undefined);
+  return snapshot.states[id];
 }
 
 export function describeOutlet(tag: string, nodes: ProxyNode[], snapshot: VpnSnapshot) {
@@ -19,7 +19,6 @@ export function describeOutlet(tag: string, nodes: ProxyNode[], snapshot: VpnSna
     case 'dns': return {name: 'DNS 查询', kind: '解析', detail: '域名解析服务'};
     case 'adaptive-public': return {name: '自适应出口', kind: '自动选择', detail: '由核心决定公网路径'};
     case 'corp-private-out': return {name: '企业内网发现', kind: '企业 VPN', detail: '自动识别内网资源'};
-    case 'vpn-corp':
     case 'vpn-wg': return {name: 'VPN 通道', kind: '企业 VPN', detail: '内网转发'};
     case 'proxy': return {name: '默认代理', kind: '代理', detail: '公网节点'};
     default:

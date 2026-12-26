@@ -2,10 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert';
 import fs from 'fs';
 import path from 'path';
-import { AndroidParcel } from '../main/db/backup/AndroidParcel';
-import { KryoBuffer } from '../main/db/backup/KryoBuffer';
-import { AndroidBackupEncoder } from '../main/db/backup/AndroidBackupEncoder';
-import { AndroidBackupDecoder } from '../main/db/backup/AndroidBackupDecoder';
+import { BackupService } from '../main/db/backup/BackupService';
 import { WindowsBackupCodec } from '../main/db/backup/WindowsBackupCodec';
 import { BackupValidator } from '../main/db/backup/BackupValidator';
 import { BackupPreview } from '../main/db/backup/BackupPreview';
@@ -13,9 +10,8 @@ import { BackupTransaction } from '../main/db/backup/BackupTransaction';
 import { planNodeMerge } from '../main/db/backup/NodeImport';
 import { protocolPairs } from '../main/core/ProtocolPair';
 import { ConfigGenerator } from '../main/core/ConfigGenerator';
-import { BackupIdMapper } from '../main/db/backup/BackupIdMapper';
 import { Database } from '../main/db/Database';
-import { ProxyNode, Subscription, RouteRule, AppSettings } from '../types';
+import { ProxyNode, RouteRule, AppSettings } from '../types';
 
 // 隔离:全部用例运行在临时目录数据库上,避免读写用户真实数据
 const TEST_DB_DIR = path.resolve(__dirname, 'temp_db_backup_test');
@@ -25,244 +21,45 @@ process.on('exit', () => {
   fs.rmSync(TEST_DB_DIR, { recursive: true, force: true });
 });
 
-test('AndroidParcel: primitive read/write and alignment', () => {
-  const p = new AndroidParcel();
-  p.writeInt(123456);
-  p.writeLong(987654321098765n);
-  p.writeFloat(3.14159);
-  p.writeBoolean(true);
-
-  p.setDataPosition(0);
-  assert.strictEqual(p.readInt(), 123456);
-  assert.strictEqual(p.readLong(), 987654321098765n);
-  assert.ok(Math.abs(p.readFloat() - 3.14159) < 0.0001);
-  assert.strictEqual(p.readBoolean(), true);
+test('Windows backups carry the current application version and only schema v3 can be restored', () => {
+  const db = Database.getInstance();
+  const json = WindowsBackupCodec.encode([], [], [], [], db.getDns(), db.getSettings());
+  const decoded = WindowsBackupCodec.decode(json);
+  assert.equal(decoded.app_version, require('../../package.json').version);
+  assert.equal(decoded.schema_version, 3);
+  assert.equal(BackupValidator.detectFormat(json).format, 'bluewing_windows');
+  assert.equal(BackupService.parseRawContent(Buffer.from(json)).format, 'bluewing_windows');
+  assert.equal(BackupService.parseRawContent('{"outbounds":[]}').format, 'singbox_config');
 });
 
-test('AndroidParcel: byte array with padding alignment', () => {
-  const p = new AndroidParcel();
-  const testBytes = Buffer.from([1, 2, 3, 4, 5]); // 5 bytes -> pad 3 to 8
-  p.writeByteArray(testBytes);
-  p.writeInt(999);
-
-  p.setDataPosition(0);
-  const readBack = p.createByteArray();
-  assert.ok(readBack);
-  assert.deepStrictEqual(readBack, testBytes);
-  assert.strictEqual(p.readInt(), 999);
+test('unsupported Windows versions cannot enter through preview, links or quick import', () => {
+  const db = Database.getInstance();
+  const before = db.getNodes();
+  for (const schema_version of [undefined, 1, 2, '3', 4]) {
+    const raw = JSON.stringify({ schema_version, nodes: [{ id: 'old', name: 'old', type:'socks', server:'invalid.example', port:80 }] });
+    assert.equal(BackupValidator.detectFormat(raw).format, 'unknown');
+    assert.throws(() => WindowsBackupCodec.decode(raw), /版本/);
+    assert.throws(() => BackupService.parseRawContent(raw), /版本/);
+    assert.equal(BackupService.quickImport(raw).state, 'error');
+  }
+  assert.deepEqual(db.getNodes(), before);
 });
 
-test('AndroidParcel: string UTF-16LE with null terminator and padding', () => {
-  const p = new AndroidParcel();
-  p.writeString('BlueWing Windows');
-  p.writeString('中文测试节点');
-  p.writeString('');
-  p.writeString(null);
-
-  p.setDataPosition(0);
-  assert.strictEqual(p.readString(), 'BlueWing Windows');
-  assert.strictEqual(p.readString(), '中文测试节点');
-  assert.strictEqual(p.readString(), '');
-  assert.strictEqual(p.readString(), null);
+test('current Android and desktop transfer files import just nodes and subscriptions', () => {
+  const nodes = [{ id: 'n', type:'vless', name:'办公', server:'proxy.example', port:443, groupId:'sub', tls:true, transport:'tcp' }];
+  const subscriptions = [{id:'sub',name:'示例',url:'https://example.com/sub'}];
+  const content = JSON.stringify({format:'bluewing-profiles-v1', nodes, subscriptions,
+    corporateVpn: [{id:'private'}], settings: {allowLan:true}, routing: {rules:[{id:'unsafe'}]}});
+  assert.deepEqual(BackupService.parseRawContent(content), {format:'bluewing_profiles', nodes, subscriptions});
+  assert.equal(BackupValidator.detectFormat(Buffer.from(content)).format, 'bluewing_profiles');
 });
 
-test('AndroidParcel: Base64 URL-safe encoding', () => {
-  const p = new AndroidParcel();
-  p.writeInt(42);
-  p.writeString('test-url-safe');
-  const b64 = p.toBase64UrlSafe();
-  assert.ok(!b64.includes('+'));
-  assert.ok(!b64.includes('/'));
-  assert.ok(!b64.includes('='));
-
-  const p2 = AndroidParcel.fromBase64UrlSafe(b64);
-  assert.strictEqual(p2.readInt(), 42);
-  assert.strictEqual(p2.readString(), 'test-url-safe');
-});
-
-test('KryoBuffer: VarInt and VarIntFlag encoding', () => {
-  const k = new KryoBuffer();
-  k.writeVarInt(0, true);
-  k.writeVarInt(63, true);
-  k.writeVarInt(127, true);
-  k.writeVarInt(16384, true);
-
-  k.setPosition(0);
-  assert.strictEqual(k.readVarInt(true), 0);
-  assert.strictEqual(k.readVarInt(true), 63);
-  assert.strictEqual(k.readVarInt(true), 127);
-  assert.strictEqual(k.readVarInt(true), 16384);
-});
-
-test('KryoBuffer: String encoding (null, empty, ASCII, UTF-8)', () => {
-  const k = new KryoBuffer();
-  k.writeString(null);
-  k.writeString('');
-  k.writeString('short_ascii');
-  k.writeString('长文本包含中文与特殊字符 🚀 @#¥%……&*（）');
-
-  k.setPosition(0);
-  assert.strictEqual(k.readString(), null);
-  assert.strictEqual(k.readString(), '');
-  assert.strictEqual(k.readString(), 'short_ascii');
-  assert.strictEqual(k.readString(), '长文本包含中文与特殊字符 🚀 @#¥%……&*（）');
-});
-
-test('Cross-platform roundtrip: Windows -> Android Backup -> Windows Restore', () => {
-  const testNodes: ProxyNode[] = [
-    {
-      id: 'node-hk-01',
-      name: '香港 VLESS 专线 01',
-      type: 'vless',
-      server: 'hk01.example.com',
-      port: 443,
-      groupId: 'sub-01',
-      uuid: 'a1b2c3d4-e5f6-7a8b-9c0d-1e2f3a4b5c6d',
-      tls: true,
-      sni: 'hk01.example.com',
-      reality: true,
-      publicKey: 'test-pubkey',
-      shortId: 'abcd',
-      ping: 45,
-      trafficUp: 1024,
-      trafficDown: 2048,
-    },
-    {
-      id: 'node-us-02',
-      name: '美国 Trojan 高速',
-      type: 'trojan',
-      server: 'us02.example.com',
-      port: 8443,
-      groupId: 'sub-01',
-      password: 'mypassword',
-      tls: true,
-      sni: 'us02.example.com',
-      ping: 150,
-    },
-  ];
-
-  const testSubs: Subscription[] = [
-    {
-      id: 'sub-01',
-      name: '主力机场订阅',
-      url: 'https://example.com/api/v1/client/subscribe?token=abc',
-      nodeCount: 2,
-      lastUpdate: 1700000000000,
-      autoUpdate: true,
-      updateIntervalHours: 12,
-      status: 'idle',
-    },
-  ];
-
-  const testRules: RouteRule[] = [
-    {
-      id: 'rule-01',
-      name: '国内直连',
-      enabled: true,
-      domains: ['geosite:cn'],
-      ip: ['geoip:cn', 'geoip:private'],
-      outbound: 'direct',
-    },
-    {
-      id: 'rule-02',
-      name: '拦截广告',
-      enabled: true,
-      domains: ['geosite:category-ads-all'],
-      outbound: 'block',
-    },
-  ];
-
-  const testSettings: AppSettings = {
-    theme: 'dark',
-    language: 'zh-CN',
-    startOnBoot: false,
-    startMinimized: false,
-    autoConnectOnLaunch: false,
-    closeToTray: true,
-    mixedPort: 7890,
-    allowLan: true,
-    inboundAuth: false,
-    systemProxyEnabled: true,
-    systemProxyBypassLan: true,
-    tunEnabled: true,
-    tunMtu: 9000,
-    tunStack: 'native',
-    tunAutoRoute: true,
-    tunStrictRoute: false,
-    tunDnsHijack: true,
-    tunIPv6: false,
-    routingMode: 'rule',
-    logLevel: 'info',
-    clashApiEnabled: true,
-    clashApiPort: 9090,
-    testUrl: 'http://cp.cloudflare.com/generate_204',
-    testTimeoutMs: 5000,
-    testConcurrent: 8,
-    webdav: {
-      serverUrl: 'https://dav.example.com',
-      username: 'user',
-      password: 'pass',
-      remotePath: 'BlueWingConnect',
-      autoSync: false,
-    },
-  };
-
-  // 1. Encode into Android backup JSON
-  const mapper = new BackupIdMapper();
-  const androidJsonStr = AndroidBackupEncoder.encode(testNodes, testSubs, testRules, testSettings, {
-    profiles: true,
-    rules: true,
-    settings: true,
-  }, mapper);
-
-  assert.ok(androidJsonStr);
-  const parsedJson = JSON.parse(androidJsonStr);
-  assert.strictEqual(parsedJson.version, 1);
-  assert.ok(Array.isArray(parsedJson.profiles) && parsedJson.profiles.length === 2);
-  assert.ok(Array.isArray(parsedJson.proxies) && parsedJson.proxies.length === 2);
-  assert.ok(Array.isArray(parsedJson.groups) && parsedJson.groups.length === 1);
-  assert.ok(Array.isArray(parsedJson.rules) && parsedJson.rules.length === 2);
-  assert.ok(Array.isArray(parsedJson.settings) && parsedJson.settings.length > 0);
-
-  // 2. Decode using AndroidBackupDecoder
-  const decoded = AndroidBackupDecoder.decode(androidJsonStr, mapper);
-
-  assert.strictEqual(decoded.nodes.length, 2);
-  assert.strictEqual(decoded.subscriptions.length, 1);
-  assert.strictEqual(decoded.rules.length, 2);
-  assert.strictEqual(decoded.settings.mixedPort, 7890);
-  assert.strictEqual(decoded.settings.theme, 'dark');
-  assert.strictEqual(decoded.settings.allowLan, true);
-
-  // Verify node details preserved
-  const hkNode = decoded.nodes.find((n) => n.name === '香港 VLESS 专线 01');
-  assert.ok(hkNode);
-  assert.strictEqual(hkNode.server, 'hk01.example.com');
-  assert.strictEqual(hkNode.port, 443);
-  assert.strictEqual(hkNode.type, 'vless');
-
-  // Verify subscription details preserved
-  const sub = decoded.subscriptions[0];
-  assert.strictEqual(sub.name, '主力机场订阅');
-  assert.strictEqual(sub.url, 'https://example.com/api/v1/client/subscribe?token=abc');
-  assert.strictEqual(sub.autoUpdate, true);
-
-  // Verify rule details preserved
-  const cnRule = decoded.rules.find((r) => r.name === '国内直连');
-  assert.ok(cnRule);
-  assert.strictEqual(cnRule.outbound, 'direct');
-  assert.deepStrictEqual(cnRule.domains, ['geosite:cn']);
-});
-
-test('Format Detection: Windows, Android, SingBox', () => {
-  const winBackup = JSON.stringify({ schema_version: 2, nodes: [] });
-  assert.strictEqual(BackupValidator.detectFormat(winBackup).format, 'bluewing_windows');
-
-  const androidBackup = JSON.stringify({ version: 1, profiles: ['abcd'], groups: ['efgh'] });
-  assert.strictEqual(BackupValidator.detectFormat(androidBackup).format, 'bluewing_android');
-
-  const singboxBackup = JSON.stringify({ outbounds: [{ type: 'vless', server: '1.2.3.4' }] });
-  assert.strictEqual(BackupValidator.detectFormat(singboxBackup).format, 'singbox_config');
+test('a device-local Android file or an invalid transfer is never treated as a desktop backup', () => {
+  for (const data of [
+    {format:'bluewing-android-v1',content:'fixture'}, {format:'bluewing-profiles-v1',nodes:'not-an-array'},
+    {format:'bluewing-profiles-v1',nodes:[],subscriptions:[]}, {version:1,profiles:['abcd'],groups:['efgh']},
+    {schema_version:3,nodes:'wrong-type'}, {schema_version:3},
+  ]) assert.throws(() => BackupService.parseRawContent(JSON.stringify(data)));
 });
 
 test('Partial category export and unselected category protection', () => {
@@ -273,15 +70,15 @@ test('Partial category export and unselected category protection', () => {
   const testSettings: AppSettings = Database.getInstance().getSettings();
 
   // Export only rules
-  const rulesOnlyJson = AndroidBackupEncoder.encode(testNodes, [], testRules, testSettings, {
+  const rulesOnlyJson = WindowsBackupCodec.encode(testNodes, [], testRules, [], Database.getInstance().getDns(), testSettings, {
     profiles: false,
     rules: true,
     settings: false,
   });
   const parsed = JSON.parse(rulesOnlyJson);
-  assert.strictEqual(parsed.profiles, undefined);
-  assert.strictEqual(parsed.groups, undefined);
-  assert.ok(parsed.rules && parsed.rules.length === 1);
+  assert.strictEqual(parsed.nodes, undefined);
+  assert.strictEqual(parsed.subscriptions, undefined);
+  assert.ok(parsed.routing.rules.length === 1);
   assert.strictEqual(parsed.settings, undefined);
 });
 
@@ -311,20 +108,6 @@ test('Dry run preview computes adds, updates, and unparseable counts correctly',
   assert.strictEqual(preview.counts.nodes.update, 1);
   assert.strictEqual(preview.counts.nodes.add, 1);
   assert.strictEqual(preview.counts.unparseable, 1);
-});
-
-test('Corrupted Base64 tolerance: increments unparseable without crashing', () => {
-  const corruptedBackup = JSON.stringify({
-    version: 1,
-    profiles: ['!!invalid-base64-not-a-parcel!!', 'short'],
-    groups: ['another-corrupted-group-string'],
-    rules: [],
-  });
-
-  const decoded = AndroidBackupDecoder.decode(corruptedBackup);
-  assert.ok(decoded.unparseableCount >= 2);
-  assert.strictEqual(decoded.nodes.length, 0);
-  assert.ok(decoded.warnings.length >= 2);
 });
 
 test('Anti-wipe protection: prevents emptying existing nodes on empty import', () => {
@@ -433,17 +216,12 @@ test('Multi-protocol support: Shadowsocks, WireGuard, Hysteria2', () => {
     },
   ];
 
-  const mapper = new BackupIdMapper();
-  const encoded = AndroidBackupEncoder.encode(nodes, [], [], Database.getInstance().getSettings(), {
-    profiles: true,
-    rules: false,
-    settings: false,
-  }, mapper);
-
-  const decoded = AndroidBackupDecoder.decode(encoded, mapper);
-  assert.strictEqual(decoded.nodes.length, 3);
-  assert.ok(decoded.nodes.some((n) => n.type === 'shadowsocks'));
-  assert.ok(decoded.nodes.some((n) => n.type === 'hysteria2'));
-  assert.ok(decoded.nodes.some((n) => n.type === 'wireguard'));
+  const db = Database.getInstance();
+  const encoded = WindowsBackupCodec.encode(nodes, [], [], [], db.getDns(), db.getSettings(), {
+    profiles: true, rules: false, settings: false,
+  }, undefined, { local: true });
+  const decoded = BackupService.parseRawContent(encoded);
+  assert.deepEqual(decoded.nodes, nodes);
+  assert.equal(decoded.settings?.webdav, undefined);
 });
 

@@ -11,13 +11,15 @@ import {
   validateResources,
 } from '../main/vpn/ProfileRepository';
 import { CorporatePolicy, sourceRules } from '../main/vpn/CorporatePolicy';
+import { credentialKey, profileIdentity } from '../main/vpn/ProfileIdentity';
 import { CredentialVault } from '../main/vpn/CredentialVault';
 import {
   FrameDecoder,
   childEnvironment,
   VpnCoreProcess,
 } from '../main/vpn/VpnCoreProcess';
-import { CorporateVpnSession as CorporateVpnManager } from '../main/vpn/CorporateVpnSession';
+import { CorporateVpnManager } from '../main/vpn/CorporateVpnManager';
+import { CorporateVpnSession } from '../main/vpn/CorporateVpnSession';
 import { applyCorporateConfig } from '../main/vpn/CorporateConfig';
 import { VpnProfile } from '../types/corporateVpn';
 import { ImportJournal } from '../main/db/backup/ImportJournal';
@@ -64,7 +66,7 @@ test('damaged resource caches are isolated independently and healthy company gua
   const p = repo.save(sample());
   const folder = path.join(dir, 'vpn-runtime'); fs.mkdirSync(folder, { recursive: true });
   const protectedTarget = { domains: ['retained.corp.example'], cidrs: ['10.66.0.0/16'] };
-  fs.writeFileSync(path.join(folder, 'known-targets.json'), '\uFEFF' + JSON.stringify({ [p.id]: [protectedTarget] }));
+  fs.writeFileSync(path.join(folder, 'known-targets.json'), '\uFEFF' + JSON.stringify({ [p.id]: { identity: profileIdentity(p), value: [protectedTarget] } }));
   fs.writeFileSync(path.join(folder, 'resources.json'), '{');
   const policy = new CorporatePolicy(dir);
   assert.equal(policy.cacheWarnings.length, 1);
@@ -82,13 +84,36 @@ test('one invalid cache entry does not discard another company resources or brea
   const folder = path.join(dir, 'vpn-runtime'); fs.mkdirSync(folder, { recursive: true });
   const valid = { targets: [{ domains: ['kept.corp.example'], cidrs: ['10.22.0.0/16'] }], hosts: {}, dnsServers: ['10.22.0.53'] };
   fs.writeFileSync(path.join(folder, 'known-targets.json'), '[]');
-  fs.writeFileSync(path.join(folder, 'resources.json'), JSON.stringify({ [p.id]: valid, broken: { targets: [{}] } }));
+  fs.writeFileSync(path.join(folder, 'resources.json'), JSON.stringify({ [p.id]: { identity: profileIdentity(p), value: valid }, broken: { identity: profileIdentity(p), value: { targets: [{}] } } }));
   const policy = new CorporatePolicy(dir);
   assert.equal(policy.cacheWarnings.length, 1, 'Recovery notices should be deduplicated');
   assert.deepEqual(policy.getResources(p.id)?.dnsServers, ['10.22.0.53']);
   policy.prepare(repo.list());
   assert.equal(policy.runtime().profiles.length, 1);
   assert.equal(policy.getResources('broken'), undefined);
+});
+
+test('only identity-bound resources and guards can apply to a company profile', t => {
+  for (const unbound of [true, false]) {
+    const dir = temp(t), repo = new ProfileRepository(dir), profile = repo.save(sample());
+    const folder = path.join(dir, 'vpn-runtime');
+    fs.mkdirSync(folder, { recursive: true });
+    const target = { domains: ['unrelated.corp.example'], cidrs: ['10.99.0.0/16'] };
+    const identity = profileIdentity({ ...profile, username: 'other-tenant' });
+    for (const [name, value] of Object.entries({
+      'resources.json': { targets: [target], hosts: {}, dnsServers: ['10.99.0.1'] },
+      'known-targets.json': [target],
+    })) {
+      fs.writeFileSync(path.join(folder, name), JSON.stringify({ [profile.id]: unbound ? value : { identity, value } }));
+    }
+    const policy = new CorporatePolicy(dir);
+    policy.prepare(repo.list());
+    policy.begin(profile.id, repo.list());
+    assert.equal(policy.getResources(profile.id), undefined);
+    const runtime = policy.runtime().profiles[0];
+    for (const file of [runtime.guardPath, runtime.routePath, runtime.dnsPath])
+      assert.doesNotMatch(fs.readFileSync(file, 'utf8'), /unrelated\.corp|10\.99\./);
+  }
 });
 
 test('Automatic private discovery defaults on, preserves opt-out and never accepts public scope', t => {
@@ -157,7 +182,7 @@ test('SoftEther validates HUB/auth and strips secrets and the legacy broad VPN o
     assert.equal('routeChina' in validateProfile({ ...sample(), protocol, routeChina: true }), false);
 });
 
-test('Upgrading old profiles revokes a watched domestic VPN outlet without broadening company guards', (t) => {
+test('company routing neither watches nor rewrites obsolete rule files', (t) => {
   const repo = new ProfileRepository(temp(t));
   const a = repo.save({ ...sample(), routeChina: true });
   const legacy = path.join(repo.dir, 'vpn-runtime', a.id, 'china-active.json');
@@ -165,9 +190,9 @@ test('Upgrading old profiles revokes a watched domestic VPN outlet without broad
   fs.writeFileSync(legacy, JSON.stringify({ version: 3, rules: [{ ip_cidr: ['0.0.0.0/0'] }] }));
   const policy = new CorporatePolicy(repo.dir);
   policy.prepare(repo.list());
-  assert.deepEqual(JSON.parse(fs.readFileSync(legacy, 'utf8')).rules, []);
   policy.setProbe(a.id, 'test', repo.list());
-  assert.deepEqual(JSON.parse(fs.readFileSync(legacy, 'utf8')).rules, []);
+  assert.doesNotMatch(JSON.stringify(policy.runtime()), /china-active/);
+  assert.equal(JSON.parse(fs.readFileSync(legacy, 'utf8')).rules.length, 1);
   assert.ok(!fs.readFileSync(policy.runtime().profiles[0].guardPath, 'utf8').includes('0.0.0.0/0'));
 });
 
@@ -467,14 +492,15 @@ test('VPN vault refuses plaintext/base64 fallback and distinguishes decryption f
     },
   };
   const encrypted = new CredentialVault(dir, provider);
-  encrypted.set('p:password:key', 'demo-secret');
-  assert.equal(encrypted.get('p:password:key'), 'demo-secret');
+  const key = credentialKey(validateProfile(sample()), 'password');
+  encrypted.set(key, 'demo-secret');
+  assert.equal(encrypted.get(key), 'demo-secret');
   assert.throws(
-    () => new CredentialVault(dir, unavailable).get('p:password:key'),
+    () => new CredentialVault(dir, unavailable).get(key),
     /CREDENTIAL_STORE_LOCKED/,
   );
-  encrypted.remove('p:');
-  assert.equal(encrypted.get('p:password:key'), undefined);
+  encrypted.remove(key);
+  assert.equal(encrypted.get(key), undefined);
   assert.equal(
     new CredentialVault(dir, {
       ...provider,
@@ -731,7 +757,7 @@ test('VPN attempts isolate guards, retain them on an unexpected drop and release
   const manager = new CorporateVpnManager(repo, policy, new CredentialVault(dir, unavailable), core as unknown as VpnCoreProcess,
     { running: () => true, pid: () => 7, settings: () => ({ mixedPort: 12345 }) }, []);
   t.after(() => manager.dispose());
-  t.mock.method(manager as any, 'verifyPolicy', async () => {});
+  t.mock.method(CorporateVpnSession.prototype as any, 'verifyPolicy', async () => {});
   manager.publicCoreStarted(await manager.prepareRuntime());
   await manager.connect(p.id, 'fixture-password');
   assert.equal(manager.snapshot().state.trafficProtected, true);
@@ -756,7 +782,7 @@ test('Discovery observations require the active generation and a cache error nev
     { running: () => true, pid: () => 7, settings: () => ({ mixedPort: 12345 }) });
   t.after(() => manager.dispose());
   // The end-to-end probe is covered by the real-core integration test.
-  t.mock.method(manager as any, 'verifyPolicy', async () => {});
+  t.mock.method(CorporateVpnSession.prototype as any, 'verifyPolicy', async () => {});
   manager.publicCoreStarted(await manager.prepareRuntime());
   await manager.connect(p.id, 'fixture-password');
   const generation = manager.snapshot().state.generation;
@@ -983,14 +1009,17 @@ test('Port collisions preserve leases on reconnect and reassign only on explicit
     repo = new ProfileRepository(dir),
     p = repo.save(sample()),
     core = new FakeCore();
+  const unaffected = repo.save({ ...sample(), id: 'second', name: 'Other' });
+  assert.throws(() => repo.reassignPorts('absent'), /不存在/);
   let conflicts = 2;
   core.request = async (type: string, data: any) => {
+    if (type === 'configure') assert.deepEqual(data.endpoints.map((e: any) => e.profile.id), [p.id]);
     if (type === 'configure' && conflicts-- > 0)
       throw new Error('LOCAL_PORT_IN_USE');
     core.send(type, data);
     return { v: 1, type: 'endpointsReady', generation: 0 };
   };
-  const manager = new CorporateVpnManager(
+  const session = new CorporateVpnSession(
     repo,
     new CorporatePolicy(dir),
     new CredentialVault(dir, unavailable),
@@ -1000,13 +1029,17 @@ test('Port collisions preserve leases on reconnect and reassign only on explicit
       pid: () => 1,
       settings: () => ({ mixedPort: 12345 }),
     },
+    [],
+    p.id,
   );
-  t.after(() => manager.dispose());
-  await assert.rejects(manager.prepareRuntime(), /LOCAL_PORT_IN_USE/);
+  t.after(() => session.dispose());
+  await assert.rejects(session.prepareRuntime(), /LOCAL_PORT_IN_USE/);
   assert.equal(repo.get(p.id).socksPort, p.socksPort);
-  const runtime = await manager.prepareRuntime(true);
+  const runtime = await session.prepareRuntime(true);
   assert.notEqual(repo.get(p.id).socksPort, p.socksPort);
-  assert.equal(runtime.profiles[0].profile.socksPort, repo.get(p.id).socksPort);
+  assert.equal(runtime.profiles.find(r => r.profile.id === p.id)?.profile.socksPort, repo.get(p.id).socksPort);
+  assert.deepEqual(repo.get(unaffected.id), unaffected);
+  assert.deepEqual(new ProfileRepository(dir).get(unaffected.id), JSON.parse(JSON.stringify(unaffected)));
 });
 
 test('Cancel during certificate inspection neither binds trust nor sends a late password', async (t) => {
@@ -1266,9 +1299,9 @@ test('Manager waits for user challenge, rejects stale/duplicate answers and neve
     },
   });
   assert.equal(manager.snapshot().state.state, 'waiting_user');
-  manager.respond('otp-1', generation, '123456');
+  manager.respond('otp-1', generation, '123456', p.id);
   assert.throws(
-    () => manager.respond('otp-1', generation, '123456'),
+    () => manager.respond('otp-1', generation, '123456', p.id),
     /EXPIRED/,
   );
   await manager.disconnect();
@@ -1306,11 +1339,11 @@ test('Cancelling authentication gives the next challenge a fresh deadline and ig
   core.emit('event', { v: 1, type: 'error', profileId: p.id, generation: oldGeneration, code: 'AUTH_CHALLENGE_EXPIRED' });
   assert.equal(manager.snapshot().state.state, 'waiting_user');
   assert.equal(manager.snapshot().state.challenge?.expiresAt, expiresAt);
-  assert.throws(() => manager.respond('old', oldGeneration, '123456'), /EXPIRED/);
+  assert.throws(() => manager.respond('old', oldGeneration, '123456', p.id), /EXPIRED/);
   challenge(generation, 'fresh', Date.now() + 120000);
   assert.equal(manager.snapshot().state.challenge?.expiresAt, expiresAt, 'reopening/replaying the same challenge must not extend its deadline');
   t.mock.timers.tick(108999);
-  manager.respond('fresh', generation, '123456');
+  manager.respond('fresh', generation, '123456', p.id);
   challenge(generation, 'second-step', Date.now() + 60000);
   t.mock.timers.tick(1);
   assert.equal(manager.snapshot().state.state, 'waiting_user', 'previous challenge timer cannot expire a subsequent step');
@@ -1318,7 +1351,7 @@ test('Cancelling authentication gives the next challenge a fresh deadline and ig
   t.mock.timers.tick(59999);
   assert.equal(manager.snapshot().state.error, 'AUTH_CHALLENGE_EXPIRED');
   assert.equal(core.commands.filter(c => c.type === 'disconnect').length, disconnects + 1);
-  assert.throws(() => manager.respond('second-step', generation, '123456'), /EXPIRED/);
+  assert.throws(() => manager.respond('second-step', generation, '123456', p.id), /EXPIRED/);
 });
 
 test('VPN backup excludes remember flags, changes conflicting IDs and preserves local port ownership', (t) => {
@@ -1539,8 +1572,8 @@ test('VPN diagnostics correlate the active generation and preserve original trus
   emit('diagnostic', { responseBody: 'stale-content' }, generation - 1);
   emit('diagnostic', { responseBody: 'original-cookie-123' });
   emit('challenge', { id: 'otp', kind: 'otp', title: 'code', expiresAt: Date.now() + 30000 });
-  manager.respond('otp', generation, '654321');
-  assert.throws(() => manager.respond('otp', generation, 'stale-otp'), /EXPIRED/);
+  manager.respond('otp', generation, '654321', p.id);
+  assert.throws(() => manager.respond('otp', generation, 'stale-otp', p.id), /EXPIRED/);
   const detail = { stage: 'authCheck', serverCode: '75500503', message: 'authCheck failed with code 75500503: client is not installed' };
   emit('error', detail, generation, 'ATRUST_TRUSTED_ENDPOINT_REQUIRED');
   assert.deepEqual(manager.snapshot().state.errorDetail, detail);
@@ -1562,7 +1595,7 @@ test('Connecting prepares newly saved VPN routing once and leaves the public out
       applications++; assert.equal(isCurrent(), true);
       assert.equal(manager.snapshot().state.preparingRouting, true);
       assert.ok(!core.commands.some(c => c.type === 'connect'));
-      manager.publicCoreStarted(await manager.prepareRuntime(true));
+      manager.publicCoreStarted(await manager.prepareRuntime());
       return true;
     },
   });
@@ -1604,7 +1637,7 @@ test('Cold start prepares routing without a proxy node and refuses login when pr
     manager = new CorporateVpnManager(repo, new CorporatePolicy(dir), new CredentialVault(dir, unavailable), core as unknown as VpnCoreProcess, {
       running: () => running, pid: () => running ? 7 : undefined, settings: () => ({ mixedPort: 12345 }),
       applyRouting: async () => {
-        if (success) { running = true; manager.publicCoreStarted(await manager.prepareRuntime(true)); }
+        if (success) { running = true; manager.publicCoreStarted(await manager.prepareRuntime()); }
         else manager.publicCoreStopped();
         return success;
       },

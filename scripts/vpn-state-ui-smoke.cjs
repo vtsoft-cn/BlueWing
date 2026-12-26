@@ -52,11 +52,25 @@ ipcMain.handle('vpn:snapshot', () => {
 let savedEngines = [];
 ipcMain.handle('evpn:getProfiles', () => savedEngines);
 ipcMain.handle('evpn:deleteProfile', (_,id) => {
-  assert.equal(id, 'retired');
+  assert.equal(id, 'wg-fixture');
   savedEngines = savedEngines.filter(p=>p.id!==id);
   return true;
 });
-ipcMain.handle('evpn:getState', () => null);
+let wireGuardState = null;
+ipcMain.handle('evpn:getState', () => wireGuardState);
+ipcMain.handle('evpn:connect', (event, id) => {
+  assert.equal(id, 'wg-fixture');
+  wireGuardState = { profileId: id, profileName: 'WireGuardFixture', state: 'enabled', since: Date.now(), routes:['10.12.0.0/16'], dnsServers:[] };
+  event.sender.send('evpn:state', wireGuardState);
+  return true;
+});
+ipcMain.handle('evpn:disconnect', (event, id, since) => {
+  assert.equal(id, wireGuardState.profileId);
+  assert.equal(since, wireGuardState.since);
+  wireGuardState = {...wireGuardState, state:'disconnected'};
+  event.sender.send('evpn:state', wireGuardState);
+  return true;
+});
 ipcMain.handle('vpn:savePassword', () => {});
 ipcMain.handle('vpn:connect', () => {
   connectCalls++;
@@ -142,16 +156,24 @@ app.whenReady().then(async () => {
   change({state:'failed',error:'PUBLIC_CORE_CHANGED',trafficProtected:true});
   await wait('document.querySelector(".vpn-access")?.innerText.includes("已知公司资源仍保持保护")');
   assert.equal(await js(hasButton('连接 VPN')), true);
-  // Upgrades preserve retired profiles without allowing the executable to start.
-  for (const fields of [{type:'openvpn'}, {type:'ikev2'}, {type:'anyconnect'}, {type:'softether',softetherMode:'sstp'}]) {
-    savedEngines = [{...fields,id:'retired',name:'LegacyFixture',server:'vpn.example.com',createdAt:1}];
+  // WireGuard uses its own endpoint state and must not change corporate sessions.
+  {
+    savedEngines = [{type:'wireguard',id:'wg-fixture',name:'WireGuardFixture',server:'vpn.example.com',createdAt:1}];
     window.webContents.send('evpn:profiles',savedEngines);
-    const entry = 'document.querySelector("[aria-label=\\"删除VPN 接入 LegacyFixture\\"]")';
+    const entry = 'document.querySelector("[aria-label=\\"删除VPN 接入 WireGuardFixture\\"]")';
     await wait('!!'+entry);
     await js(entry+'.parentElement.click()');
-    await wait('document.body.innerText.includes("此接入方式已停用")');
-    assert.equal(await js(hasButton('连接 VPN')),false);
-    assert.equal(await js('document.querySelector("[aria-label=编辑接入配置]").disabled'),true);
+    await wait('document.querySelector(".vpn-connection-title h3")?.textContent==="WireGuardFixture"');
+    assert.equal(await js(hasButton('连接 VPN')),true);
+    assert.equal(await js('document.querySelector("[aria-label=编辑接入配置]").disabled'),false);
+    await js('Array.from(document.querySelectorAll("button")).find(b=>b.textContent.trim()==="连接 VPN").click()');
+    await wait('document.body.innerText.includes("已启用")');
+    assert.equal(wireGuardState.state, 'enabled');
+    await js('Array.from(document.querySelectorAll("button")).find(b=>b.textContent.trim()==="断开连接").click()');
+    await wait('!!document.querySelector("[role=alertdialog]")');
+    await js('Array.from(document.querySelectorAll("[role=alertdialog] button")).find(b=>b.textContent.trim()==="确认断开").click()');
+    await wait('!document.querySelector("[role=alertdialog]") && ' + hasButton('连接 VPN'));
+    assert.equal(wireGuardState.state, 'disconnected');
     await js(entry+'.click()');
     await wait('!!document.querySelector("[role=alertdialog]")');
     await js('Array.from(document.querySelectorAll("[role=alertdialog] button")).find(b=>b.textContent.trim()==="确定").click()');

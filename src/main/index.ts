@@ -9,7 +9,7 @@ import { pathToFileURL } from 'url';
 import fs from 'fs';
 import dns from 'dns';
 import { spawn } from 'child_process';
-import { Database } from './db/Database';
+import { Database, UnsupportedDatabaseVersion } from './db/Database';
 import { applyPendingPairing } from './db/ProtocolPairing';
 import { resolveDataDir } from './system/DataDirResolver';
 import { launchDataDir } from './system/LaunchDataDir';
@@ -36,14 +36,13 @@ import { refreshedNodes, subscriptionUrl } from './net/Profiles';
 import { SubscriptionFetcher } from './net/SubscriptionFetcher';
 import { UniversalSubscriptionParser } from './net/UniversalSubscriptionParser';
 import { TrayManager } from './tray/TrayManager';
-import { TrafficStats, Subscription, VpnProfile as EngineVpnProfile, VpnRuntimeInfo } from '../types';
+import { TrafficStats, Subscription, WireGuardProfile, WireGuardRuntime } from '../types';
 import { failureCode } from './log/Operation';
 import { redactLogMessage } from './security/DiagnosticRedaction';
 import { LogManager } from './log/LogManager';
 import { existingCorporateVpn, getCorporateVpn, setVpnRoutingInitializer } from './vpn/VpnService';
 import { applyCorporateConfig } from './vpn/CorporateConfig';
 import { VpnEngineManager } from './system/vpn/VpnEngineManager';
-import { isRetiredVpnProfile } from '../utils/vpnProfiles';
 
 const coreConnectionIntent = new ConnectionIntent();
 let mainWindow: BrowserWindow | null = null;
@@ -55,9 +54,7 @@ let trafficTimer: NodeJS.Timeout | null = null;
 let trafficSampler: TrafficSampler | undefined;
 let corporateEventsBound = false;
 
-// 数据目录:便携优先(exe 同级 data/),不可写回退 %APPDATA%;含前向迁移与搁浅迁移规则
-// (详见 system/DataDirResolver.ts)。必须在 app ready 之前设置:Chromium 配置
-// (缓存/Cookie)、Database、LogManager、SystemProxy 全部跟随此目录。
+// 在 app ready 之前为 Chromium 和各服务选定同一数据目录。
 const exeDir = path.dirname(process.execPath || '');
 const portableDataDir = path.join(exeDir, 'data');
 const fallbackDataDir = path.join(
@@ -65,7 +62,9 @@ const fallbackDataDir = path.join(
   'BlueWingConnect'
 );
 const explicitDataDir=launchDataDir(process.argv,process.env.BLUEWING_DATA_DIR);
-const appDataDir=explicitDataDir?path.resolve(explicitDataDir):resolveDataDir(portableDataDir, fallbackDataDir, undefined, isRunningAsAdmin()).dir;
+const appDataDir = explicitDataDir
+  ? path.resolve(explicitDataDir)
+  : resolveDataDir(portableDataDir, fallbackDataDir, isRunningAsAdmin());
 process.env.BLUEWING_DATA_DIR = appDataDir;
 
 // 启动黑匣子:早于一切子系统(LogManager 尚未就绪)用裸 fs 记面包屑,
@@ -136,9 +135,8 @@ const lockSettled = (async (): Promise<boolean> => {
 })();
 
 /**
- * 检测其他安装路径的青翼连接实例(如尚未卸载的旧版本)。
- * requestSingleInstanceLock 只能约束实现了锁的实例——旧版本没有锁代码,检测不到,
- * 双开会互相覆盖系统代理注册表/抢占核心端口。发现异路径实例时弹窗提示并退出。
+ * 不同安装目录可以使用独立的 Electron 用户目录和实例锁。
+ * 阻止两个实例同时修改系统代理或占用同一个核心端口。
  */
 async function warnAndExitIfForeignInstance(): Promise<void> {
   if (process.platform !== 'win32') return;
@@ -432,7 +430,9 @@ app.whenReady().then(async () => {
   }
 }).catch(error => {
   bootLog('initialization failed: ' + String(error));
-  dialog.showErrorBox('BlueWing 启动未完成', '初始化未能完成，原始配置已保留。请从启动日志查看原因。');
+  dialog.showErrorBox('BlueWing 启动未完成', error instanceof UnsupportedDatabaseVersion
+    ? error.message + '\n' + path.join(appDataDir, 'bluewing.json')
+    : '初始化未能完成，原始配置已保留。请从启动日志查看原因。');
   app.quit();
 });
 
@@ -662,7 +662,7 @@ async function handleCoreStart(options?: { userInitiated?: boolean; shouldContin
       ' · 系统代理 ' + !!settings.systemProxyEnabled + ' · 本地端口 ' + settings.mixedPort);
     if ((settings.routingMode !== 'direct' && (nodes.find(n => n.id === activeNodeId) || nodes[0])?.credentialsUnavailable) || db.credentialStatus().lockedSettings.includes('inboundPass')) {
       LogManager.getInstance().addLog('warn', '所选节点或代理认证凭据暂时不可读取，原配置已保留。请重新填写密码或添加节点。', 'app');
-      trace.step('凭据暂不可用 · CREDENTIAL_REENTRY_REQUIRED', 'warn');
+      trace.step('凭据暂不可用', 'warn');
       return false;
     }
 
@@ -712,7 +712,7 @@ async function handleCoreStart(options?: { userInitiated?: boolean; shouldContin
     }
 
     trace.step('准备企业接入资源');
-    const corporateRuntime = await getCorporateVpn().prepareRuntime(true);
+    const corporateRuntime = await getCorporateVpn().prepareRuntime();
     if (!isCurrent()) { trace.step('操作已取消或被后续请求取代'); return false; }
     trace.step('生成路由配置 · 企业接入 ' + corporateRuntime.profiles.length + ' · 路由 ' + db.getRules().length +
       ' · 应用规则 ' + db.getAppRules().length + ' · DNS ' + db.getDns().mode);
@@ -788,15 +788,14 @@ async function handleCoreStart(options?: { userInitiated?: boolean; shouldContin
 // -------------------------------------------------------------
 // VPN 接入(应用内直接登录第三方 VPN 账号)
 // -------------------------------------------------------------
-// VPN 状态变化:推送渲染层;网络事实(网卡/内网段/DNS)签名变化且核心在跑时,
-// 防抖重载配置注入/撤除 vpn-corp 数据面(非 userInitiated,不触碰代理开关)
+// 仅在 WireGuard 的启用状态或网络配置变化时重载分流。
 let vpnNetworkSignature = '';
 let vpnReloadTimer: NodeJS.Timeout | null = null;
-VpnEngineManager.getInstance().on('state', (info: VpnRuntimeInfo) => {
+VpnEngineManager.getInstance().on('state', (info: WireGuardRuntime) => {
   mainWindow?.webContents.send('evpn:state', info);
   const sig =
-    ['connected', 'enabled'].includes(info.state)
-      ? [info.profileId, ...[...info.routes].sort(), ...info.dnsServers, ...info.domainSuffixes].join('|')
+    info.state === 'enabled'
+      ? [info.profileId, ...[...info.routes].sort(), ...info.dnsServers].join('|')
       : '';
   if (sig === vpnNetworkSignature) return;
   vpnNetworkSignature = sig;
@@ -821,10 +820,11 @@ function broadcastVpnProfilesChanged(): void {
 }
 
 ipcMain.handle('evpn:getProfiles', () => Database.getInstance().getVpnProfiles());
-ipcMain.handle('evpn:saveProfile', (_, profile: EngineVpnProfile) => {
+ipcMain.handle('evpn:saveProfile', (_, profile: WireGuardProfile) => {
   const db = Database.getInstance();
-  if (!profile || !profile.id || !profile.server || !profile.name || isRetiredVpnProfile(profile)) return false;
-  db.upsertVpnProfile(profile);
+  const active = VpnEngineManager.getInstance().getState();
+  if (active?.state === 'enabled' && active.profileId === profile?.id) return false;
+  if (!db.upsertVpnProfile(profile)) return false;
   broadcastVpnProfilesChanged();
   return true;
 });
@@ -841,7 +841,9 @@ ipcMain.handle('evpn:deleteProfile', async (_, id: string) => {
 ipcMain.handle('evpn:connect', (_, id: string) =>
   VpnEngineManager.getInstance().connect(id)
 );
-ipcMain.handle('evpn:disconnect', () => VpnEngineManager.getInstance().disconnect());
+ipcMain.handle('evpn:disconnect', (_, id: string, since: number) =>
+  VpnEngineManager.getInstance().disconnectIfCurrent(id, since)
+);
 ipcMain.handle('evpn:getState', () => VpnEngineManager.getInstance().getState());
 ipcMain.handle('system:openPath', (_, p: string) => {
   if (typeof p !== 'string' || !p) return false;
@@ -865,7 +867,7 @@ for (const [name, handler] of Object.entries({
   disconnect: (id?: string) => getCorporateVpn().disconnect(id),
   discover: (id: string) => getCorporateVpn().discover(id),
   certificate: (id: string) => getCorporateVpn().certificate(id),
-  respond: (id: string, generation: number, value: string, profileId?: string) => getCorporateVpn().respond(id, generation, value, profileId),
+  respond: (id: string, generation: number, value: string, profileId: string) => getCorporateVpn().respond(id, generation, value, profileId),
   clearCredentials: (id: string) => getCorporateVpn().clearCredentials(id),
   savePassword: (id: string, password: string, remember: boolean) => getCorporateVpn().savePassword(id, password, remember),
   listHttp: (id: string) => getCorporateVpn().listHttp(id),
@@ -875,6 +877,7 @@ for (const [name, handler] of Object.entries({
     if (error) throw new Error(error);
   },
   clearDiagnostics: (id: string) => getCorporateVpn().clearDiagnostics(id),
+  reprobe: (id: string, generation: number) => getCorporateVpn().reprobe(id, generation),
   clearDiscoveredTargets: (id: string) => getCorporateVpn().clearDiscoveredTargets(id),
   apply: () => handleCoreStart({ userInitiated: true }),
 })) {
@@ -1041,7 +1044,7 @@ function initializeCoreLifecycle(): void {
     if (quitState === 'running') mainWindow?.webContents.send('core:ruleHealth', health);
   });
 SingBoxManager.getInstance().setConfigEnricher(async config=>{
-  const runtime=await getCorporateVpn().prepareRuntime(true);
+  const runtime=await getCorporateVpn().prepareRuntime();
   SystemProxy.setCorporateRouting(runtime.profiles.length>0);
   applyCorporateConfig(config,runtime);
 });
@@ -1518,7 +1521,6 @@ ipcMain.handle('backup:saveFile', async (_, kind: 'transfer' | 'local') => {
   }
 });
 ipcMain.handle('backup:export', (_, categories, passphrase) => BackupService.exportWindowsBackup(categories, { passphrase }));
-ipcMain.handle('backup:exportAndroid', (_, categories) => BackupService.exportAndroidBackup(categories));
 ipcMain.handle('backup:previewImport', (_, content, categories, passphrase) => BackupService.previewImport(content, categories, passphrase));
 ipcMain.handle('backup:importWithTransaction', (_, content, categories, mode, passphrase) =>
   runBackupImport(() => BackupService.importWithTransaction(content, categories, mode, passphrase))

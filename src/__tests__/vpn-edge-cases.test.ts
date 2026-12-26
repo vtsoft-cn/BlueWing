@@ -36,7 +36,7 @@ async function fixture(t: any) {
   t.after(async () => { for (const core of cores.values()) core.broken = false; await manager.dispose(); fs.rmSync(dir, { recursive: true, force: true }); });
   manager.publicCoreStarted(await manager.prepareRuntime());
   const ready = async (id: string) => {
-    const generation = manager.snapshot().states![id].generation;
+    const generation = manager.snapshot().states[id].generation;
     for (const [type, data] of [['resources', { targets: [{ domains: [], cidrs: ['10.55.0.0/16'] }], hosts: {}, dnsServers: [] }], ['tunnelReady', undefined]]) cores.get(id)!.emit('event', { v: 1, type, data, profileId: id, generation });
     await settle();
   };
@@ -137,11 +137,11 @@ test('resource and session events after disconnect cannot repopulate another ide
   const f = await fixture(t); await f.manager.connect('alpha', 'fixture'); await f.ready('alpha');
   await f.manager.disconnect('alpha');
   await f.manager.save({ ...f.repo.get('alpha'), gateway: { host: 'new-company.example.com', port: 10443 } });
-  const generation = f.manager.snapshot().states!.alpha.generation;
+  const generation = f.manager.snapshot().states.alpha.generation;
   f.cores.get('alpha')!.emit('event', { v: 1, type: 'resources', profileId: 'alpha', generation, data: { targets: [{ domains: [], cidrs: ['10.99.0.0/16'] }], hosts: {}, dnsServers: [] } });
   f.cores.get('alpha')!.emit('event', { v: 1, type: 'tunnelReady', profileId: 'alpha', generation });
   await settle();
-  assert.equal(f.manager.snapshot().states!.alpha.state, 'idle');
+  assert.equal(f.manager.snapshot().states.alpha.state, 'idle');
   assert.equal(f.policy.getResources('alpha'), undefined);
   assert.equal(f.policy.isActive('alpha'), false);
 });
