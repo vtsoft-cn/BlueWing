@@ -42,6 +42,10 @@ Android 包含 ARM64 和 x86_64 两种架构。构建从根目录 `package.json`
 
 只有标签任务的签名步骤接收密钥。请在仓库外备份密钥库和密码。换签会影响覆盖升级，请保留[证书 SHA-256 指纹](../../android/signing-certificate.sha256)以便核验。不要把密钥内容写进代码或日志。
 
+Windows 本机可将原始签名材料保存在 `%LOCALAPPDATA%\BlueWing-Signing\android`，限制为当前用户和系统可访问。这个目录独立于项目、应用数据和安装包，构建脚本不会自动读取它。用 `Get-FileHash -Algorithm SHA256` 核对 `bluewing-release.der` 与仓库指纹，再用签名工具核对最终 APK。证书一致只能确认公开证书的身份。
+
+如果用 Windows [DPAPI](https://learn.microsoft.com/en-us/windows/win32/api/dpapi/nf-dpapi-cryptprotectdata) 保存了 `password.dpapi`，通常只能在原电脑的原用户环境下读取。换机前请另存一份受保护且可恢复的密码备份，并验证能打开原密钥库。不要将密钥库、密码或密封的 Secrets 文件提交到仓库。
+
 手动运行 **Verify Windows build** 并勾选材料检查，会构建两个平台的安装包。Android 使用一次性测试签名，验证应用包名、版本、架构、对齐和许可证后丢弃测试包。正式发版时，缺少密钥、证书不匹配或构建失败都会中止发布。
 
 ## 生成第三方材料

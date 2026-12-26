@@ -39,6 +39,12 @@ BlueWing Connect/
 *.bluewingbackup
 *.pfx
 *.p12
+*.jks
+*.keystore
+*.dpapi
+sealed-KEYSTORE_BASE64.json
+sealed-STORE_PASSWORD.json
+bluewing-release.der
 /data/
 /logs/
 /snapshots/
