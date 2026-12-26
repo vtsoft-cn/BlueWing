@@ -1,0 +1,80 @@
+name: Linux desktop and web preview
+on:
+  push:
+    branches: ['preview/linux-android-tablet']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: linux-preview-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: x64
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+    name: Linux ${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.26.12'
+          cache: false
+      - name: Build the Linux desktop and browser clients
+        run: |
+          npm ci --ignore-scripts
+          node node_modules/electron/install.js
+          npm run build
+          npm run build:web
+      - name: Compile native routing and enterprise cores
+        run: sh scripts/linux/build-cores.sh
+      - name: Create a server tarball, desktop tarball and deb
+        run: node scripts/linux/package.cjs
+      - name: Validate the actual server package without a display
+        run: |
+          (cd release/linux && sha256sum -c SHA256SUMS-*.txt)
+          tar -C "$RUNNER_TEMP" -xzf release/linux/*-Web-*.tar.gz
+          BLUEWING_WEB_ROOT="$RUNNER_TEMP/bluewing-web" npm run test:web
+      - name: Install desktop package and isolated test dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends ./release/linux/*.deb xvfb xauth gnome-keyring dbus-x11 python3-gi gsettings-desktop-schemas fonts-noto-cjk
+          /usr/bin/python3 -I scripts/linux/test-gnome.py
+      - name: Test installed application without changing the host desktop
+        env:
+          QAAPP: /opt/bluewing-connect/bluewing-connect
+          GSETTINGS_BACKEND: keyfile
+        run: |
+          export HOME="$(mktemp -d)"
+          export XDG_RUNTIME_DIR="$HOME/runtime"
+          mkdir -m 700 "$XDG_RUNTIME_DIR"
+          xvfb-run -a -s '-screen 0 1460x960x24 -nolisten tcp' dbus-run-session -- bash -ec '
+            eval "$(printf "ephemeral-test" | gnome-keyring-daemon --unlock --components=secrets)"
+            node scripts/linux/desktop-smoke.cjs
+          '
+      - name: Save tested preview files
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: BlueWing-Linux-${{ matrix.arch }}
+          path: |
+            release/linux/*
+            work/linux-smoke/*.png
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 14

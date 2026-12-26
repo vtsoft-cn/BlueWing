@@ -12,6 +12,7 @@
 
 <p align="center">
   <a href="https://github.com/vtsoft-cn/BlueWing/releases/latest"><b>下载 Windows 安装包和 Android APK</b></a>
+  · <a href="docs/linux.md">Linux 桌面版与网页管理端（预览）</a>
   · <a href="#开始使用">快速开始</a>
   · <a href="docs/README.md">使用文档</a>
   · <a href="CHANGELOG.md">更新日志</a>

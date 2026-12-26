@@ -1,0 +1,137 @@
+# BlueWing for Linux 预览版
+
+| 使用场景 | 选择文件 |
+| --- | --- |
+| 只有命令行的 Linux 服务器，通过浏览器管理 | `Linux-Web-*.tar.gz` |
+| Ubuntu 或 Debian 桌面，从应用菜单启动 | `Linux-Desktop-*.deb` |
+| 其他支持 Electron 的 Linux 桌面 | `Linux-Desktop-*.tar.gz` |
+
+运行 `uname -m`，`x86_64` 选 x64，`aarch64` 选 arm64。预览包由[测试分支的 Linux 构建](https://github.com/vtsoft-cn/BlueWing/actions/workflows/linux-preview.yml)生成。下载对应架构的 Artifacts 并解压外层 ZIP。用 `sha256sum -c SHA256SUMS-x64.txt` 核对同一架构的完整文件组。以下命令以 x64 为例。
+
+## 没有桌面的服务器
+
+使用普通 Linux 用户。包内有 Node.js 运行时、网页、路由核心和规则，不需要图形环境、Electron 或 npm。需要 glibc、libstdc++、util-linux 提供的 `flock` 和 `setpriv`。自动创建 HTTPS 证书需要 OpenSSL。建议先用 Ubuntu 24.04。
+
+```sh
+tar -xzf BlueWing-1.2.0-alpha.1-Linux-Web-x64.tar.gz
+cd bluewing-web
+./bluewing-web init
+```
+
+`init` 在本机生成随机管理密码，只在这次终端中显示。请先保存到密码管理器。没有默认账号或通用密码。交互终端首次直接启动也会生成密码，后台启动前应先运行 `init`。
+
+### 用 IP 或域名直接打开
+
+把示例地址换成浏览器实际访问的服务器 IPv4 或域名。此选项让管理服务监听全部 IPv4 接口。建议在防火墙和云安全组中仅允许自己的来源 IP 访问管理端口。无需开放代理端口。
+
+```sh
+./bluewing-web --public 192.168.1.20
+```
+
+浏览器打开 `https://192.168.1.20:8787/`，输入刚才的管理密码。自动生成的自签证书不会自动受到浏览器信任。请先对照 Linux 终端打印的 SHA-256 指纹核验浏览器证书，无法核对时使用下面的 SSH 方式。已有可信证书时可使用绝对路径，续签后重启管理进程。
+
+```sh
+./bluewing-web --public panel.example.org --port 8787 --cert /path/to/fullchain.pem --key /path/to/privkey.pem
+```
+
+### 只允许本机访问，也可以经 SSH 转发
+
+```sh
+./bluewing-web
+```
+
+默认管理地址为 `http://127.0.0.1:8787/`。在另一台电脑执行以下命令，保持 SSH 窗口打开，然后在该电脑浏览器打开同一地址。
+
+```sh
+ssh -N -L 127.0.0.1:8787:127.0.0.1:8787 user@linux-host
+```
+
+### 从网页配置代理
+
+1. 在「节点」中导入节点分享链接，每行一个。支持 VLESS、VMess、Trojan、Shadowsocks、Hysteria 2、SOCKS5 等。此版网页不自动拉取订阅网址。
+2. 在「概览」选择节点并启动代理。「管理端在线」表示可以操作网页，「代理运行中」表示本机混合代理端口已就绪。目标网站是否可达还取决于所选节点和网络。
+3. 「分流」可切换规则分流、全局代理或直连。规则分流下，局域网优先直连，自定义规则从上到下生效，再匹配内置规则。可为域名、IP 或网段指定代理、直连或拦截。
+4. 「设置」可修改 HTTP / SOCKS5 共用端口、DNS 和广告拦截。勾选自动启动代理后，下次启动管理程序时会一并启动代理。更换正在使用的线路或端口会短暂重启代理。
+5. 「日志」显示内存中最近的 250 条事件，可能包含访问目标与 IP。退出登录不会停止代理。结束管理进程会同时停止代理。
+
+网页控制的是运行在这台 Linux 机器上的 BlueWing 客户端。浏览器登录后不会自动改变访问者的网络。代理只监听服务器本机的 `127.0.0.1:2080`，使用本机地址的其他用户也可以访问这个端口。在服务器终端中使用代理可执行以下命令。
+
+```sh
+export https_proxy=http://127.0.0.1:2080 http_proxy=http://127.0.0.1:2080
+```
+
+需要让自己电脑上的程序也使用该代理时，可另开 SSH 转发，再将相应程序的 HTTP 或 SOCKS5 代理设置为 `127.0.0.1:12080`。
+
+```sh
+ssh -N -L 127.0.0.1:12080:127.0.0.1:2080 user@linux-host
+```
+
+### 密码与数据
+
+遗失密码时以启动服务的同一用户在安装目录执行以下命令，无需停止正在运行的代理。重置后所有旧会话在下次请求时失效。
+
+```sh
+./bluewing-web reset-password
+```
+
+管理端只存储密码的加盐 scrypt 校验值。浏览器会话只在当前标签页使用，30 分钟没有管理操作或累计 8 小时后需要重新登录。保护设计参考 [OWASP 密码存储指南](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html)和[会话管理指南](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html)。
+
+数据默认位于 `~/.local/state/bluewing-web`，也遵循 `XDG_STATE_HOME`。可用 `BLUEWING_WEB_HOME` 指定独立的绝对目录，初始化、运行、重置时应保持一致。目录权限为 700，配置文件权限为 600。`profile.json` 中的节点凭据和本机生成的证书私钥均为敏感明文，请勿上传或分享。管理密码不会加密这些文件。
+
+### 后台运行（可选）
+
+若已将程序解压到 `~/bluewing-web` 且已完成 `init`，可创建 `~/.config/systemd/user/bluewing-web.service`。以下示例默认只允许本机访问。需要直接用 IP 登录时，给 `ExecStart` 加上前面说明的 `--public` 参数。
+
+```ini
+[Unit]
+Description=BlueWing Web
+After=network.target
+
+[Service]
+ExecStart=%h/bluewing-web/bluewing-web
+Restart=on-failure
+RestartSec=5
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=default.target
+```
+
+```sh
+systemctl --user daemon-reload
+systemctl --user enable --now bluewing-web
+systemctl --user status bluewing-web
+```
+
+用户服务是否在注销后保持运行取决于本机用户服务策略。
+
+## Linux 桌面
+
+```sh
+sudo apt install ./BlueWing-1.2.0-alpha.1-Linux-Desktop-x64.deb
+bluewing-connect
+```
+
+其他桌面可解压便携包，进入 `bluewing-connect` 目录运行 `./bluewing-connect`。以普通用户启动。若系统限制非特权用户命名空间，优先使用 deb 安装版。请保留 Chromium 沙箱。
+
+桌面版沿用原有窗口、主题、节点、订阅、网站和应用分流、企业 VPN 接入、诊断与日志。使用 GNOME 时可接管系统代理并在退出后还原，其他桌面可在应用中手动填写本机 HTTP 或 SOCKS5 地址。存储凭据需要 Secret Service，例如已解锁的 GNOME 密钥环。预览版不提供 Linux TUN 和 Windows 安装器更新。网页端不包含企业 VPN 登录和桌面系统代理控制。
+
+两种版本的配置彼此独立。如果同时运行，请为两者分配不同的代理端口，并避开桌面端用于测速的相邻端口。
+
+## 从源码构建
+
+使用 Linux 原生 x64 或 arm64 环境，安装 Node.js 24 官方发行版、Go 1.26、Python 3、dpkg 和常用构建工具。从仓库根目录执行以下命令。
+
+```sh
+npm ci --ignore-scripts
+node node_modules/electron/install.js
+npm run build
+npm run build:web
+sh scripts/linux/build-cores.sh
+node scripts/linux/package.cjs
+BLUEWING_WEB_ROOT=work/linux-package/web/bluewing-web npm run test:web
+```
+
+产物位于 `release/linux/`。原生桌面、GNOME 代理和无桌面测试依赖见 Linux 预览工作流。
