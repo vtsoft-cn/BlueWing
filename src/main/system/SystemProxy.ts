@@ -1,4 +1,6 @@
 import { spawn } from 'child_process';
+import { linux } from './Desktop';
+import { GnomeProxy } from './GnomeProxy';
 import path from 'path';
 import fs from 'fs';
 import { randomUUID } from 'crypto';
@@ -29,6 +31,10 @@ interface OwnershipState {
 export class SystemProxy {
   private static REG_KEY = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings';
   private static stateFile: string = '';
+  private static gnome?: GnomeProxy;
+  private static desktop() {
+    return this.gnome ||= new GnomeProxy(Database.getInstance().getDataDir());
+  }
   private static corporateRouting = false;
   private static recoveryReady = false;
   private static shuttingDown = false;
@@ -41,6 +47,7 @@ export class SystemProxy {
   public static setCorporateRouting(enabled:boolean):void { this.corporateRouting=enabled; }
   public static corporateBypassList():string { return 'localhost;127.*;[::1]'; }
   public static async initializeRecovery(): Promise<boolean> {
+    if (linux) return (await this.desktop().request('ready')) === true;
     if (this.recoveryReady) return true;
     if (!WinInetProxy.available()) return false;
     try {
@@ -63,7 +70,7 @@ export class SystemProxy {
     userInitiated: boolean,
     settings: Pick<AppSettings, 'systemProxyEnabled' | 'tunEnabled'>
   ): boolean {
-    return userInitiated && !settings.systemProxyEnabled && !settings.tunEnabled;
+    return !linux && userInitiated && !settings.systemProxyEnabled && !settings.tunEnabled;
   }
 
   private static getStateFilePath(): string {
@@ -163,6 +170,10 @@ export class SystemProxy {
 
   static inspect(port: number): Promise<ProxyCheck> {
     return this.exclusive(async () => {
+      if (linux && !this.shuttingDown) {
+        const status = await this.desktop().request('inspect', { port });
+        return typeof status === 'object' ? status : { condition: 'unknown', expectedPort: port };
+      }
       if (!WinInetProxy.available() || this.shuttingDown) return { condition: 'unknown', expectedPort: port };
       const connections = await WinInetProxy.run({ action: 'query' });
       const result = checkWinInet(connections, port);
@@ -189,6 +200,22 @@ export class SystemProxy {
       let transition: OwnershipState | undefined, previous: OwnershipState | null = null;
       try {
         if (this.shuttingDown || !isCurrent()) return false;
+        if (linux) {
+          if (host !== '127.0.0.1') return false;
+          const result = await this.desktop().request('enable', {
+            port, respectExternal, lan: bypassLan && !this.corporateRouting,
+            exclusions: this.corporateRouting ? [] : exclusions,
+          });
+          if (result !== true) {
+            LogManager.getInstance().addLog('warn', 'GNOME 代理不可用或已由其他程序更改，请核对系统代理设置。', 'system');
+            return false;
+          }
+          if (this.shuttingDown || !isCurrent()) {
+            await this.desktop().request('restore');
+            return false;
+          }
+          return true;
+        }
         const recoveryReady = await this.initializeRecovery();
         if ((process.platform === 'win32' || WinInetProxy.available()) && !recoveryReady) {
           throw new Error('网络恢复守护启动失败，未启用系统代理');
@@ -283,10 +310,11 @@ export class SystemProxy {
   /** Block new takeovers and restore after any in-flight WinINet write. */
   public static restoreOnShutdown(): Promise<boolean> {
     this.shuttingDown = true;
-    return this.restoreOriginal();
+    return this.restoreOriginal().finally(() => this.gnome?.close());
   }
 
   private static async restoreOwned(): Promise<boolean> {
+    if (linux) return (await this.desktop().request('restore')) === true;
     const state = this.loadOwnership();
     if (!state?.managedByBlueWing || !state.managedServer) return true;
 
@@ -351,6 +379,7 @@ export class SystemProxy {
   /** Recheck listener and ownership in the native helper; never revert a new core. */
   public static async recoverIfUnavailable(): Promise<boolean> {
     return this.exclusive(async () => {
+      if (linux) return (await this.desktop().request('recover')) === true;
       try {
         if (WinInetProxy.available()) {
           await WinInetProxy.run({ action: 'recover', ownershipFile: this.getStateFilePath() });
@@ -367,6 +396,7 @@ export class SystemProxy {
    * Check for residual BlueWing Connect proxy on startup (e.g. after crash or sudden reboot)
    */
   public static async checkAndCleanResidual(expectedPort: number = 2080): Promise<boolean> {
+    if (linux) return false; // The guard recovers its journal before acknowledging readiness.
     try {
       await this.initializeRecovery();
       const owned = this.loadOwnership()?.managedByBlueWing === true;

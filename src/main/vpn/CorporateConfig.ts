@@ -1,3 +1,4 @@
+import { vpnExecutable } from '../system/Desktop';
 import { isIP } from 'net';
 import { VpnRuntime } from '../../types/corporateVpn';
 import { vpnRouting } from '../../utils/vpnRouting';
@@ -38,7 +39,7 @@ export function applyCorporateConfig(
       !managedRule(r) &&
       !(
         r.process_name?.length === 1 &&
-        r.process_name[0] === 'bluewing-vpn-core.exe'
+        r.process_name[0] === vpnExecutable
       ),
   );
   config.dns.servers = (config.dns.servers || []).filter(

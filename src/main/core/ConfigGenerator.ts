@@ -777,7 +777,7 @@ export class ConfigGenerator {
       procName = path.basename(clean);
     } else if (app.name) {
       const cleanName = app.name.trim();
-      procName = cleanName.endsWith('.exe') ? cleanName : `${cleanName}.exe`;
+      procName = process.platform === 'linux' || cleanName.endsWith('.exe') ? cleanName : `${cleanName}.exe`;
     }
 
     if (!procName) return null;

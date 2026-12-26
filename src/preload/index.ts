@@ -8,6 +8,9 @@ import { ProxyNode, Subscription, RouteRule, AppRule, DnsConfig, AppSettings, Lo
 import { CorporateVpnAPI, VpnProfile, VpnState } from '../types/corporateVpn';
 
 export const api = {
+  platform: process.platform,
+  architecture: process.arch,
+  systemProxyAvailable: process.platform !== 'linux' || process.argv.includes('--bluewing-gnome-proxy'),
   corporateVpn: {
     snapshot: () => ipcRenderer.invoke('vpn:snapshot'),
     save: (profile: VpnProfile) => ipcRenderer.invoke('vpn:save', profile),

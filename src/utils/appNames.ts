@@ -14,6 +14,10 @@ const apps = new Map<string, string>([
   ['sing-box','sing-box'], ['electron','Electron'], ['curl','curl'],
 ]);
 
+export function nativeProcessName(name: string): boolean {
+  return !!name.trim() && name !== '.' && name !== '..' && name.length <= 255 && !/[\\/\u0000-\u001f\u007f]/.test(name);
+}
+
 export function processFile(raw: string) {
   return raw.trim().split(/[\\/]/).at(-1) || '';
 }

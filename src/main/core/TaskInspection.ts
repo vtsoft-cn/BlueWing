@@ -23,9 +23,9 @@ export function taskList(value: unknown, transports: Map<string, Task['outlet']>
     if (c.metadata.network !== 'tcp') continue;
     const tags: string[] = Array.isArray(c.chains) ? c.chains.filter((t: unknown) => typeof t === 'string') : [];
     if (tags.includes('speedtest-selector')) continue;
-    const process = typeof c.metadata.processPath === 'string' ? c.metadata.processPath : '';
-    const name = win32.basename(process.replace(/(\.exe) \(.*\)$/i, '$1'));
-    const app = /^[\p{L}\p{N} ._()+-]{1,70}\.exe$/iu.test(name) ? name : '未知应用';
+    const processPath = typeof c.metadata.processPath === 'string' ? c.metadata.processPath : '';
+    const name = win32.basename(processPath.replace(/(\.exe) \(.*\)$/i, '$1'));
+    const app = (process.platform === 'linux' ? /^[\p{L}\p{N} ._()+-]{1,100}$/u.test(name) : /^[\p{L}\p{N} ._()+-]{1,70}\.exe$/iu.test(name)) ? name : '未知应用';
     const start = Date.parse(c.start);
     if (!Number.isFinite(start)) throw new Error('Invalid connection start');
     const outlet = tags.some(tag => tag.startsWith('corp-') || tag === 'vpn-wg') ? 'company' :
@@ -34,7 +34,7 @@ export function taskList(value: unknown, transports: Map<string, Task['outlet']>
       (tags.some(tag => /^(proxy$|node-|rule-)/.test(tag)) ? 'proxy' : 'other');
     const m = c.metadata;
     const detail = [
-      'id=' + c.id, '应用=' + app, '进程=' + (process || '未上报'), '入口=' + (m.type || '未上报'),
+      'id=' + c.id, '应用=' + app, '进程=' + (processPath || '未上报'), '入口=' + (m.type || '未上报'),
       '来源=' + (m.sourceIP || '未上报') + ':' + (m.sourcePort || '未上报'), '域名=' + (m.host || '未上报'),
       '目标=' + (m.destinationIP || '未上报') + ':' + (m.destinationPort || '未上报'), 'DNS=' + (m.dnsMode || '未上报'),
       '规则=' + (c.rule || '未上报'), '出口链=' + (tags.join(' → ') || '未上报'), '开始=' + c.start,

@@ -1,3 +1,4 @@
+import { desktopLabel, linux } from '../platform';
 import React, { useEffect, useRef, useState } from 'react';
 import { ArrowUpRight, BookOpen, CheckCircle2, Download, Github, RefreshCw, ShieldCheck, Tag, X } from 'lucide-react';
 import { BrandMark } from '../components/BrandMark';
@@ -84,7 +85,7 @@ function Updates({ autoCheck, onAutoCheck }: { autoCheck: boolean; onAutoCheck: 
         <footer>
           {progress}
           {error && <p role="alert">{error}</p>}
-          <div><span>{!loading && 'Windows x64 · '}{detail}</span>{action}</div>
+          <div><span>{!loading && desktopLabel + ' · '}{detail}</span>{action}</div>
         </footer>
       </section>
     </ModalShell></Portal>}
@@ -105,8 +106,8 @@ export function About({ coreVersion, autoCheck, onAutoCheck }: {
   return <section className="bw-card bw-about">
     <BrandMark size={78}/>
     <h2>BlueWing Connect</h2>
-    <p>{version && 'v' + version + ' · '}Windows x64</p>
-    <Updates autoCheck={autoCheck} onAutoCheck={onAutoCheck}/>
+    <p>{version && 'v' + version + ' · '}{desktopLabel}</p>
+    {!linux && <Updates autoCheck={autoCheck} onAutoCheck={onAutoCheck}/>}
     <div className="bw-about-links">
       {links.map(([label, path, Icon]) => <button className="bw-button" key={path}
         onClick={() => window.electronAPI.system.openExternal(project + path).catch(() => toast.error('无法打开链接'))}>

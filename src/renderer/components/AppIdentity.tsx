@@ -1,3 +1,5 @@
+import { linux, processKey } from '../platform';
+import { nativeProcessName } from '../../utils/appNames';
 import React, { useEffect, useState } from 'react';
 import { AppWindow, CircleHelp } from 'lucide-react';
 import type { ApplicationIdentity } from '../../types';
@@ -7,8 +9,8 @@ import { appName, processFile } from '../../utils/appNames';
 const cache = new Map<string, ApplicationIdentity>();
 export function useAppDirectory(names: string[]) {
   const [, refresh] = useState(0);
-  const key = JSON.stringify([...new Set(names.map(name => processFile(name).toLowerCase())
-    .filter(name => name.endsWith('.exe')))].slice(0,256).sort());
+  const key = JSON.stringify([...new Set(names.map(name => processKey(processFile(name)))
+    .filter(name => linux ? nativeProcessName(name) : name.endsWith('.exe')))].slice(0,256).sort());
   useEffect(() => {
     const identify = window.electronAPI?.routing?.identifyApps;
     if (!identify || key === '[]') return;
@@ -41,7 +43,7 @@ export function useAppDirectory(names: string[]) {
   }, [key]);
   return (name: string) => {
     const process = processFile(name);
-    const item = cache.get(process.toLowerCase());
+    const item = cache.get(processKey(process));
     const paths = item?.paths ?? [];
     const label = item?.label || appName(name);
     const detail = !process ? '内核未能确认来源进程' : [process,

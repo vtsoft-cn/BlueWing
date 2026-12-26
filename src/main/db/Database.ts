@@ -1,4 +1,5 @@
-import { defaultAppearance } from '../../types/appearance';
+import { desktopSettings, linux } from '../system/Desktop';
+import { defaultDns, defaultRules, defaultSettings } from '../core/Defaults';
 import path from 'path';
 import fs from 'fs';
 import { isDeepStrictEqual } from 'node:util';
@@ -76,100 +77,23 @@ export class Database {
     this.dbPath = path.join(this.dataDir, 'bluewing.json');
 
     // Default DNS
-    this.dns = {
-      mode: 'standard',
-      remoteDns: 'https://1.1.1.1/dns-query',
-      directDns: '223.5.5.5',
-      fakeIpRange: '198.18.0.0/15',
-      enableDnsRouting: true,
-      hosts: [],
-      servers: [
-        { id: '1', tag: 'remote-dns', address: 'https://1.1.1.1/dns-query', detour: 'proxy' },
-        { id: '2', tag: 'direct-dns', address: '223.5.5.5', detour: 'direct' },
-      ],
-    };
+    this.dns = defaultDns();
 
     // Default Settings
-    this.settings = {
-      theme: 'system',
-      appearance: defaultAppearance(),
-      language: 'zh-CN',
-      startOnBoot: false,
-      startMinimized: false,
-      autoConnectOnLaunch: false,
-      closeToTray: true,
-
-      mixedPort: 2080,
-      allowLan: false,
-      inboundAuth: false,
-      systemProxyEnabled: true,
-      systemProxyBypassLan: true,
-
-      tunEnabled: false,
-      tunMtu: 9000,
-      tunStack: 'native',
-      tunAutoRoute: true,
-      tunStrictRoute: false,
-      tunDnsHijack: true,
-      tunIPv6: false,
-      tunEndpointIndependentNat: true,
-
-      dnsCache: true,
-      dnsOptimistic: true,
-
-      routingMode: 'rule',
-      adaptivePublicRouting: false,
-      logLevel: 'info',
-      clashApiEnabled: true,
-      clashApiPort: 9090,
-
-      testUrl: 'http://cp.cloudflare.com/generate_204',
-      testTimeoutMs: 5000,
-      testConcurrent: 10,
-
-      webdav: {
-        serverUrl: '',
-        username: '',
-        password: '',
-        remotePath: 'BlueWingConnect',
-        autoSync: false,
-      },
-    };
+    this.settings = defaultSettings();
 
     // Default Route Rules
-    this.rules = [
-      {
-        id: 'rule-lan',
-        name: '局域网直连 (Private IPs)',
-        enabled: true,
-        ip: ['geoip:private'],
-        outbound: 'direct',
-      },
-      {
-        id: 'rule-cn-domains',
-        name: '国内域名直连 (GeoSite CN)',
-        enabled: true,
-        domains: ['geosite:cn'],
-        outbound: 'direct',
-      },
-      {
-        id: 'rule-cn-ips',
-        name: '国内 IP 直连 (GeoIP CN)',
-        enabled: true,
-        ip: ['geoip:cn'],
-        outbound: 'direct',
-      },
-      {
-        id: 'rule-adblock',
-        name: '广告与恶意域名拦截 (GeoSite Category Ads)',
-        enabled: true,
-        domains: ['geosite:category-ads-all'],
-        outbound: 'block',
-      },
-    ];
+    this.rules = defaultRules();
 
     // Default App Rules
-    this.appRules = [
+    this.settings = desktopSettings(this.settings);
+    this.appRules = linux ? [
+      { id: 'app-chrome', name: 'Google Chrome', exePath: 'chrome', action: 'proxy', enabled: true },
+      { id: 'app-firefox', name: 'Firefox', exePath: 'firefox', action: 'proxy', enabled: true },
+      { id: 'app-telegram', name: 'Telegram Desktop', exePath: 'telegram-desktop', action: 'proxy', enabled: true },
+      { id: 'app-discord', name: 'Discord', exePath: 'Discord', action: 'proxy', enabled: true },
+      { id: 'app-steam', name: 'Steam Client', exePath: 'steam', action: 'direct', enabled: true },
+    ] : [
       { id: 'app-chrome', name: 'Google Chrome', exePath: 'chrome.exe', action: 'proxy', enabled: true },
       { id: 'app-edge', name: 'Microsoft Edge', exePath: 'msedge.exe', action: 'proxy', enabled: true },
       { id: 'app-telegram', name: 'Telegram Desktop', exePath: 'Telegram.exe', action: 'proxy', enabled: true },
@@ -214,7 +138,7 @@ export class Database {
 
   public replaceForImport(next: { nodes: ProxyNode[]; subscriptions: Subscription[]; rules: RouteRule[]; appRules: AppRule[]; dns: DnsConfig; settings: AppSettings; activeNodeId: string }): void {
     const previous = { nodes: this.nodes, subscriptions: this.subscriptions, rules: this.rules, appRules: this.appRules, dns: this.dns, settings: this.settings, activeNodeId: this.activeNodeId };
-    Object.assign(this, next);
+    Object.assign(this, next, { settings: desktopSettings(next.settings) });
     try { this.flush(); }
     catch (error) { Object.assign(this, previous); throw error; }
   }
@@ -287,7 +211,7 @@ export class Database {
     const vpnProfiles = readWireGuardProfiles(data.vpnProfiles).map(profile => decode(profile, storedWireGuard));
     const settings = data.settings && typeof data.settings === 'object'
       ? {...this.settings,...storedSettings(data.settings,false,key => lockedSettings.push(key))} : this.settings;
-    this.nodes = nodes; this.subscriptions = subscriptions; this.vpnProfiles = vpnProfiles; this.settings = settings;
+    this.nodes = nodes; this.subscriptions = subscriptions; this.vpnProfiles = vpnProfiles; this.settings = desktopSettings(settings);
     this.lockedRecords = lockedRecords; this.lockedSettings = lockedSettings;
     this.sessionOnly = !!lockedRecords || !!lockedSettings.length; this.pendingChanges = false;
     if (Array.isArray(data.rules)) this.rules = data.rules.filter((r:any)=>r?.id);
@@ -640,56 +564,13 @@ export class Database {
   }
 
   public saveSettings(settings: Partial<AppSettings>): void {
-    this.settings = { ...this.settings, ...settings };
+    this.settings = desktopSettings({ ...this.settings, ...settings });
     this.save();
   }
 
   public resetSettings(): AppSettings {
-    this.settings = {
-      theme: 'system',
-      appearance: defaultAppearance(),
-      language: 'zh-CN',
-      startOnBoot: false,
-      startMinimized: false,
-      autoConnectOnLaunch: false,
-      closeToTray: true,
-
-      mixedPort: 2080,
-      allowLan: false,
-      inboundAuth: false,
-      systemProxyEnabled: true,
-      systemProxyBypassLan: true,
-
-      tunEnabled: false,
-      tunMtu: 9000,
-      tunStack: 'native',
-      tunAutoRoute: true,
-      tunStrictRoute: false,
-      tunDnsHijack: true,
-      tunIPv6: false,
-      tunEndpointIndependentNat: true,
-
-      dnsCache: true,
-      dnsOptimistic: true,
-
-      routingMode: 'rule',
-      adaptivePublicRouting: false,
-      logLevel: 'info',
-      clashApiEnabled: true,
-      clashApiPort: 9090,
-
-      testUrl: 'http://cp.cloudflare.com/generate_204',
-      testTimeoutMs: 5000,
-      testConcurrent: 10,
-
-      webdav: {
-        serverUrl: '',
-        username: '',
-        password: '',
-        remotePath: 'BlueWingConnect',
-        autoSync: false,
-      },
-    };
+    this.settings = defaultSettings();
+    this.settings = desktopSettings(this.settings);
     this.save();
     delete this.held.logLevel;
     return this.settings;

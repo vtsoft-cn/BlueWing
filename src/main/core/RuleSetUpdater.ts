@@ -36,7 +36,7 @@ async function curlTo(
       args.push('--resolve', `${host}:443:${pinnedIp}`);
     }
     args.push(url);
-    await execFileAsync('curl.exe', args, { maxBuffer: 32 * 1024 * 1024, windowsHide: true });
+    await execFileAsync(process.platform === 'linux' ? '/usr/bin/curl' : 'curl.exe', args, { maxBuffer: 32 * 1024 * 1024, windowsHide: true });
     const buf = fs.readFileSync(outFile);
     if (isSrsBuffer(buf)) return { buf };
     return { error: '内容无效(非规则文件)' };

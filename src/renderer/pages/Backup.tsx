@@ -40,7 +40,7 @@ export function Backup({ settings, onUpdateSettings, onRefreshAllData }: Props) 
     reset();
     setBusy(true);
     try { if (await api.saveFile(kind)) setNotice(kind === 'local' ? '本机备份已保存。' : '已保存配置文件，在另一台设备上直接导入即可。'); }
-    catch { setProblem(kind === 'local' ? '保存失败，请检查 Windows 凭据存储和目录权限。' : '保存失败，请确认存在可用的节点或订阅，并检查目录权限。'); }
+    catch { setProblem(kind === 'local' ? '保存失败，请检查系统凭据存储和目录权限。' : '保存失败，请确认存在可用的节点或订阅，并检查目录权限。'); }
     finally { setBusy(false); }
   }
 
@@ -53,7 +53,7 @@ export function Backup({ settings, onUpdateSettings, onRefreshAllData }: Props) 
       setRestore({ file, passphrase, preview: result });
     } catch {
       if (passphrase) return '口令不正确或文件已损坏，请核对原口令后重试。';
-      return backupProtection(file.content) === 'local' ? '请在导出这份备份的 Windows 账户下恢复。' : '无法读取备份，请检查文件格式和内容。';
+      return backupProtection(file.content) === 'local' ? '请在导出这份备份的原设备与账户下恢复。' : '无法读取备份，请检查文件格式和内容。';
     }
   }
 
@@ -113,11 +113,11 @@ export function Backup({ settings, onUpdateSettings, onRefreshAllData }: Props) 
     {(problem || notice) && !restore && <div role="status" className={problem ? 'error' : ''}>{problem || notice}</div>}
     <section className="bw-card">
       <div className="bw-backup-action"><ArrowRightLeft/><div>
-        <h3>传到其他设备</h3><p>导出节点和订阅，在 Windows 或 Android 上直接导入。只包含两端各自支持的配置。</p></div>
+        <h3>传到其他设备</h3><p>导出节点和订阅，在桌面端或 Android 上导入。只包含各端支持的配置。</p></div>
         <button className="bw-button" disabled={busy} onClick={() => save('transfer')}>导出配置</button>
       </div>
       <div className="bw-backup-action"><HardDrive/><div>
-        <h3>备份到本机</h3><p>保存节点、订阅、VPN 配置、规则和偏好。当前 Windows 账户自动解锁，企业 VPN 密码和会话除外。</p></div>
+        <h3>备份到本机</h3><p>保存节点、订阅、VPN 配置、规则和偏好。当前系统账户自动解锁，企业 VPN 密码和会话除外。</p></div>
         <button className="bw-button" disabled={busy} onClick={() => save('local')}>保存备份</button>
       </div>
     </section>

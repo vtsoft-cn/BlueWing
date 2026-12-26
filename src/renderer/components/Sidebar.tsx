@@ -1,3 +1,4 @@
+import { linux } from '../platform';
 import React, { useLayoutEffect, useRef } from 'react';
 import { reduceMotion } from '../hooks/motion';
 import { NavigationLens } from '../appearance/NavigationLens';
@@ -132,7 +133,7 @@ export function Sidebar({ currentTab, onSelectTab, updateBadge, recording }: Sid
 export function SectionNavigation({currentTab, onSelectTab, updateBadge}: SidebarProps) {
   const section = primaryPage(currentTab);
   if (section !== 'paths' && section !== 'settings') return null;
-  const tabs = section === 'paths' ? tools : preferences;
+  const tabs = section === 'paths' ? tools : linux ? preferences.filter(([id]) => id !== 'tun') : preferences;
   const title = section === 'paths' ? '网络工具' : '设置';
   const selected = tabs.findIndex(([id]) => id === currentTab);
   return <div className="bw-titlebar bw-section-head">

@@ -12,7 +12,7 @@ function publish(value: AppUpdateState) {
 
 function subscribe(listener: () => void) {
   listeners.add(listener);
-  const api = window.electronAPI?.updates;
+  const api = window.electronAPI?.platform === 'linux' ? undefined : window.electronAPI?.updates;
   if (listeners.size === 1 && api) {
     let stale = false;
     const unsubscribe = api.onChange(value => { stale = true; publish(value); });

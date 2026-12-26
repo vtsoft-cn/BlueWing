@@ -1,3 +1,6 @@
+import { linux, proxyAvailable } from '../platform';
+import { Copy } from 'lucide-react';
+import { toast } from '../components/Toast';
 import React, { useState, useEffect } from 'react';
 import { ModalCloseX, ModalShell } from '../components/ModalShell';
 import { canPairUdp, supportsTcpPrimary } from '../../utils/routingPools';
@@ -152,11 +155,15 @@ export const Dashboard: React.FC<DashboardProps> = ({
             <ControlMount value={appearance} active={animate}>{power}</ControlMount>
           </div>
           <div className="bw-gateway-tools">
-            <button type="button" role="switch" aria-checked={settings.systemProxyEnabled} disabled={isConnecting}
-              onClick={() => onUpdateSettings({systemProxyEnabled: !settings.systemProxyEnabled})}>系统代理<i className="bw-switch"/></button>
+            {proxyAvailable && <button type="button" role="switch" aria-checked={settings.systemProxyEnabled} disabled={isConnecting}
+              onClick={() => onUpdateSettings({systemProxyEnabled: !settings.systemProxyEnabled})}>系统代理<i className="bw-switch"/></button>}
+            {linux ? <button type="button" className="bw-link" title="复制 HTTP / SOCKS5 代理地址" onClick={async () => {
+              try { await navigator.clipboard.writeText('127.0.0.1:' + settings.mixedPort); toast.success('已复制本机代理地址'); }
+              catch { toast.info('本机代理地址为 127.0.0.1:' + settings.mixedPort); }
+            }}>127.0.0.1:{settings.mixedPort} <Copy size={14}/></button> :
             <button type="button" role="switch" aria-checked={settings.tunEnabled} disabled={isConnecting} onClick={handleToggleTun}>
               TUN 模式<i className="bw-switch"/>
-            </button>
+            </button>}
             <button type="button" className="bw-link" onClick={() => onNavigate('routing')}>
               {{rule: '规则分流', global: '全局代理', direct: '直连模式'}[settings.routingMode]} <ChevronRight size={14}/>
             </button>
@@ -166,7 +173,8 @@ export const Dashboard: React.FC<DashboardProps> = ({
           traffic={traffic} onPaths={() => onPaths(undefined, true)} />
         {isConnected && !settings.systemProxyEnabled && !settings.tunEnabled && (
           <div className="bw-caution"><AlertTriangle size={16}/>
-            已启动分流服务，只有手动设置本地代理的应用会使用它。开启系统代理或 TUN 可自动接管。
+            {linux ? '已启动分流服务。请在应用中将 HTTP 或 SOCKS5 代理设置为 127.0.0.1:' + settings.mixedPort + '。'
+              : '已启动分流服务，只有手动设置本地代理的应用会使用它。开启系统代理或 TUN 可自动接管。'}
           </div>
         )}
         <TrafficBoard snapshot={vpn.snapshot} nodes={nodes} running={isConnected} history={history} traffic={traffic} onPaths={onPaths}/>

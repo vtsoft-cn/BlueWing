@@ -1,3 +1,4 @@
+import { linux, linuxResource, vpnExecutable } from '../system/Desktop';
 import { ChildProcessWithoutNullStreams, spawn } from 'child_process';
 import { EventEmitter } from 'events';
 import fs from 'fs';
@@ -77,6 +78,7 @@ export class VpnCoreProcess extends EventEmitter {
     super();
   }
   static locate(): string {
+    if (linux) return linuxResource('bin', vpnExecutable);
     const candidates = [
       path.join(process.resourcesPath || '', 'bin', 'bluewing-vpn-core.exe'),
       path.join(process.cwd(), 'bin', 'bluewing-vpn-core.exe'),

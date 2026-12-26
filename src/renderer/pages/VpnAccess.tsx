@@ -1,3 +1,4 @@
+import { linux } from '../platform';
 import { useSelectionMotion } from '../hooks/motion';
 import React, { useCallback, useEffect, useId, useRef, useState } from 'react';
 import {
@@ -867,7 +868,7 @@ export const VpnAccess: React.FC<{
                             className="vpn-remember-option"
                             title={
                               snapshot.encryptionAvailable
-                                ? '使用 Windows 系统加密保存，不包含验证码'
+                                ? '使用系统加密保存，不包含验证码'
                                 : '当前系统加密不可用'
                             }
                           >
@@ -1059,7 +1060,7 @@ export const VpnAccess: React.FC<{
                 <div className="vpn-discovery-note"><ShieldCheck size={15} /><p>
                   {(selected.profile.trafficMode || 'split') === 'split' && selected.profile.autoDiscoverPrivate !== false
                     ? selected.profile.protocol === 'softether'
-                      ? '自动选择已开启：TCP 在同一次连接中选择出口；开启 TUN 后，私网 UDP 和 ping 首次请求即可经当前 VPN 转发，无需预先访问。'
+                      ? linux ? 'TCP 会在连接时自动选择出口。' : '自动选择已开启：TCP 在同一次连接中选择出口；开启 TUN 后，私网 UDP 和 ping 首次请求即可经当前 VPN 转发，无需预先访问。'
                       : '自动识别已开启：未知私网目标先验证本机路径，再按优先级尝试已连接的 VPN。公网公司地址与特殊域名可手动补充。'
                     : selected.profile.protocol === 'softether' ? 'SoftEther 自动发现部分网络，公司其他资源可手动补充。'
                     : resources?.targets.length ? `已读取 ${resources.targets.length} 条网关资源；手动补充规则优先。`
@@ -1079,7 +1080,7 @@ export const VpnAccess: React.FC<{
                 <div className="vpn-proxy-heading">
                   <div>
                     <h3>应用代理</h3>
-                    <p>Xshell 等软件使用此入口，自动按资源分流。</p>
+                    <p>使用此入口的应用可自动按资源分流。</p>
                   </div>
                   <span
                     className={`vpn-state-badge ${coreState === 'running' ? 'connected' : ''}`}
@@ -1158,7 +1159,7 @@ export const VpnAccess: React.FC<{
                 <p className="vpn-proxy-hint">
                   {settings.tunEnabled
                     ? '已开启 TUN，使用自动接管的软件可以不单独设置代理。'
-                    : '未开启 TUN，Xshell 需要在会话中选择 SOCKS5 并填写以上地址和端口。'}
+                    : linux ? '请在应用中选择 SOCKS5，并填写以上地址和端口。' : '未开启 TUN，Xshell 需要在会话中选择 SOCKS5 并填写以上地址和端口。'}
                 </p>
               </section>
               <section className="vpn-resource-card">
@@ -1354,10 +1355,10 @@ export const VpnAccess: React.FC<{
                       <section>
                         <h4>让更多应用自动分流</h4>
                         <p>
-                          浏览器可使用系统代理；无参数 curl、SSH
+                          {linux ? '浏览器、curl 或 SSH 可通过本机代理入口访问企业 IPv4 TCP 资源。' : <>浏览器可使用系统代理；无参数 curl、SSH
                           等软件需在首页开启 TUN。{selected.profile.protocol === 'softether'
                             ? 'SoftEther 支持 IPv4 TCP、UDP 和 ping，首次访问无需预先学习目标。'
-                            : '当前支持 IPv4 TCP，ping 不作为连通性判断依据。'}
+                            : '当前支持 IPv4 TCP，ping 不作为连通性判断依据。'}</>}
                         </p>
                       </section>
                     </div>

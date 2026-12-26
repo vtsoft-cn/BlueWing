@@ -1,3 +1,4 @@
+import { vpnExecutable } from '../system/Desktop';
 import fs from 'fs';
 import path from 'path';
 import { createHash, randomBytes, generateKeyPairSync } from 'crypto';
@@ -52,7 +53,7 @@ export class CorporatePolicy {
   private privateProxy?: VpnRuntime['privateProxy'];
   private current: VpnRuntime = {
     profiles: [],
-    coreProcessName: 'bluewing-vpn-core.exe',
+    coreProcessName: vpnExecutable,
   };
   constructor(readonly dir: string) {
     this.discovery = new PrivateRouteDiscovery(dir);
@@ -319,7 +320,7 @@ export class CorporatePolicy {
     if (this.privateProxy) this.publish(this.privateProxy.rulePath, { version: 3, rules:
       (ordered.find(p => p.id === internetOwner)?.trafficMode || 'split') === 'split' && next.some(r => this.activeIds.has(r.profile.id) && (r.profile.trafficMode || 'split') === 'split' && r.profile.autoDiscoverPrivate !== false)
         ? [{ ip_cidr: ['10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16'], network: ['tcp'] }] : [] });
-    this.current = { profiles: next, coreProcessName: 'bluewing-vpn-core.exe', ...(this.privateProxy ? { privateProxy: this.privateProxy } : {}) };
+    this.current = { profiles: next, coreProcessName: vpnExecutable, ...(this.privateProxy ? { privateProxy: this.privateProxy } : {}) };
     return this.runtime();
   }
   private boundCache<T>(values: Map<string, T>, identities: Map<string, string>): Record<string, unknown> {

@@ -1,3 +1,5 @@
+import { linux } from '../platform';
+import { nativeProcessName } from '../../utils/appNames';
 import { Segment } from '../components/Segment';
 import React, { useEffect, useState } from 'react';
 import { AppWindow, Check, Globe, Network, Search } from 'lucide-react';
@@ -53,7 +55,7 @@ function UploadComparison({ primaryId, backupId }: { primaryId: string; backupId
 }
 const matchTypes = [
   { key: 'site', label: '网站 / IP', icon: Globe },
-  { key: 'app', label: 'Windows 程序', icon: AppWindow },
+  { key: 'app', label: linux ? 'Linux 程序' : 'Windows 程序', icon: AppWindow },
 ] as const;
 
 export function RouteRuleEditor({ rule, draftHost, nodes, activeNodeId, onSave, className, canRecover }: Props) {
@@ -89,7 +91,7 @@ export function RouteRuleEditor({ rule, draftHost, nodes, activeNodeId, onSave, 
     if (!isApp || !window.electronAPI) return;
     let disposed = false;
     window.electronAPI.routing.getRunningApps().then((apps: InstalledAppInfo[]) => {
-      const names = apps.map(a => fileName(a.exePath)).filter(s => /\.exe$/i.test(s));
+      const names = apps.map(a => fileName(a.exePath)).filter(s => linux ? nativeProcessName(s) : /\.exe$/i.test(s));
       if (!disposed) setApplications(Array.from(new Set(names)));
     }).catch(() => { /* Manual input remains available. */ });
     return () => { disposed = true; };
@@ -120,10 +122,10 @@ export function RouteRuleEditor({ rule, draftHost, nodes, activeNodeId, onSave, 
     if (!title) return setError('请填写规则名称');
     if (fixed && !target) return setError('指定节点已不存在，请重新选择网络出口');
     if (automatic && canRecover && backupId && !backup) return setError('备用节点已失效，请重新选择或关闭备用线路');
-    if (processName.some(p => !/^[^\\/:*?"<>|]+\.exe$/i.test(p))) return setError('请填写程序文件名，例如 Code.exe，每行一个');
+    if (processName.some(p => linux ? !nativeProcessName(p) : !/^[^\\/:*?"<>|]+\.exe$/i.test(p))) return setError(linux ? '请填写程序文件名，例如 firefox，每行一个' : '请填写程序文件名，例如 Code.exe，每行一个');
     if (!processName.length && !domainList.length && !ipList.length && !(isApp && rule?.processPath?.length) &&
         !rule?.port && !rule?.protocol && !rule?.network) {
-      return setError(isApp ? '请选择程序或输入 .exe 文件名' : '请至少填写一个域名或 IP 地址');
+      return setError(isApp ? (linux ? '请选择程序或输入可执行文件名' : '请选择程序或输入 .exe 文件名') : '请至少填写一个域名或 IP 地址');
     }
     const result: RouteRule = {
       ...rule, id: rule?.id || crypto.randomUUID(), enabled: rule?.enabled ?? true, name: title, outbound,
@@ -164,7 +166,7 @@ export function RouteRuleEditor({ rule, draftHost, nodes, activeNodeId, onSave, 
             {isApp ? (
               <div className="space-y-2">
                 <FieldLabel htmlFor="rule-programs">程序文件名 · 每行一个</FieldLabel>
-                <Textarea id="rule-programs" rows={2} value={programs} onChange={e => setPrograms(e.target.value)} placeholder="Code.exe" className="font-mono" />
+                <Textarea id="rule-programs" rows={2} value={programs} onChange={e => setPrograms(e.target.value)} placeholder={linux ? 'firefox' : 'Code.exe'} className="font-mono" />
                 {rule?.processPath?.map(p => <p key={p} className="break-all text-slate-500">已限定路径 {p}</p>)}
                 {applications.length > 0 && <div>
                   <div className="mb-2 flex items-center gap-2 text-slate-500 dark:text-slate-400">

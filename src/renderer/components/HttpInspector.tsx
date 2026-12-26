@@ -102,7 +102,7 @@ export function HttpInspector({initialId, onClose}: {initialId?:string; onClose:
     let active=true;
     const timer = window.setTimeout(() => {
       api.readHttp(id,name).then(value=>{ if(active) {view(value);fail('');} })
-        .catch(()=>{ if(active) fail('记录已被清理，或当前 Windows 账户无法解锁。'); });
+        .catch(()=>{ if(active) fail('记录已被清理，或当前系统账户无法解锁。'); });
     }, 100);
     return ()=>{active=false; window.clearTimeout(timer);};
   },[api,id,name]);

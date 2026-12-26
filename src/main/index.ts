@@ -1,3 +1,4 @@
+import { linux, systemProxyAvailable } from './system/Desktop';
 import { isDeepStrictEqual } from 'node:util';
 import { windowPalette } from './tray/ThemeIcon';
 import { app, BrowserWindow, dialog, ipcMain as electronIpcMain, nativeTheme, powerMonitor, screen, session, shell } from 'electron';
@@ -75,14 +76,14 @@ let corporateEventsBound = false;
 // 在 app ready 之前为 Chromium 和各服务选定同一数据目录。
 const exeDir = path.dirname(process.execPath || '');
 const portableDataDir = path.join(exeDir, 'data');
-const fallbackDataDir = path.join(
+const fallbackDataDir = linux ? path.join(app.getPath('appData'), 'BlueWingConnect') : path.join(
   process.env.APPDATA || path.join(process.env.USERPROFILE || 'C:\\', 'AppData', 'Roaming'),
   'BlueWingConnect'
 );
 const explicitDataDir=launchDataDir(process.argv,process.env.BLUEWING_DATA_DIR);
 const appDataDir = explicitDataDir
   ? path.resolve(explicitDataDir)
-  : resolveDataDir(portableDataDir, fallbackDataDir, isRunningAsAdmin());
+  : linux ? fallbackDataDir : resolveDataDir(portableDataDir, fallbackDataDir, isRunningAsAdmin());
 process.env.BLUEWING_DATA_DIR = appDataDir;
 
 // 启动黑匣子:早于一切子系统(LogManager 尚未就绪)用裸 fs 记面包屑,
@@ -201,7 +202,7 @@ async function warnAndExitIfForeignInstance(): Promise<void> {
 }
 
 function getWindowIcon(): string {
-  return resourcePath('ico.ico') ?? '';
+  return resourcePath(linux ? 'bluewing.png' : 'ico.ico') ?? '';
 }
 
 function createWindow(): void {
@@ -228,6 +229,7 @@ function createWindow(): void {
     icon: iconPath,
     webPreferences: {
       preload: path.join(__dirname, '../preload/index.js'),
+      additionalArguments: linux && systemProxyAvailable() ? ['--bluewing-gnome-proxy'] : [],
       sandbox: true,
       contextIsolation: true,
       nodeIntegration: false,
@@ -346,10 +348,13 @@ const updates = new AppUpdates({
   launch: file => quitState === 'running' ? shell.openPath(file) : Promise.resolve('quitting'),
 });
 ipcMain.handle('updates:get', () => updates.snapshot());
-ipcMain.handle('updates:check', () => updates.check());
-ipcMain.handle('updates:download', () => updates.download());
-ipcMain.handle('updates:cancel', () => updates.cancel());
-ipcMain.handle('updates:install', () => updates.install());
+// This updater verifies Windows installers. Linux uses its package manager.
+if (!linux) {
+  ipcMain.handle('updates:check', () => updates.check());
+  ipcMain.handle('updates:download', () => updates.download());
+  ipcMain.handle('updates:cancel', () => updates.cancel());
+  ipcMain.handle('updates:install', () => updates.install());
+}
 
 app.whenReady().then(async () => {
   // 锁未落定前不得做任何初始化(重试期间 app 可能已 ready,必须在此等待)
@@ -1055,6 +1060,7 @@ ipcMain.handle('system:openExternal', (_, url: string) => {
 });
 ipcMain.handle('system:isAdmin', () => SingBoxManager.getInstance().isAdmin());
 ipcMain.handle('system:relaunchAsAdmin', () => {
+  if (linux) return false;
   ElevatedRelaunch.relaunch();
   return true;
 });
@@ -1062,6 +1068,7 @@ ipcMain.handle('system:relaunchAsAdmin', () => {
 // TUN 提权引导弹窗的"以管理员身份重启"确认:落库(含互斥联动)→广播→提权重启。
 // 由渲染层自定义弹窗触发(不再使用系统原生对话框)
 ipcMain.handle('tun:enableElevated', () => {
+  if (linux) return false;
   const db = Database.getInstance();
   const settings = db.getSettings();
   const patch = TakeoverLinkage.exclusivityPatch(
@@ -1076,6 +1083,7 @@ ipcMain.handle('tun:enableElevated', () => {
   return true;
 });
 ipcMain.handle('system:flushDns', async () => {
+  if (linux) return { success: false, message: '请使用当前 Linux 发行版的 DNS 管理工具。' };
   return new Promise((resolve) => {
     const cp = spawn('ipconfig.exe', ['/flushdns'], { windowsHide: true });
     cp.on('close', (code) => {
@@ -1499,10 +1507,15 @@ ipcMain.handle('routing:saveAppRules', (_, rules, choice) => saveRouting('apps',
 ipcMain.handle('routing:chooseApp', async () => {
   if (!mainWindow) return;
   const result = await dialog.showOpenDialog(mainWindow, {
-    title: '选择要分流的应用', properties: ['openFile'], filters: [{name:'Windows 应用',extensions:['exe']}],
+    title: '选择要分流的应用', properties: ['openFile'], filters: linux ? [] : [{name:'Windows 应用',extensions:['exe']}],
   });
   const file = result.filePaths[0];
-  if (!result.canceled && file && path.extname(file).toLowerCase() === '.exe') return path.basename(file);
+  if (!result.canceled && file && linux) {
+    try {
+      await fs.promises.access(file, fs.constants.X_OK);
+      if ((await fs.promises.stat(file)).isFile()) return path.basename(await fs.promises.realpath(file));
+    } catch { /* permission changed after selection */ }
+  } else if (!result.canceled && file && path.extname(file).toLowerCase() === '.exe') return path.basename(file);
 });
 ipcMain.handle('routing:getRunningApps', () => ProcessScanner.getRunningProcesses());
 ipcMain.handle('routing:identifyApps', (_, names: string[]) => ProcessScanner.describe(names, async file => {
@@ -1706,6 +1719,10 @@ ipcMain.handle('settings:save', (_, s: Partial<AppSettings>, choice?: ApplyChoic
   return saveSettings(s);
 });
 async function saveSettings(s: Partial<AppSettings>) {
+  if (linux && (s.tunEnabled || s.startOnBoot || s.closeToTray || s.startMinimized))
+    throw new Error('Linux 预览版暂不支持这项系统设置');
+  if (linux && s.systemProxyEnabled && !systemProxyAvailable())
+    throw new Error('当前桌面不支持自动设置代理，请使用首页显示的本机代理地址');
   const db = Database.getInstance();
   const prevSettings = { ...db.getSettings() };
 
@@ -1776,7 +1793,7 @@ async function saveSettings(s: Partial<AppSettings>) {
   }
 
   // 1. Windows Startup
-  if (s.startOnBoot !== undefined) {
+  if (!linux && s.startOnBoot !== undefined) {
     try {
       app.setLoginItemSettings({
         openAtLogin: !!s.startOnBoot,
@@ -1823,7 +1840,7 @@ ipcMain.handle('settings:resetDefaults', async () => {
     if (db.pendingAreas.length) care.defer(db.pendingAreas, { when: 'continue' });
     else care.finish('discarded');
   }
-  app.setLoginItemSettings({ openAtLogin: newSettings.startOnBoot, path: process.execPath });
+  if (!linux) app.setLoginItemSettings({ openAtLogin: newSettings.startOnBoot, path: process.execPath });
   broadcastSettingsChanged();
   const core = SingBoxManager.getInstance();
   if (core.getState() === 'running') {

@@ -1,3 +1,5 @@
+import { linux, processKey } from '../platform';
+import { nativeProcessName } from '../../utils/appNames';
 import React, { useEffect, useState } from 'react';
 import { ArrowDown, ArrowUp, ArrowUpRight, ArrowRight, Ban, Check, FolderOpen, Plus, RefreshCw, Search, Trash2, Waypoints } from 'lucide-react';
 import type { AppRule, ApplicationTraffic, InstalledAppInfo, ProxyNode } from '../../types';
@@ -24,8 +26,8 @@ interface Props {
 type Action = AppRule['action'];
 const policies = [['proxy','走代理',Waypoints],['direct','直连',ArrowRight],['block','阻止',Ban]] as const;
 const file = (path: string) => processFile(path.trim().replace(/^["']|["']$/g, ''));
-const keyOf = (path: string) => file(path).toLowerCase();
-const valid = (name:string) => /^[^\\/:*?"<>|\x00-\x1f]{1,251}\.exe$/i.test(name);
+const keyOf = (path: string) => processKey(file(path));
+const valid = (name:string) => linux ? nativeProcessName(name) : /^[^\\/:*?"<>|\x00-\x1f]{1,251}\.exe$/i.test(name);
 type Add = (path: string, action: Action, name?:string) => Promise<boolean>;
 
 function Policy({value, onSelect, label, busy}: {
@@ -116,7 +118,7 @@ function ChooseApp({ add, blocked, busy, className }: {
           {exists ? <><Check size={15}/>已添加</> : <Plus size={16}/>}
         </button>;
       })}
-      {!results.length && <p className="bw-quiet">{loading?'正在查找程序…':'没有匹配的程序，可直接选择安装目录中的 .exe 文件'}</p>}
+      {!results.length && <p className="bw-quiet">{loading?'正在查找程序…':linux?'没有匹配的程序，请输入可执行文件名或从安装目录选择文件':'没有匹配的程序，可直接选择安装目录中的 .exe 文件'}</p>}
     </div>
     <p>点击应用即可添加，同名进程使用相同的分流方式。</p>
   </section>;

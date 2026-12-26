@@ -1,3 +1,4 @@
+import { linux, systemProxyAvailable } from '../system/Desktop';
 import { ThemeIcon, windowPalette, traySizes } from './ThemeIcon';
 import { Tray, Menu, nativeImage, nativeTheme, NativeImage, BrowserWindow, app } from 'electron';
 import { Database } from '../db/Database';
@@ -153,12 +154,14 @@ export class TrayManager {
       { type: 'separator' },
       {
         label: '系统代理',
+        visible: systemProxyAvailable(),
         type: 'checkbox',
         checked: settings.systemProxyEnabled,
         click: run(() => actions.settings({ systemProxyEnabled: !settings.systemProxyEnabled })),
       },
       {
         label: 'TUN 模式 (虚拟网卡)',
+        visible: !linux,
         type: 'checkbox',
         checked: settings.tunEnabled,
         click: run(() => {

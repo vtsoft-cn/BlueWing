@@ -1,3 +1,4 @@
+import { linux, linuxResource } from '../system/Desktop';
 import { spawn, ChildProcess, execSync } from 'child_process';
 import path from 'path';
 import fs from 'fs';
@@ -54,6 +55,7 @@ export class SingBoxManager extends EventEmitter {
   }
 
   private locateBinary(): string {
+    if (linux) return linuxResource('bin', 'sing-box');
     const candidates = [
       path.join(process.resourcesPath || '', 'bin', 'sing-box.exe'),
       path.join(path.dirname(process.execPath || ''), 'resources', 'bin', 'sing-box.exe'),
@@ -339,7 +341,10 @@ export class SingBoxManager extends EventEmitter {
         const workingDir = path.dirname(this.binaryPath);
         this.log('info', `正在拉起核心引擎进程: ${this.binaryPath}`, 'core');
 
-        this.process = spawn(this.binaryPath, ['run', '-c', 'stdin'], {
+        // Linux has no Win32 orphan sweep. Ask the kernel to stop this core on parent death.
+        const entry = linux ? '/usr/bin/setpriv' : this.binaryPath;
+        const args = linux ? ['--pdeathsig', 'TERM', '--', this.binaryPath] : [];
+        this.process = spawn(entry, [...args, 'run', '-c', 'stdin'], {
           cwd: workingDir,
           windowsHide: true,
           // sing-box 对配置中 DNS 旧版地址过滤字段直接拒启(FATAL);DNS 旧版"缺省
@@ -368,7 +373,7 @@ export class SingBoxManager extends EventEmitter {
             const level = /\b(fatal|panic|error)\b/i.test(line) ? 'error'
               : /\b(warn|warning)\b/i.test(line) ? 'warn' : 'info';
             this.log(level, line.trim(), 'core');
-            if (!systemRouting || routeLookupPending || Date.now() - lastRouteLookup < 15_000) return;
+            if (linux || !systemRouting || routeLookupPending || Date.now() - lastRouteLookup < 15_000) return;
             const timeout = /open connection to (\S+) using outbound\/direct\[direct\]: .*?dial tcp (\[[\da-f:]+\]|[\d.]+):(\d+): (?:i\/o timeout|connectex:.*(?:timed out|failed to respond))/i.exec(line);
             if (!timeout) return;
             const [, target, ip, port] = timeout;
@@ -500,7 +505,8 @@ export class SingBoxManager extends EventEmitter {
       // 2. Fallback to forced kill if not exited
       if (!gracefulExit && pid) {
         try {
-          execSync(`taskkill /F /T /PID ${pid}`, { stdio: 'ignore' });
+          if (linux) proc.kill('SIGKILL');
+          else execSync(`taskkill /F /T /PID ${pid}`, { stdio: 'ignore' });
         } catch {}
       }
     }

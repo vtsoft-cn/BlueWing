@@ -1,3 +1,4 @@
+import { proxyLabel } from '../platform';
 import React, { useEffect, useState } from 'react';
 import { Activity, ArrowRight, CheckCircle2, ChevronRight, CircleAlert, Clock3, FileText,
   History, Monitor, RefreshCw, ShieldCheck, Trash2 } from 'lucide-react';
@@ -31,13 +32,13 @@ export function useNetworkCare() {
 }
 
 const time = (ms: number) => new Date(ms).toLocaleTimeString('zh-CN', { hour12: false });
-function proxyLabel(proxy: ProxyCheck) {
+function describeProxy(proxy: ProxyCheck) {
   const { expectedPort: port, localPort: actual } = proxy;
   return {
-    inactive: '当前未使用系统代理', checking: '正在核对 Windows 代理', ok: 'Windows 代理指向 BlueWing',
-    unknown: '暂时无法读取 Windows 代理', disabled: 'Windows 系统代理已关闭',
+    inactive: '当前未使用系统代理', checking: '正在核对 ' + proxyLabel + ' 代理', ok: proxyLabel + ' 代理指向 BlueWing',
+    unknown: '暂时无法读取 ' + proxyLabel + ' 代理', disabled: proxyLabel + ' 系统代理已关闭',
     other: actual ? '系统代理已改用本机端口 ' + actual : '系统代理指向其他地址',
-    automatic: 'Windows 已启用自动代理配置', partial: '部分 Windows 连接的代理设置不同',
+    automatic: proxyLabel + ' 已启用自动代理配置', partial: '部分连接的代理设置不同',
   }[proxy.condition] + (proxy.condition === 'ok' ? ' · ' + port : '');
 }
 
@@ -50,27 +51,27 @@ export function ProxyStatus({proxy, open, full = false}: {proxy: ProxyCheck; ope
     if (busy) return;
     if (reclaim && !await confirmDialog({
       title: '让 BlueWing 重新接管系统代理？',
-      message: 'Windows 代理将改为 127.0.0.1:' + proxy.expectedPort +
+      message: proxyLabel + ' 代理将改为 127.0.0.1:' + proxy.expectedPort +
         '，包括拨号连接。可能影响其他代理或自动配置脚本。断开后将尝试恢复接管前的设置。',
       confirmText: '重新接管',
     })) return;
     setBusy(true);
     try {
       if (reclaim) {
-        if (await window.electronAPI.care.reclaim()) toast.success('已核对 Windows 代理，BlueWing 接管成功');
+        if (await window.electronAPI.care.reclaim()) toast.success('已核对系统代理，BlueWing 接管成功');
         else toast.warn('未能确认接管，请检查系统代理和运行日志。');
       } else await window.electronAPI.care.check();
-    } catch { toast.warn('Windows 代理检查失败，请查看运行日志。'); }
+    } catch { toast.warn('系统代理检查失败，请查看运行日志。'); }
     finally { setBusy(false); }
   }
   const detail = conflict ? 'BlueWing 监听 127.0.0.1:' + proxy.expectedPort + '，部分应用可能未使用当前线路。'
-    : proxy.condition === 'inactive' ? '使用系统代理时自动核对 Windows 设置。'
+    : proxy.condition === 'inactive' ? '使用系统代理时自动核对系统设置。'
     : proxy.condition === 'unknown' ? '保留现有设置，稍后自动复查。'
     : proxy.checkedAt ? '上次核对 ' + time(proxy.checkedAt) + ' · 每 20 秒自动检查' : '检查只读取代理设置。';
   return <aside className="bw-care-notice" data-tone={alert ? 'warn' : proxy.condition === 'ok' ? 'ok' : 'info'}
     aria-label="系统代理检查">
     <i>{alert ? <CircleAlert size={19}/> : proxy.condition === 'ok' ? <CheckCircle2 size={19}/> : <Monitor size={18}/>}</i>
-    <div role="status"><strong>{proxyLabel(proxy)}</strong><small>{detail}</small></div>
+    <div role="status"><strong>{describeProxy(proxy)}</strong><small>{detail}</small></div>
     {open && <button className="bw-link" onClick={open}><History size={14}/>故障回看</button>}
     {full && proxy.expectedPort && <button className="bw-button" disabled={busy} onClick={() => check(false)}>
       <RefreshCw size={14} className={busy ? 'animate-spin' : ''}/>重新检查</button>}
@@ -133,7 +134,7 @@ export function NetworkHistory({state, logs, control, value, change}: {
             <time dateTime={new Date(e.at).toISOString()}>{time(e.at)}</time>
             <i>{isIssue(e) ? <CircleAlert size={15}/> : e.app ? <Monitor size={14}/> :
               e.kind === 'deferred' ? <Clock3 size={14}/> : <Activity size={15}/>}</i>
-            <span>{e.app && <b>{e.app} · </b>}{e.proxy ? proxyLabel({condition:e.proxy,localPort:e.localPort}) : timelineLabels[e.kind]}
+            <span>{e.app && <b>{e.app} · </b>}{e.proxy ? describeProxy({condition:e.proxy,localPort:e.localPort}) : timelineLabels[e.kind]}
               {e.area && ' · ' + areaTitle[e.area]}</span>
             {e.outlet && <small>{paths[e.outlet]} · {e.count} 条
               {e.elapsed !== undefined && ' · ' + ((e.count ?? 0) > 1 ? '最长 ' : '') + connectionAge(e.elapsed)}</small>}<ChevronRight size={15}/>
