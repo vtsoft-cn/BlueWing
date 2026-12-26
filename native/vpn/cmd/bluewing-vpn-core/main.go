@@ -37,7 +37,7 @@ import (
 const protocolVersion = 1
 const maxFrame = 4 * 1024 * 1024
 
-var buildRevision = "5d7f5b11fcf231f72a0ec0d888bf0f2eadcce1da+bluewing.19"
+var buildRevision = "5d7f5b11fcf231f72a0ec0d888bf0f2eadcce1da+bluewing.21"
 
 type target struct {
 	GuardOnly       bool     `json:"guardOnly,omitempty"`
@@ -221,6 +221,12 @@ func (c *controller) stop() {
 }
 func normalizeHost(h string) string { return strings.ToLower(strings.TrimSuffix(h, ".")) }
 func safeCode(err error) string {
+	if errors.Is(err, auth.ErrSessionExpired) {
+		return "ATRUST_SESSION_EXPIRED"
+	}
+	if errors.Is(err, atrust.ErrNoReachableNode) {
+		return "ATRUST_NO_REACHABLE_NODE"
+	}
 	var resource *client.ResourceError
 	if errors.As(err, &resource) {
 		return resource.Code
@@ -311,7 +317,21 @@ func (c *controller) setup(s *session, password, sessionData string) (res resour
 		}
 		err = ec.Setup()
 	case "atrust":
-		ac := atrust.NewClient(atrust.ClientOptions{UnderlayDialer: s.dialer})
+		saveSession := func(data []byte) {
+			if s.ctx.Err() == nil {
+				c.emit(event{Type: "sessionUpdated", Generation: s.gen, ProfileID: s.p.ID, Data: string(data)})
+			}
+		}
+		ac := atrust.NewClient(atrust.ClientOptions{
+			Context: s.ctx, UnderlayDialer: s.dialer,
+			OnSessionUpdated: saveSession,
+			OnSessionExpired: func() { c.fail(s, "ATRUST_SESSION_EXPIRED") },
+			OnHealth: func(health atrust.Health) {
+				if s.ctx.Err() == nil {
+					c.emit(event{Type: "atrustHealth", Generation: s.gen, ProfileID: s.p.ID, Data: health})
+				}
+			},
+		})
 		s.lifeMu.Lock()
 		s.c = ac
 		s.closeClient = ac.Close
@@ -333,9 +353,9 @@ func (c *controller) setup(s *session, password, sessionData string) (res resour
 			cached = []byte(sessionData)
 		}
 		var saved []byte
-		saved, err = ac.Setup(atrust.SetupOptions{ServerAddress: s.p.Gateway.Host, ServerPort: s.p.Gateway.Port, LoginMethod: method, ClientData: cached, BestNodesRefreshInterval: time.Minute})
+		saved, err = ac.Setup(atrust.SetupOptions{ServerAddress: s.p.Gateway.Host, ServerPort: s.p.Gateway.Port, LoginMethod: method, ClientData: cached, BestNodesRefreshInterval: time.Minute, SessionRefreshInterval: atrust.DefaultSessionInterval})
 		if err == nil {
-			c.emit(event{Type: "sessionUpdated", Generation: s.gen, ProfileID: s.p.ID, Data: string(saved)})
+			saveSession(saved)
 		}
 	default:
 		return res, errors.New("AUTH_METHOD_UNSUPPORTED")
@@ -393,6 +413,21 @@ func (c *controller) setup(s *session, password, sessionData string) (res resour
 	}}
 	return res, nil
 }
+func (c *controller) reprobe(cmd command) event {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	s := c.active
+	// Command responses never masquerade as a tunnel failure.
+	reply := event{Type: "probeResult", ID: cmd.ID, ProfileID: cmd.ProfileID, Generation: cmd.Generation, Data: false}
+	if s == nil || s.ctx.Err() != nil || s.gen != cmd.Generation || s.p.ID != cmd.ProfileID || s.p.Protocol != "atrust" {
+		return reply
+	}
+	if ac, ok := s.c.(*atrust.Client); ok {
+		reply.Data = ac.RequestProbe()
+	}
+	return reply
+}
+
 func (c *controller) connect(cmd command) {
 	c.stop()
 	ctx, cancel := context.WithCancel(context.Background())
@@ -729,6 +764,8 @@ func main() {
 		case "disconnect":
 			c.stop()
 			c.emit(event{Type: "stopped", Generation: cmd.Generation})
+		case "reprobe":
+			c.emit(c.reprobe(cmd))
 		case "setProbe":
 			c.mu.RLock()
 			s := c.active

@@ -1053,9 +1053,52 @@ public final class OfflineChecks extends Instrumentation {
         ui(()->check(CompanyVpnService.online()&&activity.dialogs.isEmpty(),"stale confirmation is ignored"));
         demo(false);
     }
+    // Render the actual panel with isolated demo profiles. Never start a VPN service.
+    void checkLineHealth(MainActivity host){
+        check(!CompanyVpnService.busy(),"start line checks with an idle service");
+        Enterprise panel=new Enterprise(host);
+        try{
+            CompanyVpnService.kind=VPN;
+            CompanyVpnService.phase="已连接";
+            boolean tested=false;
+            for(JSONObject p:list(VPN)){
+                CompanyVpnService.target=str(p,"id");
+                CompanyVpnService.lineHealth=null;
+                View root=panel.render();
+                View action=find(root,"立即复测");
+                if(!"atrust".equals(str(p,"protocol"))){
+                    check(action==null&&find(root,"线路待验证")==null,"unrelated access has no aTrust controls");
+                    continue;
+                }
+                tested=true;
+                check(action!=null&&!action.isEnabled()&&find(root,"线路待验证")!=null,"await first sample");
+                long next=System.currentTimeMillis()+60000;
+                CompanyVpnService.lineHealth=obj("groups",3,"failedGroups",1,"nextProbeAt",next);
+                panel.tick();
+                check(action.isEnabled()&&find(root,host.getString(R.string.atrust_line_summary,"部分线路异常",2,3,""))!=null,"partial reachability");
+                CompanyVpnService.lineHealth=obj("groups",3,"failedGroups",3,"nextProbeAt",next,"checking",true,"sessionRetrying",true);
+                panel.tick();
+                check(!action.isEnabled()&&find(root,"复测中")==action,"do not enqueue a second check");
+                String retry=host.getString(R.string.atrust_session_retry);
+                check(find(root,host.getString(R.string.atrust_line_summary,"线路暂不可达",0,3,retry))!=null,"session retry and outage");
+                CompanyVpnService.lineHealth=obj("groups",3,"failedGroups",0,"nextProbeAt",next);
+                panel.tick();
+                check(action.isEnabled()&&find(root,host.getString(R.string.atrust_line_summary,"线路正常",3,3,""))!=null,"recovery");
+                CompanyVpnService.lineHealth=obj("groups",3,"failedGroups",0,"nextProbeAt",next-100000);
+                panel.tick();
+                check(find(root,"线路待验证")!=null&&action.isEnabled(),"stale sample permits manual check");
+            }
+            check(tested,"aTrust test profile present");
+        }finally{
+            CompanyVpnService.kind=CompanyVpnService.target="";
+            CompanyVpnService.phase="未连接";
+            CompanyVpnService.lineHealth=null;
+        }
+        check(find(panel.render(),"立即复测")==null,"disconnected profile has no probe");
+    }
     private void interactions()throws Exception{
         Skin.save(c,"current",obj());Skin.save(c,"named",obj());
-        repository();startApp();rapidNavigation();confirmDisconnect();forms();appearance();
+        repository();startApp();ui(()->checkLineHealth(activity));rapidNavigation();confirmDisconnect();forms();appearance();
     }
     private void mark(String name)throws Exception{
         try(FileOutputStream out=c.openFileOutput("qa-"+name+args.getString("captureKey",""),Context.MODE_PRIVATE)){out.write(1);}

@@ -2,7 +2,6 @@ package atrust
 
 import (
 	"context"
-	"crypto/tls"
 	"fmt"
 	"net"
 	"sync"
@@ -55,17 +54,19 @@ func NewL3Tunnel(aTrustClient *Client) (*L3Tunnel, error) {
 		dataChan:          make(chan []byte, 4096),
 		closeCh:           make(chan struct{}),
 	}
-	t.connect = func(ctx context.Context, addr string, conntrackMgr *conntrackMgr) (*l3TunnelConn, error) {
+	t.connect = func(ctx context.Context, group string, conntrackMgr *conntrackMgr) (*l3TunnelConn, error) {
 		info := clientInfo{
-			sid:          aTrustClient.SID,
+			sessionID:    aTrustClient.sessionID,
+			recheck:      aTrustClient.requestSessionCheck,
 			deviceID:     aTrustClient.DeviceID,
 			connectionID: aTrustClient.ConnectionID,
 			username:     aTrustClient.Username,
 		}
-		dialTLS := func(ctx context.Context, network, address string, config *tls.Config) (*tls.Conn, error) {
-			return dialTLSContext(ctx, aTrustClient.underlayDialer, network, address, tlsConfig(config, aTrustClient.tlsKeyLogWriter))
+		conn, addr, err := aTrustClient.dialNodeTLS(ctx, group)
+		if err != nil {
+			return nil, err
 		}
-		return newL3TunnelConn(ctx, dialTLS, addr, info, aTrustClient.SignKey, conntrackMgr, t.updateVIP)
+		return newL3TunnelConn(ctx, conn, addr, info, aTrustClient.SignKey, conntrackMgr, t.updateVIP)
 	}
 
 	ipResources, err := aTrustClient.IPResources()
@@ -173,23 +174,13 @@ func (t *L3Tunnel) waitConnectCall(call *l3TunnelConnectCall) (*l3TunnelConn, er
 }
 
 func (t *L3Tunnel) connectConn(nodeGroupID string) (*l3TunnelConn, error) {
-	t.client.BestNodesRWMutex.RLock()
-	addr := t.client.BestNodes[nodeGroupID]
-	if addr == "" {
-		addr = t.client.BestNodes[t.client.MajorNodeGroup]
-	}
-	t.client.BestNodesRWMutex.RUnlock()
-	if addr == "" {
-		return nil, fmt.Errorf("no available node for group %s", nodeGroupID)
-	}
-
 	ctx, cancel := context.WithTimeout(t.client.lifecycleCtx, 10*time.Second)
 	defer cancel()
 	conntrackMgr, err := t.getConntrackMgr(nodeGroupID)
 	if err != nil {
 		return nil, err
 	}
-	return t.connect(ctx, addr, conntrackMgr)
+	return t.connect(ctx, nodeGroupID, conntrackMgr)
 }
 
 func (t *L3Tunnel) getConntrackMgr(nodeGroupID string) (*conntrackMgr, error) {
@@ -224,23 +215,20 @@ func (t *L3Tunnel) evictConn(nodeGroupID string, conn *l3TunnelConn) {
 	}
 }
 
-func (t *L3Tunnel) evictStaleConns(bestNodes map[string]string, majorNodeGroup string) {
+// A ranking change must not interrupt a live, authorized tunnel. Only
+// withdrawal of the endpoint from its group warrants proactive eviction.
+func (t *L3Tunnel) evictWithdrawnConns(groups map[string]NodeGroup, major string) {
 	t.connsMu.Lock()
-	stale := make([]*l3TunnelConn, 0)
-	for group, conn := range t.conns {
-		addr := bestNodes[group]
-		if addr == "" {
-			addr = bestNodes[majorNodeGroup]
-		}
-		if addr != "" && conn.addr != addr {
-			delete(t.conns, group)
+	var stale []*l3TunnelConn
+	for id, conn := range t.conns {
+		group := groups[resolveGroup(groups, major, id)]
+		if !group.contains(conn.addr) {
+			delete(t.conns, id)
 			stale = append(stale, conn)
 		}
 	}
 	t.connsMu.Unlock()
-
 	for _, conn := range stale {
-		log.DebugPrintf("l3-tunnel best node changed, closing stale connection to %s", conn.addr)
 		_ = conn.Close()
 	}
 }
@@ -250,6 +238,9 @@ func (t *L3Tunnel) forwardFromConn(nodeGroupID string, conn *l3TunnelConn) {
 		pkt, err := conn.ReadPacket()
 		if err != nil {
 			t.evictConn(nodeGroupID, conn)
+			if t.client != nil {
+				t.client.requestProbe(false)
+			}
 			t.startReconnect(nodeGroupID)
 			return
 		}

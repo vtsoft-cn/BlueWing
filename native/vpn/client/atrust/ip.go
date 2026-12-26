@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -80,21 +81,23 @@ func readIPTunnelResponses(reader io.Reader) (net.IP, error) {
 	return net.IPv4(vipData[0], vipData[1], vipData[2], vipData[3]), nil
 }
 
+var ErrNoReachableNode = errors.New("no reachable aTrust node for IP request")
+
 func (c *Client) getIP() error {
-	addr := c.BestNodes[c.MajorNodeGroup]
-	if addr == "" {
-		for _, node := range c.BestNodes {
-			addr = node
-			break
+	group := c.MajorNodeGroup
+	nodes := c.candidates(group)
+	if nodes.primary == "" {
+		for id := range c.NodeGroups {
+			if candidate := c.candidates(id); candidate.primary != "" {
+				group, nodes = id, candidate
+				break
+			}
 		}
 	}
-	if addr == "" {
-		return fmt.Errorf("no reachable node for ip request")
+	if nodes.primary == "" {
+		return ErrNoReachableNode
 	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	conn, err := dialTLSContext(ctx, c.underlayDialer, "tcp", addr, tunnelTLSConfig(c.tlsKeyLogWriter))
+	conn, _, err := c.dialNodeTLS(c.lifecycleCtx, group)
 	if err != nil {
 		return err
 	}
@@ -102,7 +105,12 @@ func (c *Client) getIP() error {
 		_ = conn.Close()
 	}(conn)
 
-	authPayload, err := json.Marshal(authRequestSID{Sid: c.SID})
+	stop := context.AfterFunc(c.lifecycleCtx, func() { _ = conn.NetConn().Close() })
+	defer stop()
+	if err := conn.SetDeadline(time.Now().Add(10 * time.Second)); err != nil {
+		return err
+	}
+	authPayload, err := json.Marshal(authRequestSID{Sid: c.sessionID()})
 	if err != nil {
 		return fmt.Errorf("failed to marshal IP tunnel auth request: %w", err)
 	}
@@ -111,9 +119,6 @@ func (c *Client) getIP() error {
 		return err
 	}
 
-	if err := conn.SetReadDeadline(time.Now().Add(10 * time.Second)); err != nil {
-		return err
-	}
 	ip, err := readIPTunnelResponses(conn)
 	if err != nil {
 		return err

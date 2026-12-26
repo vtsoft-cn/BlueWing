@@ -22,6 +22,15 @@ var tunnelTrustMu sync.Mutex
 // The caller checks the peer after the handshake proves possession of the key
 // and before it sends the aTrust session ID or opens the tunnel to traffic.
 func ATrustTunnelTLS(address string) (*tls.Config, func(tls.ConnectionState) error) {
+	return tunnelTLS(address, true)
+}
+
+// A background probe may validate trust, but must never enroll a new peer.
+func ATrustProbeTLS(address string) (*tls.Config, func(tls.ConnectionState) error) {
+	return tunnelTLS(address, false)
+}
+
+func tunnelTLS(address string, remember bool) (*tls.Config, func(tls.ConnectionState) error) {
 	mu.RLock()
 	p := policy
 	mu.RUnlock()
@@ -36,11 +45,11 @@ func ATrustTunnelTLS(address string) (*tls.Config, func(tls.ConnectionState) err
 	endpoint := sha256.Sum256([]byte(strings.ToLower(address)))
 	file := filepath.Join(p.TunnelTrustDir, hex.EncodeToString(endpoint[:])+".peer")
 	return config, func(state tls.ConnectionState) error {
-		return verifyTunnelPeer(file, config.ServerName, config.RootCAs, state.PeerCertificates)
+		return verifyTunnelPeer(file, config.ServerName, config.RootCAs, state.PeerCertificates, remember)
 	}
 }
 
-func verifyTunnelPeer(file, name string, roots *x509.CertPool, certificates []*x509.Certificate) error {
+func verifyTunnelPeer(file, name string, roots *x509.CertPool, certificates []*x509.Certificate, remember bool) error {
 	if len(certificates) == 0 {
 		return errors.New("TLS_UNTRUSTED: no tunnel certificate")
 	}
@@ -75,6 +84,9 @@ func verifyTunnelPeer(file, name string, roots *x509.CertPool, certificates []*x
 		return systemErr
 	}
 	if systemErr == nil {
+		if !remember {
+			return nil
+		}
 		return rememberTunnelPeer(file, systemTunnelTrust)
 	}
 	if !bytes.Equal(leaf.RawSubject, leaf.RawIssuer) || leaf.CheckSignature(leaf.SignatureAlgorithm, leaf.RawTBSCertificate, leaf.Signature) != nil {
@@ -85,6 +97,9 @@ func verifyTunnelPeer(file, name string, roots *x509.CertPool, certificates []*x
 	options.Roots.AddCert(leaf)
 	if _, err := leaf.Verify(options); err != nil {
 		return err
+	}
+	if !remember {
+		return nil
 	}
 	return rememberTunnelPeer(file, fingerprint)
 }

@@ -31,9 +31,13 @@ type SessionOptions struct {
 }
 
 type ClientOptions struct {
-	Session         SessionOptions
-	UnderlayDialer  client.UnderlayDialer
-	TLSKeyLogWriter io.Writer
+	Context          context.Context
+	OnHealth         func(Health)
+	OnSessionUpdated func([]byte)
+	OnSessionExpired func()
+	Session          SessionOptions
+	UnderlayDialer   client.UnderlayDialer
+	TLSKeyLogWriter  io.Writer
 }
 
 type SetupOptions struct {
@@ -44,14 +48,19 @@ type SetupOptions struct {
 	ClientData               []byte
 	ResourceData             []byte
 	BestNodesRefreshInterval time.Duration
+	SessionRefreshInterval   time.Duration
 }
 
 type Client struct {
-	Username     string
-	SID          string
-	DeviceID     string
-	ConnectionID string
-	SignKey      string
+	Username         string
+	sid              string
+	sessionMu        sync.RWMutex
+	sessionCheckNow  chan struct{}
+	onSessionUpdated func([]byte)
+	onSessionExpired func()
+	DeviceID         string
+	ConnectionID     string
+	SignKey          string
 
 	serverAddress   string
 	ipResources     []client.IPResource
@@ -62,10 +71,9 @@ type Client struct {
 	dnsServer       string
 	dnsServers      []string
 
-	MajorNodeGroup   string
-	NodeGroups       map[string]NodeGroup
-	BestNodes        map[string]string
-	BestNodesRWMutex sync.RWMutex
+	MajorNodeGroup string
+	NodeGroups     map[string]NodeGroup
+	monitor        routeMonitor
 
 	ipMu sync.RWMutex
 	ip   net.IP // Client IP
@@ -85,26 +93,40 @@ type Client struct {
 }
 
 func NewClient(options ClientOptions) *Client {
-	lifecycleCtx, lifecycleCancel := context.WithCancel(context.Background())
+	parent := options.Context
+	if parent == nil {
+		parent = context.Background()
+	}
+	lifecycleCtx, lifecycleCancel := context.WithCancel(parent)
 	return &Client{
-		Username:        options.Session.Username,
-		SID:             options.Session.SID,
-		DeviceID:        options.Session.DeviceID,
-		SignKey:         options.Session.SignKey,
-		underlayDialer:  options.UnderlayDialer,
-		tlsKeyLogWriter: options.TLSKeyLogWriter,
-		lifecycleCtx:    lifecycleCtx,
-		lifecycleCancel: lifecycleCancel,
+		monitor:          routeMonitor{wake: make(chan struct{}, 1), notify: options.OnHealth},
+		Username:         options.Session.Username,
+		sid:              options.Session.SID,
+		sessionCheckNow:  make(chan struct{}, 1),
+		onSessionUpdated: options.OnSessionUpdated,
+		onSessionExpired: options.OnSessionExpired,
+		DeviceID:         options.Session.DeviceID,
+		SignKey:          options.Session.SignKey,
+		underlayDialer:   options.UnderlayDialer,
+		tlsKeyLogWriter:  options.TLSKeyLogWriter,
+		lifecycleCtx:     lifecycleCtx,
+		lifecycleCancel:  lifecycleCancel,
 	}
 }
 
 func (c *Client) canResume(resourceData []byte) bool {
-	return c.SID != "" && c.DeviceID != "" && resourceData != nil
+	return c.sessionID() != "" && c.DeviceID != "" && resourceData != nil
 }
 
 func (c *Client) Close() {
 	c.closeOnce.Do(func() {
 		c.lifecycleCancel()
+		c.sessionMu.Lock()
+		c.sid = ""
+		c.sessionMu.Unlock()
+		c.monitor.mu.Lock()
+		c.monitor.routes = nil
+		c.monitor.mu.Unlock()
 		c.l3TunnelMu.Lock()
 		tunnel := c.l3Tunnel
 		c.l3TunnelMu.Unlock()
@@ -252,7 +274,6 @@ func SetTrusted(serverAddress string, serverPort int, authData []byte, trusted b
 			return err
 		}
 	}
-	log.DebugPrintf("Given auth data: %+v", clientAuthData)
 
 	if clientAuthData.DeviceID == "" {
 		clientAuthData.DeviceID = strings.ToLower(randHex(32))
@@ -321,7 +342,6 @@ func (c *Client) Setup(options SetupOptions) ([]byte, error) {
 			return nil, err
 		}
 	}
-	log.DebugPrintf("Given auth data: %+v", clientAuthData)
 	if clientAuthData.DeviceID == "" && c.DeviceID != "" {
 		clientAuthData.DeviceID = c.DeviceID
 	}
@@ -350,7 +370,8 @@ func (c *Client) Setup(options SetupOptions) ([]byte, error) {
 	log.Printf("aTrust TCP tunnel zero-RTT: %t", c.tcpTunnelZeroRTT)
 
 	resourceData := options.ResourceData
-	if c.canResume(resourceData) {
+	resume := c.canResume(resourceData)
+	if resume {
 		log.Println("Skipping login")
 
 		c.ConnectionID = buildConnectionID(c.DeviceID)
@@ -379,15 +400,21 @@ func (c *Client) Setup(options SetupOptions) ([]byte, error) {
 			return nil, err
 		}
 		c.Username = loginResult.Username
-		c.SID = loginResult.SID
-		clientAuthData.Cookies = loginResult.Cookies
 
 		resourceData, err = sess.ClientResource()
 		if err != nil {
 			log.Println("Error fetching client resource:", err)
 			return nil, err
 		}
-
+		// Resource discovery can rotate sid after login.
+		snapshot, err := sess.Snapshot()
+		if err != nil {
+			return nil, err
+		}
+		if !c.setSessionID(snapshot.SID) {
+			return nil, c.lifecycleCtx.Err()
+		}
+		clientAuthData.Cookies = snapshot.Cookies
 	}
 	authData, err := json.Marshal(clientAuthData)
 	if err != nil {
@@ -399,9 +426,11 @@ func (c *Client) Setup(options SetupOptions) ([]byte, error) {
 		return nil, err
 	}
 
-	log.DebugPrintf("SID: %s, DeviceID: %s, ConnectionID: %s, SignKey: %s", c.SID, c.DeviceID, c.ConnectionID, c.SignKey)
-
-	c.BestNodes = getBestNodes(c.NodeGroups, c.underlayDialer.DialContext, c.tlsKeyLogWriter)
+	fresh, err := c.probeNodes(c.lifecycleCtx)
+	if err != nil {
+		return nil, err
+	}
+	c.applyProbe(fresh, options.BestNodesRefreshInterval)
 
 	err = c.getIP()
 	if err != nil {
@@ -414,6 +443,11 @@ func (c *Client) Setup(options SetupOptions) ([]byte, error) {
 		return nil, fmt.Errorf("failed to create L3 tunnel: %v", err)
 	}
 	c.l3TunnelMu.Lock()
+	if err := c.lifecycleCtx.Err(); err != nil {
+		c.l3TunnelMu.Unlock()
+		l3Tunnel.Close()
+		return nil, err
+	}
 	c.l3Tunnel = l3Tunnel
 	c.l3TunnelMu.Unlock()
 
@@ -421,6 +455,9 @@ func (c *Client) Setup(options SetupOptions) ([]byte, error) {
 		go c.updateBestNodes(c.lifecycleCtx, options.BestNodesRefreshInterval)
 	}
 
+	if !resume && options.SessionRefreshInterval > 0 {
+		go c.maintainSession(sess.SessionChecker(), clientAuthData, options.SessionRefreshInterval)
+	}
 	return authData, nil
 }
 

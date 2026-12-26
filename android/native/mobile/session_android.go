@@ -39,7 +39,7 @@ func (protectedDialer) ExcludeIP(net.IP) {}
 
 type Session struct {
 	ctx           context.Context
-	cancel        context.CancelFunc
+	cancel        context.CancelCauseFunc
 	mu            sync.Mutex
 	client        client.Client
 	closeClient   func()
@@ -51,7 +51,7 @@ type Session struct {
 }
 
 func NewSession() *Session {
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancelCause(context.Background())
 	return &Session{ctx: ctx, cancel: cancel}
 }
 
@@ -127,13 +127,27 @@ func (s *Session) Connect(protocol, host string, port int, domain, user, passwor
 		s.closeClient = ec.Close
 		setup = ec.Setup
 	case "atrust":
-		ac := atrust.NewClient(atrust.ClientOptions{UnderlayDialer: dialer})
+		ac := atrust.NewClient(atrust.ClientOptions{
+			UnderlayDialer: dialer, Context: s.ctx,
+			OnHealth: func(health atrust.Health) {
+				if data, err := json.Marshal(health); err == nil && s.ctx.Err() == nil {
+					platform.Report("atrust-health", string(data))
+				}
+			},
+			OnSessionExpired: func() { s.cancel(auth.ErrSessionExpired) },
+		})
 		s.client = ac
 		s.closeClient = ac.Close
 		setup = func() error {
 			_, err := ac.Setup(atrust.SetupOptions{ServerAddress: host, ServerPort: port,
 				LoginMethod:              auth.PasswordLogin{Username: user, Password: password, Domain: domain},
-				BestNodesRefreshInterval: time.Minute})
+				BestNodesRefreshInterval: time.Minute, SessionRefreshInterval: atrust.DefaultSessionInterval})
+			if errors.Is(err, atrust.ErrNoReachableNode) {
+				return errors.New("aTrust 网关已认证，但没有可用的接入线路，请检查网络后重试")
+			}
+			if errors.Is(err, auth.ErrSessionExpired) {
+				return errors.New("aTrust 登录已过期，请重新连接并完成身份验证")
+			}
 			return err
 		}
 	default:
@@ -162,6 +176,14 @@ func (s *Session) Connect(protocol, host string, port int, domain, user, passwor
 		return err
 	}
 	return nil
+}
+
+// Reprobe only wakes the active aTrust monitor. Never start another tunnel.
+func (s *Session) Reprobe() bool {
+	s.mu.Lock()
+	ac, _ := s.client.(*atrust.Client)
+	s.mu.Unlock()
+	return ac != nil && s.ctx.Err() == nil && ac.RequestProbe()
 }
 
 func (s *Session) Stats() string {
@@ -316,11 +338,14 @@ func (s *Session) Forward(fd int32, companySuffixes, publicServers string) error
 	for i := 1; i < pumps; i++ {
 		<-done
 	}
+	if errors.Is(context.Cause(s.ctx), auth.ErrSessionExpired) {
+		return errors.New("aTrust 登录已过期，请重新连接并完成身份验证")
+	}
 	return err
 }
 
 func (s *Session) Close() {
-	s.cancel()
+	s.cancel(nil)
 	s.once.Do(func() {
 		s.mu.Lock()
 		done := s.closeClient

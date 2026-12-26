@@ -47,27 +47,34 @@ func TestTunnelTrustRemembersAKnownKeyForEachNode(t *testing.T) {
 	dir := t.TempDir()
 	file := filepath.Join(dir, "first.peer")
 	roots := x509.NewCertPool()
+	if err := verifyTunnelPeer(file, "192.0.2.10", roots, []*x509.Certificate{other}, false); err != nil {
+		t.Fatal(err)
+	}
+	// The first actual connection must still be able to enroll its key.
 	for _, cert := range []*x509.Certificate{first, renewed} {
-		if err := verifyTunnelPeer(file, "192.0.2.10", roots, []*x509.Certificate{cert}); err != nil {
+		if err := verifyTunnelPeer(file, "192.0.2.10", roots, []*x509.Certificate{cert}, true); err != nil {
 			t.Fatalf("serial %s rejected: %v", cert.SerialNumber, err)
 		}
 	}
-	if err := verifyTunnelPeer(file, "192.0.2.10", roots, []*x509.Certificate{other}); err == nil || !strings.Contains(err.Error(), "pin mismatch") {
+	if err := verifyTunnelPeer(file, "192.0.2.10", roots, []*x509.Certificate{other}, true); err == nil || !strings.Contains(err.Error(), "pin mismatch") {
 		t.Fatalf("unexpected result for changed key: %v", err)
 	}
-	if err := verifyTunnelPeer(filepath.Join(dir, "other.peer"), "192.0.2.11", roots, []*x509.Certificate{other}); err != nil {
+	if err := verifyTunnelPeer(file, "192.0.2.10", roots, []*x509.Certificate{other}, false); err == nil {
+		t.Fatal("probe ignored enrolled identity")
+	}
+	if err := verifyTunnelPeer(filepath.Join(dir, "other.peer"), "192.0.2.11", roots, []*x509.Certificate{other}, true); err != nil {
 		t.Fatalf("second node must enroll independently: %v", err)
 	}
 
 	trustedFile := filepath.Join(dir, "verified.peer")
 	roots.AddCert(first)
-	if err := verifyTunnelPeer(trustedFile, "sdp.example", roots, []*x509.Certificate{first}); err != nil {
+	if err := verifyTunnelPeer(trustedFile, "sdp.example", roots, []*x509.Certificate{first}, true); err != nil {
 		t.Fatal(err)
 	}
 	if contents, err := os.ReadFile(trustedFile); err != nil || string(contents) != systemTunnelTrust {
 		t.Fatalf("expected system trust, got %q, %v", contents, err)
 	}
-	if err := verifyTunnelPeer(trustedFile, "sdp.example", roots, []*x509.Certificate{other}); err == nil {
+	if err := verifyTunnelPeer(trustedFile, "sdp.example", roots, []*x509.Certificate{other}, true); err == nil {
 		t.Fatal("a system-trusted node must not switch to first-use trust")
 	}
 }

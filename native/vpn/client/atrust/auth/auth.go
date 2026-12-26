@@ -92,10 +92,11 @@ func (i ServerVersionInfo) TCPTunnelZeroRTT() bool {
 }
 
 type Session struct {
-	client     *http.Client
-	deviceID   string
-	username   string
-	totpSecret string
+	client               *http.Client
+	maintenanceTransport http.RoundTripper
+	deviceID             string
+	username             string
+	totpSecret           string
 
 	baseHost string
 	baseURL  string
@@ -128,11 +129,12 @@ func NewSession(server string, tlsKeyLogWriter io.Writer, dialContext ...client.
 	client := &http.Client{Transport: bluewing.Transport(tr), Jar: jar, Timeout: 20 * time.Second}
 
 	return &Session{
-		client:   client,
-		baseHost: server,
-		baseURL:  "https://" + server,
-		rid:      base64.StdEncoding.EncodeToString([]byte(server)),
-		response: make(map[string]json.RawMessage),
+		client:               client,
+		maintenanceTransport: tr,
+		baseHost:             server,
+		baseURL:              "https://" + server,
+		rid:                  base64.StdEncoding.EncodeToString([]byte(server)),
+		response:             make(map[string]json.RawMessage),
 	}
 }
 
@@ -331,6 +333,7 @@ func (s *Session) Login(method LoginMethod, opts LoginOptions) (LoginResult, err
 
 	s.deviceID = opts.DeviceID
 	s.totpSecret = opts.TOTPSecret
+	defer func() { s.totpSecret = ""; s.ticket = "" }()
 	s.env = base64.StdEncoding.EncodeToString([]byte(`{"deviceId":"` + opts.DeviceID + `"}`))
 
 	isLogin, authInfoList, err := s.authConfig(false, true)

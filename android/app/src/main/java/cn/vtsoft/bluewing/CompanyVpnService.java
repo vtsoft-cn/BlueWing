@@ -34,6 +34,7 @@ import proxymobile.Proxymobile;
  * previous native tunnel, outstanding prompts and callbacks to be released. */
 public final class CompanyVpnService extends VpnService {
     static final String CONNECT="cn.vtsoft.bluewing.CONNECT";
+    static final String REPROBE="cn.vtsoft.bluewing.REPROBE";
     static final String DISCONNECT="cn.vtsoft.bluewing.DISCONNECT";
     private static final String CHANNEL="bluewing-connection";
     private static final int NOTICE=11;
@@ -42,6 +43,7 @@ public final class CompanyVpnService extends VpnService {
     private static final ScheduledExecutorService COUNTERS=Executors.newSingleThreadScheduledExecutor();
     static volatile Runnable listener;
     static volatile String phase="未连接", failure="", kind="", target="", title="", resources="";
+    static volatile JSONObject lineHealth;
     static volatile long started;
     static volatile Challenge pending;
     static volatile Traffic.Frame traffic=Traffic.EMPTY;
@@ -74,6 +76,14 @@ public final class CompanyVpnService extends VpnService {
 
     @Override public int onStartCommand(Intent intent,int flags,int startId){
         lastStart=startId;
+        if(intent!=null&&REPROBE.equals(intent.getAction())){
+            if(active==null)stopSelfResult(startId);
+            else if(online()&&!active.cancelled&&active.session!=null&&lineHealth!=null
+                &&is(VPN,intent.getStringExtra("id"))&&started==intent.getLongExtra("session",-1)){
+                if(!active.session.reprobe())android.widget.Toast.makeText(this,"请稍后再复测",android.widget.Toast.LENGTH_SHORT).show();
+            }
+            return START_NOT_STICKY;
+        }
         if(intent==null||!CONNECT.equals(intent.getAction())){
             if(active==null)stopSelfResult(startId);
             else if(intent==null||!intent.hasExtra("session")
@@ -93,7 +103,7 @@ public final class CompanyVpnService extends VpnService {
         active=run;
         kind=requested;target=id;
         title=str(find(kind,target),"name");
-        failure="";resources="";started=0;traffic=Traffic.EMPTY;pending=null;
+        failure="";resources="";lineHealth=null;started=0;traffic=Traffic.EMPTY;pending=null;
         render(run,"正在连接");
         WORKER.execute(run);
         return START_NOT_STICKY;
@@ -123,7 +133,7 @@ public final class CompanyVpnService extends VpnService {
 
     private void finish(Attempt run,String problem){
         if(active!=run||destroyed)return;
-        active=null;pending=null;
+        active=null;pending=null;lineHealth=null;
         if(run.cancelled&&VPN.equals(run.list)&&started!=0){
             android.widget.Toast.makeText(this,"已断开「"+title+"」",android.widget.Toast.LENGTH_SHORT).show();
         }
@@ -143,7 +153,7 @@ public final class CompanyVpnService extends VpnService {
         destroyed=true;
         if(active!=null){
             active.cancel();active=null;
-            pending=null;phase="未连接";started=0;changed();
+            pending=null;lineHealth=null;phase="未连接";started=0;changed();
         }
         super.onDestroy();
     }
@@ -285,6 +295,13 @@ public final class CompanyVpnService extends VpnService {
         }
         @Override public void report(String step,String message){
             if(cancelled)return;
+            if("atrust-health".equals(step)){
+                try{
+                    JSONObject sample=new JSONObject(message);
+                    MAIN.post(()->{if(!cancelled&&!destroyed&&active==this)lineHealth=sample;});
+                }catch(org.json.JSONException ignored){ /* Keep the previous sample until it expires. */ }
+                return;
+            }
             log(step+" · "+message);
             if(step.equals("authenticated"))status("建立隧道");
             if(step.equals("ready")){

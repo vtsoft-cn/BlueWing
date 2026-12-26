@@ -2,14 +2,15 @@ package atrust
 
 import (
 	"context"
-	"io"
+	"errors"
+	"net"
+	"slices"
 	"strconv"
-	"strings"
+	"sync"
 	"time"
 
-	"github.com/mythologyli/zju-connect/client"
+	"github.com/mythologyli/zju-connect/internal/bluewing"
 	"github.com/mythologyli/zju-connect/internal/ping"
-	"github.com/mythologyli/zju-connect/log"
 )
 
 const pingNum = 3
@@ -19,15 +20,43 @@ type NodeGroup struct {
 	LAN []string
 }
 
-type nodeGroupsProbeFunc func(map[string][]string) map[string]string
-
-func getBestNodes(nodeGroups map[string]NodeGroup, dialContext client.DialContextFunc, keyLogWriter io.Writer) map[string]string {
-	return selectBestNodes(nodeGroups, func(nodeGroups map[string][]string) map[string]string {
-		return getBestReachableNodes(nodeGroups, dialContext, keyLogWriter)
-	})
+// Addresses are scoped to one authenticated resource group. A backup is
+// selected only from peers that answered the same round of probes.
+type nodePair struct {
+	primary, backup string
 }
 
-func selectBestNodes(nodeGroups map[string]NodeGroup, probe nodeGroupsProbeFunc) map[string]string {
+func (g NodeGroup) contains(address string) bool {
+	return address != "" && (slices.Contains(g.WAN, address) || slices.Contains(g.LAN, address))
+}
+
+func (c *Client) probeNodes(ctx context.Context) (map[string]nodePair, error) {
+	var handshakeErr error
+	var first sync.Once
+	probe := func(ctx context.Context, address string) (net.Conn, error) {
+		conn, err := openTLS(ctx, c.underlayDialer, "tcp", address, tunnelTLSConfig(c.tlsKeyLogWriter), bluewing.ATrustProbeTLS)
+		if err != nil {
+			var transport *transportError
+			if !errors.As(err, &transport) {
+				first.Do(func() { handshakeErr = err })
+			}
+			return nil, err
+		}
+		// This is only a handshake. Close the raw socket without letting
+		// close_notify block a cancelled probe on a broken connection.
+		return conn.NetConn(), nil
+	}
+	nodes := selectBestNodes(c.NodeGroups, func(groups map[string][]string) map[string]nodePair {
+		return getBestReachableNodes(ctx, groups, probe)
+	})
+	if len(nodes) == 0 && handshakeErr != nil {
+		return nodes, handshakeErr
+	}
+	return nodes, ctx.Err()
+}
+
+func selectBestNodes[T comparable](nodeGroups map[string]NodeGroup, probe func(map[string][]string) map[string]T) map[string]T {
+	var empty T
 	wanNodeGroups := make(map[string][]string, len(nodeGroups))
 	for group, nodes := range nodeGroups {
 		wanNodeGroups[group] = nodes.WAN
@@ -36,7 +65,7 @@ func selectBestNodes(nodeGroups map[string]NodeGroup, probe nodeGroupsProbeFunc)
 
 	fallbackNodeGroups := make(map[string][]string)
 	for group, nodes := range nodeGroups {
-		if bestNodes[group] == "" && len(nodes.LAN) > 0 {
+		if bestNodes[group] == empty && len(nodes.LAN) > 0 {
 			fallbackNodeGroups[group] = nodes.LAN
 		}
 	}
@@ -50,62 +79,69 @@ func selectBestNodes(nodeGroups map[string]NodeGroup, probe nodeGroupsProbeFunc)
 	return bestNodes
 }
 
-func getBestReachableNodes(nodeGroups map[string][]string, dialContext client.DialContextFunc, keyLogWriter io.Writer) map[string]string {
-	bestNodes := make(map[string]string)
-	for group, nodes := range nodeGroups {
-		if len(nodes) > 0 {
-			var pingList []*ping.TCPing
-			var chList []<-chan struct{}
-
-			for _, node := range nodes {
-				parts := strings.Split(node, ":")
-				host := parts[0]
-				port, err := strconv.Atoi(parts[1])
-				if err != nil {
-					continue
-				}
-
-				tcping := ping.NewTCPing()
-				tcping.SetDialContext(dialContext)
-				tcping.SetKeyLogWriter(keyLogWriter)
-				target := ping.Target{
-					Protocol: ping.TCP,
-					Host:     host,
-					Port:     port,
-					Counter:  pingNum,
-					Interval: time.Duration(0.5 * float64(time.Second)),
-					Timeout:  time.Duration(1 * float64(time.Second)),
-				}
-				tcping.SetTarget(&target)
-
-				pingList = append(pingList, tcping)
-				ch := tcping.Start()
-				chList = append(chList, ch)
+// A shared endpoint is sampled once per round, even if several groups use it.
+// Bound concurrent dials independently of the size of the resource manifest.
+func getBestReachableNodes(ctx context.Context, groups map[string][]string, dial func(context.Context, string) (net.Conn, error)) map[string]nodePair {
+	const maxConcurrent = 12
+	probes := make(map[string]*ping.TCPing)
+	slots := make(chan struct{}, maxConcurrent)
+	var wg sync.WaitGroup
+outer:
+	for _, nodes := range groups {
+		for _, address := range nodes {
+			if probes[address] != nil {
+				continue
 			}
-
-			for _, ch := range chList {
-				<-ch
+			host, service, err := net.SplitHostPort(address)
+			if err != nil || host == "" {
+				continue
 			}
-
-			bestScore := time.Duration(0)
-			bestNode := ""
-			for i, tcping := range pingList {
-				result := tcping.Result()
-				score, reachable := nodeProbeScore(result)
-				if reachable && (bestScore == 0 || score < bestScore) {
-					bestNode = nodes[i]
-					bestScore = score
-				}
+			port, err := strconv.ParseUint(service, 10, 16)
+			if err != nil || port == 0 {
+				continue
 			}
-
-			if bestNode != "" {
-				bestNodes[group] = bestNode
-				log.Printf("Best node in group %s: %s with quality score %d ms", group, bestNode, bestScore.Milliseconds())
+			select {
+			case <-ctx.Done():
+				break outer
+			case slots <- struct{}{}:
 			}
+			probe := ping.NewTCPing()
+			probe.SetTLSProbe(func(ctx context.Context) (net.Conn, error) { return dial(ctx, address) })
+			probe.SetTarget(&ping.Target{Protocol: ping.TCP, Host: host, Port: int(port),
+				Counter: pingNum, Interval: 500 * time.Millisecond, Timeout: time.Second})
+			probes[address] = probe
+			wg.Go(func() {
+				defer func() { <-slots }()
+				<-probe.StartWithContext(ctx)
+			})
 		}
 	}
-
-	return bestNodes
+	wg.Wait()
+	selected := make(map[string]nodePair)
+	for group, nodes := range groups {
+		var pair nodePair
+		var first, second time.Duration
+		for _, address := range nodes {
+			p := probes[address]
+			if p == nil || address == pair.primary || address == pair.backup {
+				continue
+			}
+			score, ok := nodeProbeScore(p.Result())
+			if !ok {
+				continue
+			}
+			if pair.primary == "" || score < first {
+				pair.backup, second = pair.primary, first
+				pair.primary, first = address, score
+			} else if pair.backup == "" || score < second {
+				pair.backup, second = address, score
+			}
+		}
+		if pair.primary != "" {
+			selected[group] = pair
+		}
+	}
+	return selected
 }
 
 func nodeProbeScore(result *ping.Result) (time.Duration, bool) {
@@ -117,29 +153,4 @@ func nodeProbeScore(result *ping.Result) (time.Duration, bool) {
 		penalty = result.Target.Timeout
 	}
 	return result.Avg() + time.Duration(result.Failed())*penalty, true
-}
-
-func (c *Client) updateBestNodes(ctx context.Context, interval time.Duration) {
-	ticker := time.NewTicker(interval)
-	defer ticker.Stop()
-
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-		}
-
-		bestNodes := getBestNodes(c.NodeGroups, c.underlayDialer.DialContext, c.tlsKeyLogWriter)
-		c.BestNodesRWMutex.Lock()
-		c.BestNodes = bestNodes
-		c.BestNodesRWMutex.Unlock()
-
-		c.l3TunnelMu.Lock()
-		tunnel := c.l3Tunnel
-		c.l3TunnelMu.Unlock()
-		if tunnel != nil {
-			tunnel.evictStaleConns(bestNodes, c.MajorNodeGroup)
-		}
-	}
 }

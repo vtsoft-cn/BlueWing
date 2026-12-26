@@ -20,6 +20,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/mythologyli/zju-connect/client/atrust/auth"
 	"github.com/mythologyli/zju-connect/internal/zctcpip"
 	"github.com/mythologyli/zju-connect/log"
 )
@@ -59,7 +60,8 @@ var dataFramePool = sync.Pool{
 }
 
 type clientInfo struct {
-	sid          string
+	recheck      func()
+	sessionID    func() string
 	deviceID     string
 	connectionID string
 	username     string
@@ -173,12 +175,7 @@ type frame struct {
 	payload []byte
 }
 
-func newL3TunnelConn(ctx context.Context, dialTLS func(context.Context, string, string, *tls.Config) (*tls.Conn, error), addr string, info clientInfo, signKeyHex string, conntrackMgr *conntrackMgr, onVIP func([]net.IP)) (*l3TunnelConn, error) {
-	tlsConn, err := dialTLS(ctx, "tcp", addr, tunnelTLSConfig(nil))
-	if err != nil {
-		return nil, err
-	}
-
+func newL3TunnelConn(ctx context.Context, tlsConn *tls.Conn, addr string, info clientInfo, signKeyHex string, conntrackMgr *conntrackMgr, onVIP func([]net.IP)) (*l3TunnelConn, error) {
 	signKey, err := hex.DecodeString(signKeyHex)
 	if err != nil {
 		_ = tlsConn.Close()
@@ -211,14 +208,19 @@ func newL3TunnelConn(ctx context.Context, dialTLS func(context.Context, string, 
 }
 
 func (c *l3TunnelConn) withContextDeadline(ctx context.Context, operation func() error) error {
-	deadline, ok := ctx.Deadline()
-	if !ok {
-		return operation()
-	}
-	if err := c.tlsConn.SetDeadline(deadline); err != nil {
+	if err := ctx.Err(); err != nil {
 		return err
 	}
+	if deadline, ok := ctx.Deadline(); ok {
+		if err := c.tlsConn.SetDeadline(deadline); err != nil {
+			return err
+		}
+	}
+	stop := context.AfterFunc(ctx, func() { _ = c.tlsConn.NetConn().Close() })
 	operationErr := operation()
+	if !stop() || ctx.Err() != nil {
+		return ctx.Err()
+	}
 	clearErr := c.tlsConn.SetDeadline(time.Time{})
 	if operationErr != nil {
 		return operationErr
@@ -527,6 +529,11 @@ func (c *l3TunnelConn) handleAuthResp(status byte, payload []byte) {
 		return
 	}
 	authID := ct.authID
+	if auth.IsSessionRejection(resp.Code) && c.info.recheck != nil {
+		c.info.recheck()
+		c.completeAuthentication(authID, "", auth.ErrSessionExpired)
+		return
+	}
 	if status != 0 {
 		if status == authImmediateRetryStatus {
 			c.scheduleAuthRetry(authID, 0)
@@ -622,7 +629,6 @@ func (c *l3TunnelConn) writeRaw(label string, data []byte) error {
 	c.writeMu.Lock()
 	defer c.writeMu.Unlock()
 	log.DebugPrintf("l3-tunnel %s len=%d", label, len(data))
-	log.DebugDumpHex(data)
 	_, err := c.tlsConn.Write(data)
 	return err
 }
@@ -632,7 +638,7 @@ func buildAuthRequest(info clientInfo, signKey []byte, meta packetMeta, ct *conn
 	env := defaultEnv(info)
 
 	req := authRequestIP{
-		Sid:           info.sid,
+		Sid:           info.sessionID(),
 		AppID:         ct.appID,
 		URL:           url,
 		DeviceID:      info.deviceID,
@@ -868,11 +874,10 @@ func logFrame(prefix string, data []byte) {
 	} else {
 		log.DebugPrintf("l3-tunnel %s frame len=%d", prefix, len(data))
 	}
-	log.DebugDumpHex(data)
 }
 
 func (c *l3TunnelConn) authTunnel() error {
-	req, err := json.Marshal(authRequestSID{Sid: c.info.sid})
+	req, err := json.Marshal(authRequestSID{Sid: c.info.sessionID()})
 	if err != nil {
 		return err
 	}
@@ -910,7 +915,6 @@ func (c *l3TunnelConn) authTunnel() error {
 		}
 	}
 	log.DebugPrintf("l3-tunnel recv tunnel auth payload len=%d status=%d", len(payload), status)
-	log.DebugDumpHex(payload)
 	if status != 0 {
 		return fmt.Errorf("l3-tunnel tunnel auth status %d", status)
 	}
@@ -918,6 +922,10 @@ func (c *l3TunnelConn) authTunnel() error {
 		var resp authResponseSID
 		if err := json.Unmarshal(payload, &resp); err != nil {
 			return err
+		}
+		if auth.IsSessionRejection(resp.Code) && c.info.recheck != nil {
+			c.info.recheck()
+			return auth.ErrSessionExpired
 		}
 		if resp.Code != 0 {
 			return fmt.Errorf("l3-tunnel tunnel auth failed: %d %s", resp.Code, resp.Message)

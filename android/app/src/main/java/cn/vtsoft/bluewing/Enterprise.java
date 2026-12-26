@@ -4,6 +4,7 @@ import static cn.vtsoft.bluewing.Profiles.*;
 import static cn.vtsoft.bluewing.CompanyVpnService.*;
 import static cn.vtsoft.bluewing.Skin.*;
 
+import android.content.Intent;
 import android.view.*;
 import android.widget.*;
 import java.net.URI;
@@ -15,12 +16,16 @@ import mobile.Mobile;
 final class Enterprise extends Panel {
     private static final String[] KEYS={"easyconnect","atrust","softether"};
     private static final String[] LABELS={"EasyConnect","aTrust","SoftEther"};
+    private TextView lineSummary,lineAction;
+    private JSONObject previous;
+    private boolean stale;
     Enterprise(MainActivity app){super(app);}
     static String label(JSONObject profile){
         int index=Arrays.asList(KEYS).indexOf(str(profile,"protocol"));
         return index<0?"企业 VPN":LABELS[index];
     }
     @Override View render(){
+        lineSummary=null;lineAction=null;previous=null;stale=false;
         LinearLayout frame=frame("企业 VPN",false),page=page();
         add(top(frame),link("＋ 新增",()->editor(null)));
         List<JSONObject> all=list(VPN);
@@ -67,10 +72,41 @@ final class Enterprise extends Panel {
         next.setMinHeight(dp(40));pad(next,16,9,16,9);
         next.setContentDescription(button+" "+str(p,"name"));
         if(active&&pending==null)next.setTextColor(s.bad);
+        if(active&&online()&&"atrust".equals(str(p,"protocol"))){
+            gap(card,8);
+            LinearLayout health=add(card,row());
+            lineSummary=txt("线路待验证",12,s.muted,false);
+            flex(health,lineSummary);
+            long sessionId=started;
+            lineAction=add(health,link("立即复测",()->app.startService(new Intent(app,CompanyVpnService.class)
+                .setAction(REPROBE).putExtra("id",key).putExtra("session",sessionId))));
+            tick();
+        }
         if(failed){
             gap(card,7);TextView why=add(card,txt(failure,12,s.bad,false));
             why.setMaxLines(4);why.setEllipsize(android.text.TextUtils.TruncateAt.END);
         }
+    }
+    @Override void tick(){
+        if(lineSummary==null)return;
+        JSONObject sample=lineHealth;
+        boolean old=sample==null||System.currentTimeMillis()>sample.optLong("nextProbeAt")+30000;
+        if(sample==previous&&old==stale)return;
+        previous=sample;stale=old;
+        boolean checking=!old&&sample.optBoolean("checking");
+        lineAction.setEnabled(sample!=null&&!checking);
+        lineAction.setText(checking?"复测中":"立即复测");
+        if(old){
+            lineSummary.setText("线路待验证");
+            lineSummary.setTextColor(s.muted);
+            return;
+        }
+        int total=sample.optInt("groups"),failed=sample.optInt("failedGroups");
+        boolean retry=sample.optBoolean("sessionRetrying");
+        String label=failed==0?"线路正常":failed==total?"线路暂不可达":"部分线路异常";
+        lineSummary.setText(app.getString(R.string.atrust_line_summary,label,total-failed,total,
+            retry?app.getString(R.string.atrust_session_retry):""));
+        lineSummary.setTextColor(failed==0&&!retry?s.good:s.warn);
     }
     void details(JSONObject p){
         Sheet sheet=new Sheet("企业资源");

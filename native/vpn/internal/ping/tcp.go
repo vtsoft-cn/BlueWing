@@ -15,12 +15,13 @@ import (
 
 // TCPing ...
 type TCPing struct {
-	target *Target
-	done   chan struct{}
-	stop   chan struct{}
-	result *Result
-	dial   client.DialContextFunc
-	keyLog io.Writer
+	target   *Target
+	done     chan struct{}
+	stop     chan struct{}
+	result   *Result
+	dial     client.DialContextFunc
+	probeTLS func(context.Context) (net.Conn, error)
+	keyLog   io.Writer
 
 	startOnce sync.Once
 	stopOnce  sync.Once
@@ -31,6 +32,12 @@ type TCPing struct {
 // SetDialContext overrides the system dialer used by TCPing.
 func (tcping *TCPing) SetDialContext(dial client.DialContextFunc) {
 	tcping.dial = dial
+}
+
+// SetTLSProbe lets a client use its own verified TLS handshake in place of
+// the generic reachability test. No application bytes are sent.
+func (tcping *TCPing) SetTLSProbe(probe func(context.Context) (net.Conn, error)) {
+	tcping.probeTLS = probe
 }
 
 // SetKeyLogWriter records probe TLS secrets in NSS key log format.
@@ -152,6 +159,14 @@ func (tcping *TCPing) ping(parent context.Context) (time.Duration, net.Addr, err
 	defer cancel()
 
 	startedAt := time.Now()
+	if tcping.probeTLS != nil {
+		conn, err := tcping.probeTLS(ctx)
+		if err != nil {
+			return 0, nil, contextError(ctx, err)
+		}
+		defer conn.Close()
+		return time.Since(startedAt), conn.RemoteAddr(), nil
+	}
 	dial := (&net.Dialer{}).DialContext
 	if tcping.dial != nil {
 		dial = tcping.dial

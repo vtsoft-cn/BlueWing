@@ -4670,8 +4670,8 @@
   "binaries": [
     {
       "file": "bin/bluewing-vpn-core.exe",
-      "sha256": "32e4ebdd76e4c88fce17a21754a6ecbbe069b0c0b00170fb336423b9e127ee73",
-      "bytes": 14291456
+      "sha256": "7d9861db2b2119c4a4905a9ab98a8822b33f7cccc4dd17ced47e655b3701046c",
+      "bytes": 14344704
     },
     {
       "file": "bin/libcronet.dll",

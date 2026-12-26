@@ -116,7 +116,7 @@ func TestPerformAntiMITMRequest(t *testing.T) {
 	defer server.Close()
 
 	session := newTLSTestSession(server)
-	if err := session.performAntiMITMRequest(data, "csrf-token"); err != nil {
+	if err := session.performAntiMITMRequest(t.Context(), data, "csrf-token"); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -140,7 +140,7 @@ func TestPerformAntiMITMRequestRejectsResponseSignature(t *testing.T) {
 	defer server.Close()
 
 	session := newTLSTestSession(server)
-	if err := session.performAntiMITMRequest(data, ""); err == nil || !strings.Contains(err.Error(), "response signature mismatch") {
+	if err := session.performAntiMITMRequest(t.Context(), data, ""); err == nil || !strings.Contains(err.Error(), "response signature mismatch") {
 		t.Fatalf("expected response signature mismatch, got %v", err)
 	}
 }

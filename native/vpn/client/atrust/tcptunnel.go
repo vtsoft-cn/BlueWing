@@ -9,6 +9,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -18,6 +19,7 @@ import (
 	"time"
 
 	"github.com/mythologyli/zju-connect/client"
+	"github.com/mythologyli/zju-connect/client/atrust/auth"
 	"github.com/mythologyli/zju-connect/internal/ipresource"
 	"github.com/mythologyli/zju-connect/log"
 	"github.com/mythologyli/zju-connect/resolve"
@@ -165,6 +167,9 @@ func parseTCPTunnelAuthResponse(data string) error {
 	var response tcpTunnelAuthResponse
 	if err := json.Unmarshal([]byte(data), &response); err != nil {
 		return fmt.Errorf("failed to parse tcp tunnel auth response: %w", err)
+	}
+	if auth.IsSessionRejection(response.Code) {
+		return auth.ErrSessionExpired
 	}
 	if response.Code != 0 {
 		return fmt.Errorf("tcp tunnel authentication failed (code %d): %s", response.Code, response.Message)
@@ -501,20 +506,16 @@ func (c *Client) DialTCP(ctx context.Context, addr *net.TCPAddr) (net.Conn, erro
 		return nil, fmt.Errorf("host:%s port:%d is not resource: %w", addr.IP, addr.Port, client.ErrResourceNotFound)
 	}
 
-	c.BestNodesRWMutex.RLock()
-	nodeAddr := c.BestNodes[nodeGroupID]
-	if nodeAddr == "" {
-		nodeAddr = c.BestNodes[c.MajorNodeGroup]
-	}
-	c.BestNodesRWMutex.RUnlock()
-	if nodeAddr == "" {
-		return nil, fmt.Errorf("no available aTrust node for group %q", nodeGroupID)
-	}
-	conn, err := dialTLSContext(ctx, c.underlayDialer, "tcp", nodeAddr, tunnelTLSConfig(c.tlsKeyLogWriter))
+	conn, _, err := c.dialNodeTLS(ctx, nodeGroupID)
 	if err != nil {
 		return nil, fmt.Errorf("failed to connect to aTrust server: %w", err)
 	}
-	if err := conn.SetReadDeadline(tcpTunnelHandshakeDeadline(ctx, time.Now())); err != nil {
+	// Cancel both reads and writes while authenticating, but detach before
+	// returning the established connection to the application.
+	abort := func() { _ = conn.NetConn().Close() }
+	stopClient := context.AfterFunc(c.lifecycleCtx, abort)
+	defer stopClient()
+	if err := conn.SetDeadline(tcpTunnelHandshakeDeadline(ctx, time.Now())); err != nil {
 		_ = conn.Close()
 		return nil, fmt.Errorf("failed to set tcp tunnel handshake timeout: %w", err)
 	}
@@ -535,7 +536,7 @@ func (c *Client) DialTCP(ctx context.Context, addr *net.TCPAddr) (net.Conn, erro
 		return nil, fmt.Errorf("invalid sign key: %w", err)
 	}
 	authRequest := tcpTunnelAuthRequest{
-		SID:          c.SID,
+		SID:          c.sessionID(),
 		AppID:        appID,
 		URL:          "tcp://" + destAddr,
 		DeviceID:     c.DeviceID,
@@ -577,21 +578,32 @@ func (c *Client) DialTCP(ctx context.Context, addr *net.TCPAddr) (net.Conn, erro
 		return nil, err
 	}
 
-	if err := writeTCPTunnelInitialMessages(conn, initMsg, destMsg); err != nil {
-		_ = conn.Close()
-		return nil, err
+	stopWrite := context.AfterFunc(ctx, abort)
+	writeErr := writeTCPTunnelInitialMessages(conn, initMsg, destMsg)
+	stopWrite()
+	if writeErr != nil {
+		abort()
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return nil, writeErr
 	}
-	log.DebugDumpHex(initMsg)
-	log.DebugDumpHex(destMsg)
 
 	tunnelConn := &tcpTunnelConn{
 		tlsConn: conn,
 		reader:  bufio.NewReader(conn),
 		raw:     !c.tcpTunnelZeroRTT,
 	}
-	reuse, waitErr := waitForTCPConnectReply(ctx, conn, tunnelConn.reader)
-	clearDeadlineErr := conn.SetReadDeadline(time.Time{})
+	reuse, waitErr := waitForTCPConnectReply(ctx, conn.NetConn(), tunnelConn.reader)
+	if !stopClient() || c.lifecycleCtx.Err() != nil {
+		abort()
+		return nil, c.lifecycleCtx.Err()
+	}
+	clearDeadlineErr := conn.SetDeadline(time.Time{})
 	if waitErr != nil {
+		if errors.Is(waitErr, auth.ErrSessionExpired) {
+			c.requestSessionCheck()
+		}
 		_ = conn.Close()
 		return nil, waitErr
 	}

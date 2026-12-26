@@ -2,6 +2,7 @@ package auth
 
 import (
 	"bytes"
+	"context"
 	"crypto/subtle"
 	"encoding/json"
 	"fmt"
@@ -45,7 +46,10 @@ func (s *Session) ServerVersionInfo() ([]byte, error) {
 }
 
 func (s *Session) authConfig(mod, needTicket bool) (int, []AuthInfo, error) {
-	log.Println("Perform GET /passport/v1/public/authConfig")
+	return s.fetchAuthConfig(context.Background(), mod, needTicket, false)
+}
+
+func (s *Session) fetchAuthConfig(ctx context.Context, mod, needTicket, maintenance bool) (int, []AuthInfo, error) {
 
 	params := WithSharedParams(nil)
 	if mod {
@@ -56,7 +60,10 @@ func (s *Session) authConfig(mod, needTicket bool) (int, []AuthInfo, error) {
 	}
 
 	u := s.baseURL + "/passport/v1/public/authConfig"
-	req, _ := http.NewRequest("GET", u+"?"+params.Encode(), nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u+"?"+params.Encode(), nil)
+	if err != nil {
+		return 0, nil, err
+	}
 	req.Header.Set("User-Agent", UserAgent)
 	req.Header.Set("x-csrf-token", s.csrfToken)
 	req.Header.Set("x-sdp-rid", s.rid)
@@ -67,16 +74,29 @@ func (s *Session) authConfig(mod, needTicket bool) (int, []AuthInfo, error) {
 		return 0, nil, err
 	}
 
-	defer func(Body io.ReadCloser) {
-		_ = Body.Close()
-	}(resp.Body)
-	body, _ := io.ReadAll(resp.Body)
-	log.DebugPrintf("Received auth config: %s", string(body))
-
+	defer resp.Body.Close()
+	var reader io.Reader = resp.Body
+	if maintenance {
+		if resp.StatusCode == http.StatusUnauthorized {
+			return 0, nil, ErrSessionExpired
+		}
+		if resp.StatusCode != http.StatusOK {
+			return 0, nil, errCheckFailed
+		}
+		reader = io.LimitReader(resp.Body, maxSessionReply+1)
+	}
+	body, err := io.ReadAll(reader)
+	if err != nil {
+		return 0, nil, err
+	}
+	if maintenance && len(body) > maxSessionReply {
+		return 0, nil, errCheckFailed
+	}
 	var re struct {
+		Code *int `json:"code"`
 		Data struct {
 			AuthServerInfoList []AuthInfo `json:"authServerInfoList"`
-			IsLogin            int        `json:"isLogin"`
+			IsLogin            *int       `json:"isLogin"`
 			CSRF               string     `json:"csrfToken"`
 			Security           struct {
 				CSRF string `json:"csrfToken"`
@@ -91,28 +111,41 @@ func (s *Session) authConfig(mod, needTicket bool) (int, []AuthInfo, error) {
 	if err != nil {
 		return 0, nil, err
 	}
-	log.DebugPrintf("Parsed auth config: %+v", re)
+	if maintenance {
+		if err := checkLoginStatus(re.Code, re.Data.IsLogin); err != nil {
+			return 0, nil, err
+		}
+	}
 	responseCSRFToken := re.Data.CSRF
 	if responseCSRFToken == "" {
 		responseCSRFToken = re.Data.Security.CSRF
 	}
 	if len(re.Data.AntiMITM.raw) != 0 {
-		if err := s.checkAntiMITMAuthConfig(resp, re.Data.AntiMITM, responseCSRFToken); err != nil {
+		if err := s.checkAntiMITMAuthConfig(ctx, resp, re.Data.AntiMITM, responseCSRFToken); err != nil {
+			if maintenance {
+				return 0, nil, errCheckFailed
+			}
 			// Official desktop and Android clients report this through their
 			// event/UI layer, but their authentication callers continue.
 			log.Printf("aTrust anti-MITM check failed: %v", err)
 		}
 	}
 
-	s.csrfToken = responseCSRFToken
+	if !maintenance || responseCSRFToken != "" {
+		s.csrfToken = responseCSRFToken
+	}
 	s.pubKey = re.Data.PubKey
 	s.pubKeyExp = re.Data.PubKeyExp
 	s.antiReplayRand = re.Data.AntiReplayRand
 
-	return re.Data.IsLogin, re.Data.AuthServerInfoList, nil
+	var login int
+	if re.Data.IsLogin != nil {
+		login = *re.Data.IsLogin
+	}
+	return login, re.Data.AuthServerInfoList, nil
 }
 
-func (s *Session) checkAntiMITMAuthConfig(resp *http.Response, data antiMITMAttackData, csrfToken string) error {
+func (s *Session) checkAntiMITMAuthConfig(ctx context.Context, resp *http.Response, data antiMITMAttackData, csrfToken string) error {
 	if err := verifySangforChallenge(data); err != nil {
 		return err
 	}
@@ -131,10 +164,10 @@ func (s *Session) checkAntiMITMAuthConfig(resp *http.Response, data antiMITMAtta
 	if data.AntiMITMRequest {
 		return nil
 	}
-	return s.performAntiMITMRequest(data, csrfToken)
+	return s.performAntiMITMRequest(ctx, data, csrfToken)
 }
 
-func (s *Session) performAntiMITMRequest(data antiMITMAttackData, csrfToken string) error {
+func (s *Session) performAntiMITMRequest(ctx context.Context, data antiMITMAttackData, csrfToken string) error {
 	nonce, err := sangforNonce()
 	if err != nil {
 		return fmt.Errorf("aTrust anti-MITM request failed: generate nonce: %w", err)
@@ -146,7 +179,7 @@ func (s *Session) performAntiMITMRequest(data antiMITMAttackData, csrfToken stri
 		params.Set("mobileId", s.deviceID)
 	}
 	u := s.baseURL + "/controller/v1/public/antiMITMRequest"
-	req, err := http.NewRequest(http.MethodPost, u+"?"+params.Encode(), bytes.NewReader(payload))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u+"?"+params.Encode(), bytes.NewReader(payload))
 	if err != nil {
 		return err
 	}

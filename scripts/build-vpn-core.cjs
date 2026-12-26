@@ -68,10 +68,14 @@ fs.copyFileSync(
   path.join(source, 'client', 'softether', 'LICENSE-MIT'),
   path.join(bin, 'VPN-CORE-LICENSE-SOFTETHER-MIT.txt'),
 );
+const revision = execFileSync(path.join(bin, 'bluewing-vpn-core.exe'), ['--version'], {
+  encoding: 'utf8', windowsHide: true,
+}).trim().match(/^bluewing-vpn-core ([a-f0-9]{40}\+bluewing\.\d+)$/)?.[1];
+if (!revision) throw new Error('Cannot identify the built VPN core revision.');
 const manifest = {
   schemaVersion: 1,
   name: 'bluewing-vpn-core',
-  revision: '5d7f5b11fcf231f72a0ec0d888bf0f2eadcce1da+bluewing.20',
+  revision,
   controlProtocol: 1,
   upstream: {
     repository: 'https://github.com/Mythologyli/zju-connect',

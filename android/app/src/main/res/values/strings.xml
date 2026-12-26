@@ -5,6 +5,8 @@
     <string name="excluded_app_count">已排除 %1$d 个应用</string>
     <string name="node_count">节点 · %1$d</string>
     <string name="probing">测速中 %1$d</string>
+    <string name="atrust_line_summary">%1$s · %2$d / %3$d 组可达%4$s</string>
+    <string name="atrust_session_retry">\n会话检查将自动重试</string>
     <string name="probe_latency">延迟测试</string>
     <string name="busy_label">%1$s…</string>
     <string name="download_total">下载\u0020\u0020%1$s</string>

@@ -91,7 +91,6 @@ func TestForwardFromConnPreservesPacket(t *testing.T) {
 
 func TestGetConnCoalescesConcurrentConnects(t *testing.T) {
 	client := newSessionTestClient()
-	client.BestNodes = map[string]string{"group": "node:443"}
 	tunnel := &L3Tunnel{
 		client:     client,
 		conns:      make(map[string]*l3TunnelConn),
@@ -171,7 +170,6 @@ func TestTunnelAuthUsesContextDeadline(t *testing.T) {
 
 func TestTunnelReconnectUsesFixedIntervalUntilSuccessAndSharesResult(t *testing.T) {
 	client := newSessionTestClient()
-	client.BestNodes = map[string]string{"group": "node:443"}
 	tunnel := &L3Tunnel{
 		client:            client,
 		conns:             make(map[string]*l3TunnelConn),
@@ -225,7 +223,6 @@ func TestTunnelReconnectUsesFixedIntervalUntilSuccessAndSharesResult(t *testing.
 
 func TestReconnectDoesNotRaceForegroundConnect(t *testing.T) {
 	client := newSessionTestClient()
-	client.BestNodes = map[string]string{"group": "node:443"}
 	tunnel := &L3Tunnel{
 		client:            client,
 		conns:             make(map[string]*l3TunnelConn),
@@ -270,7 +267,6 @@ func TestReconnectDoesNotRaceForegroundConnect(t *testing.T) {
 
 func TestTunnelReconnectStopsWhenTunnelCloses(t *testing.T) {
 	client := newSessionTestClient()
-	client.BestNodes = map[string]string{"group": "node:443"}
 	tunnel := &L3Tunnel{
 		client:            client,
 		conns:             make(map[string]*l3TunnelConn),
@@ -304,7 +300,6 @@ func TestTunnelReconnectStopsWhenTunnelCloses(t *testing.T) {
 
 func TestTunnelReconnectPreservesConntrackAndToken(t *testing.T) {
 	client := newSessionTestClient()
-	client.BestNodes = map[string]string{"group": "node:443"}
 	tunnel := &L3Tunnel{
 		client:            client,
 		conns:             make(map[string]*l3TunnelConn),
@@ -426,7 +421,6 @@ func TestTunnelRecoversFromReadAndHeartbeatFailures(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			client := newSessionTestClient()
-			client.BestNodes = map[string]string{"group": "node:443"}
 			manager := newConntrackMgr()
 			oldConn := &l3TunnelConn{
 				tlsConn:      tls.Client(&trackingNetConn{closed: make(chan struct{})}, &tls.Config{InsecureSkipVerify: true}),
@@ -472,7 +466,6 @@ func TestTunnelRecoversFromReadAndHeartbeatFailures(t *testing.T) {
 
 func TestTunnelRecoversFromDataWriteFailure(t *testing.T) {
 	client := newSessionTestClient()
-	client.BestNodes = map[string]string{"group": "node:443"}
 	manager := newConntrackMgr()
 	packet := zctcpip.IPv4Packet(makeUDPPacket(12345, 53))
 	meta, err := buildPacketMeta(packet)
@@ -1073,7 +1066,7 @@ func TestEvictConnClosesRemovedTunnel(t *testing.T) {
 	}
 }
 
-func TestBestNodeChangeEvictsStaleTunnelConnection(t *testing.T) {
+func TestWithdrawnNodeEvictsStaleTunnelConnection(t *testing.T) {
 	transport := &trackingNetConn{closed: make(chan struct{})}
 	conn := &l3TunnelConn{
 		addr:         "old.example:443",
@@ -1083,7 +1076,7 @@ func TestBestNodeChangeEvictsStaleTunnelConnection(t *testing.T) {
 	}
 	tunnel := &L3Tunnel{conns: map[string]*l3TunnelConn{"group": conn}}
 
-	tunnel.evictStaleConns(map[string]string{"group": "new.example:443"}, "group")
+	tunnel.evictWithdrawnConns(map[string]NodeGroup{"group": {WAN: []string{"new.example:443"}}}, "group")
 
 	tunnel.connsMu.Lock()
 	_, exists := tunnel.conns["group"]
@@ -1098,7 +1091,7 @@ func TestBestNodeChangeEvictsStaleTunnelConnection(t *testing.T) {
 	}
 }
 
-func TestUnchangedBestNodeKeepsTunnelConnection(t *testing.T) {
+func TestRankingChangeKeepsAuthorizedTunnelConnection(t *testing.T) {
 	transport := &trackingNetConn{closed: make(chan struct{})}
 	conn := &l3TunnelConn{
 		addr:         "best.example:443",
@@ -1108,7 +1101,7 @@ func TestUnchangedBestNodeKeepsTunnelConnection(t *testing.T) {
 	}
 	tunnel := &L3Tunnel{conns: map[string]*l3TunnelConn{"group": conn}}
 
-	tunnel.evictStaleConns(map[string]string{"group": "best.example:443"}, "group")
+	tunnel.evictWithdrawnConns(map[string]NodeGroup{"group": {WAN: []string{"other.example:443", "best.example:443"}}}, "group")
 
 	tunnel.connsMu.Lock()
 	got := tunnel.conns["group"]
@@ -1162,6 +1155,7 @@ func TestPendingPacketsFlushInOrderAfterAuthentication(t *testing.T) {
 	manager := newConntrackMgr()
 	frames := make([][]byte, 0, 3)
 	conn := &l3TunnelConn{
+		info:         clientInfo{sessionID: func() string { return "sid" }},
 		closeCh:      make(chan struct{}),
 		authWake:     make(chan struct{}, 1),
 		conntrackMgr: manager,
@@ -1222,7 +1216,7 @@ func TestPendingPacketsFlushInOrderAfterAuthentication(t *testing.T) {
 }
 
 func TestBuildAuthRequestMatchesOfficialFieldOrderAndSignature(t *testing.T) {
-	info := clientInfo{sid: "sid", deviceID: "device", connectionID: "connection"}
+	info := clientInfo{sessionID: func() string { return "sid" }, deviceID: "device", connectionID: "connection"}
 	meta := packetMeta{
 		atype: 4, proto: 17,
 		srcIP: net.IPv4(192, 0, 2, 1), dstIP: net.IPv4(198, 51, 100, 2),
