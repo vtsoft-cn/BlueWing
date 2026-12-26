@@ -16,6 +16,16 @@ function verifyDist(dir) {
   }
 }
 verifyDist(path.join(root, 'dist'));
+// The archive may contain files left by older builds, even when all current files match.
+for (const entry of asar.listPackage(path.join(resources, 'app.asar'))) {
+  const name = entry.replaceAll('\\', '/').replace(/^\//, '');
+  if (!name.startsWith('dist/')) continue;
+  assert.ok(fs.existsSync(path.join(root, name)), 'Unexpected archived file: ' + name);
+  if (/^dist\/(main|preload|types|utils)\/.*\.js$/.test(name)) {
+    const source = path.join(root, 'src', name.slice(5, -3) + '.ts');
+    assert.ok(fs.existsSync(source), 'Archived module has no source: ' + name);
+  }
+}
 const verified = [];
 for (const [kind, binary, source] of [['vpn', 'bluewing-vpn-core.exe', 'vpn'], ['routing', 'sing-box.exe', 'routing']]) {
   const manifestFile = `${kind}-core-manifest.json`, archive = `${kind}-core-sources.zip`;
