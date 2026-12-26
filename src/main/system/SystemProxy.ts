@@ -6,6 +6,8 @@ import { LogManager } from '../log/LogManager';
 import { Database } from '../db/Database';
 import { AppSettings } from '../../types';
 import { WinInetConnection, WinInetProxy } from './WinInetProxy';
+import { checkWinInet } from './ProxyCheck';
+import type { ProxyCheck } from '../../types/networkCare';
 
 export interface ProxySnapshot {
   enabled: boolean;
@@ -123,8 +125,8 @@ export class SystemProxy {
   /**
    * Capture initial Windows system proxy configuration before BlueWing Connect modifies it
    */
-  public static async captureOriginalSnapshot(): Promise<ProxySnapshot> {
-    const current = await this.getFullRegistryStatus();
+  public static async captureOriginalSnapshot(observed?: ProxySnapshot): Promise<ProxySnapshot> {
+    const current = observed ?? await this.getFullRegistryStatus();
     const existing = this.loadOwnership();
 
     if (!existing?.managedByBlueWing) {
@@ -135,7 +137,7 @@ export class SystemProxy {
       });
       LogManager.getInstance().addLog(
         'info',
-        `已持久化记录系统原始代理状态 (启用: ${current.enabled ? '是' : '否'}${current.server ? `, 服务器: ${current.server}` : ''})`,
+        `已记录原始系统代理状态（${current.enabled ? '启用' : '关闭'}）`,
         'system'
       );
     }
@@ -145,7 +147,7 @@ export class SystemProxy {
       if (original.connections && current.connections) {
         const connections = new Map(original.connections.map(c => [c.name, c]));
         for (const c of current.connections) {
-          if (!owned.has(c.server) || (c.flags & 2) === 0) {
+          if (!owned.has(c.server) || (c.flags & 2) === 0 || (c.flags & 12)) {
             connections.set(c.name, c);
             if (c.name === '') Object.assign(original, { enabled: (c.flags & 2) !== 0, server: c.server, override: c.bypass });
           }
@@ -159,6 +161,19 @@ export class SystemProxy {
     return current;
   }
 
+  static inspect(port: number): Promise<ProxyCheck> {
+    return this.exclusive(async () => {
+      if (!WinInetProxy.available() || this.shuttingDown) return { condition: 'unknown', expectedPort: port };
+      const connections = await WinInetProxy.run({ action: 'query' });
+      const result = checkWinInet(connections, port);
+      const observed = connections.map(c => (c.name || 'LAN') + ' flags=' + c.flags +
+        ' server=' + (c.server || '无') + ' bypass=' + c.bypass + ' PAC=' + (c.pac || '无')).join(' | ');
+      LogManager.getInstance().detail('Windows 代理检查 · 预期=127.0.0.1:' + port +
+        ' · 结果=' + result.condition + ' · 实际=' + observed, result.condition === 'ok' ? 'debug' : 'warn', 'system');
+      return result;
+    });
+  }
+
   /**
    * Enable Windows system proxy safely using parameterized calls
    */
@@ -168,6 +183,7 @@ export class SystemProxy {
     bypassLan: boolean = true,
     exclusions: readonly string[] = [],
     isCurrent: () => boolean = () => true,
+    respectExternal = false,
   ): Promise<boolean> {
     return this.exclusive(async () => {
       let transition: OwnershipState | undefined, previous: OwnershipState | null = null;
@@ -178,7 +194,16 @@ export class SystemProxy {
           throw new Error('网络恢复守护启动失败，未启用系统代理');
         }
         previous = this.loadOwnership();
-        const original = await this.captureOriginalSnapshot();
+        let observed: ProxySnapshot | undefined;
+        if (respectExternal && previous?.managedByBlueWing && previous.ownerPid === process.pid && WinInetProxy.available()) {
+          observed = await this.getFullRegistryStatus();
+          const previousPort = Number(previous.managedServer?.split(':').pop());
+          if (checkWinInet(observed.connections || [], previousPort).condition !== 'ok') {
+            LogManager.getInstance().addLog('warn', 'Windows 代理已在外部变更，重载时保留当前设置', 'system');
+            return false;
+          }
+        }
+        const original = await this.captureOriginalSnapshot(observed);
         const proxyServer = `${host}:${port}`;
         const servers = [...new Set([...(previous?.managedByBlueWing ? [previous.managedServer, ...(previous.managedServers || [])] : []), proxyServer].filter((s): s is string => !!s))];
         if (servers.length > 32) throw new Error('待恢复的代理端口过多，请先停止连接以恢复系统网络');
@@ -283,7 +308,7 @@ export class SystemProxy {
       if (state.managedServer && current.server && current.server !== state.managedServer) {
         LogManager.getInstance().addLog(
           'warn',
-          `检测到系统代理已被外部程序或用户手动修改为 "${current.server}"，取消强制还原以保护用户当前网络。`,
+          '系统代理已在外部变更，保留当前设置。',
           'system'
         );
         this.saveOwnership(null);

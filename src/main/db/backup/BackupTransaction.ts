@@ -8,7 +8,7 @@ import path from 'path';
 import fs from 'fs';
 import { Database } from '../Database';
 import { BackupSnapshot } from './BackupSnapshot';
-import { planNodeMerge } from './NodeImport';
+import { countMembers, planProfileMerge } from './NodeImport';
 import {
   ProxyNode,
   Subscription,
@@ -87,24 +87,11 @@ export class BackupTransaction {
             finalSubs = incomingSubs;
             importedGroupsCount = incomingSubs.length;
           }
+          finalSubs = countMembers(finalSubs, finalNodes);
         } else {
-          // Merge mode (default safe behavior)
-          // Merge subscriptions
-          const subMap = new Map<string, Subscription>();
-          origSubs.forEach((s) => subMap.set(s.url || s.name, s));
-          for (const s of incomingSubs) {
-            const key = s.url || s.name;
-            const existing = subMap.get(key);
-            if (existing) {
-              subMap.set(key, { ...existing, ...s, id: existing.id });
-            } else {
-              subMap.set(key, s);
-              importedGroupsCount++;
-            }
-          }
-          finalSubs = Array.from(subMap.values());
-
-          const plan = planNodeMerge(origNodes, incomingNodes);
+          const plan = planProfileMerge(origSubs, origNodes, incomingSubs, incomingNodes);
+          finalSubs = plan.subscriptions;
+          importedGroupsCount = incomingSubs.length - plan.updatedGroups.size;
           finalNodes = plan.nodes;
           importedIds = plan.mapped;
           importedNodesCount = incomingNodes.length - plan.updates.size;

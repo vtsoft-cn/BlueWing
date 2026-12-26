@@ -11,6 +11,7 @@ app.setPath('userData',path.join(__dirname,'user-data'));app.disableHardwareAcce
 const page=path.join(root,'dist/renderer/index.html'),preload=path.join(root,'dist/preload/index.js');
 let win;const ipc=guardedIpc(ipcMain,()=>win,()=>pathToFileURL(page).href);
 const values={'nodes:getAll':[],'nodes:getActiveId':'','subs:getAll':[],'routing:getRules':[],'routing:getAppRules':[],
+  'updates:get':{phase:'idle'}, 'log:record':{status:'idle'},'care:get':{proxy:{condition:'inactive'},events:[],revision:0},
   'dns:get':{mode:'standard',servers:[],hosts:[]},'settings:get':{theme:'dark',mixedPort:2080,routingMode:'direct',webdav:{},tunEnabled:false},
   'core:getState':'stopped','core:getRuleHealth':[],'core:getVersion':'fixture','evpn:getProfiles':[],'evpn:getState':null,
   'settings:credentialStatus':{mode:'normal',lockedRecords:0,lockedSettings:[],pendingChanges:false,message:''},

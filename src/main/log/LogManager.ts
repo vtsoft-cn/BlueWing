@@ -3,6 +3,9 @@ import path from 'path';
 import type { BrowserWindow } from 'electron';
 import { LOG_WINDOW, type LogEntry, type LogBatch } from '../../types';
 import { Operation, OperationArea } from './Operation';
+import { SessionLog } from './SessionLog';
+import type { LogScope } from '../../utils/logQuery';
+import { OriginalRecording } from './OriginalRecording';
 import { redactLogMessage } from '../security/DiagnosticRedaction';
 import { Database } from '../db/Database';
 
@@ -13,6 +16,10 @@ const marker = Buffer.from('[TRIMMED] 日志超过 10MB 上限,较旧内容已�
 export class LogManager {
   private static instance: LogManager;
   private logBuffer: LogEntry[] = [];
+  readonly originals = new SessionLog();
+  readonly recording = new OriginalRecording(state => {
+    if (this.mainWindow && !this.mainWindow.isDestroyed()) this.mainWindow.webContents.send('log:recording', state);
+  });
   // Keep references to the last displayed window plus one in-flight batch.
   // Pause must freeze exports, even after the live buffer has rolled over.
   private delivered: LogEntry[] = [];
@@ -121,6 +128,17 @@ export class LogManager {
     return new Operation(area, (level, message) => this.addLog(level, message, source));
   }
 
+  /** Detailed events only needed locally, e.g. per-connection path changes. */
+  public detail(message: string, level: LogEntry['level'] = 'debug', source: LogEntry['source'] = 'net') {
+    if (!message) return;
+    const now = new Date();
+    const id = 'raw-' + Math.random().toString(36).slice(2);
+    const entry = { id, timestamp: now.toISOString(), timeFormatted: clock.format(now), message, level, source };
+    this.originals.add(entry);
+    this.recording.write(entry);
+    return id;
+  }
+
   public addLog(
     level: 'info' | 'warn' | 'error' | 'debug',
     message: string,
@@ -130,6 +148,7 @@ export class LogManager {
     const timestamp = now.toISOString();
     const timeFormatted = clock.format(now);
 
+    if (message) this.detail(message, level, source);
     const cleanMessage = redactLogMessage(message || '');
     if (!cleanMessage) return;
 
@@ -251,10 +270,14 @@ export class LogManager {
   }
 
   public async clearLogs() {
+    // End writes synchronously and queue truncation before yielding. Lines
+    // produced while the old recording drains belong to the new log.
+    const stopped = this.recording.stop();
+    this.originals.clear();
     this.logBuffer = [];
     this.delivered = [];
     this.writeQueue = [];
-    await this.serialize(() => fs.promises.writeFile(this.logFilePath, '', 'utf8'));
+    await Promise.all([stopped, this.serialize(() => fs.promises.writeFile(this.logFilePath, '', 'utf8'))]);
     this.addLog('info', '运行日志已由用户清空', 'app');
   }
 
@@ -278,16 +301,23 @@ export class LogManager {
   /**
    * Export logs using native OS save dialog
    */
-  public async exportLogs(suggestedName?: string, ids?: string[]): Promise<{ success: boolean; filePath?: string; error?: string }> {
+  public async exportLogs(suggestedName?: string, ids?: string[], original = false, scope?: LogScope): Promise<{ success: boolean; filePath?: string; error?: string }> {
     try {
-      const snapshot = this.getLogs(ids);
-      if (ids !== undefined && !snapshot.length) return { success: false, error: '所选日志已清空' };
+      if (scope !== undefined && (!scope || !original || ids !== undefined)) {
+        return { success: false, error: '日志范围无效，请重新选择' };
+      }
+      const snapshot = scope ? this.originals.snapshot(scope)
+        : original ? this.originals.select(ids) : this.getLogs(ids);
+      if (ids !== undefined && (!Array.isArray(ids) || new Set(ids).size !== snapshot.length)) {
+        return { success: false, error: '部分日志已移出缓存，请复制当前列表或重新筛选' };
+      }
+      if ((ids || scope) && !snapshot.length) return { success: false, error: '所选范围已没有可导出的日志' };
       const defaultFilename =
         suggestedName ||
-        `bluewing-log-${new Date().toISOString().slice(0, 10)}.log`;
+        `bluewing-${original ? 'original' : 'log'}-${new Date().toISOString().slice(0, 10)}.log`;
 
       const options: Electron.SaveDialogOptions = {
-        title: '导出 青翼连接 运行日志',
+        title: original ? '导出原始日志（包含实际地址及错误原文，请勿公开）' : '导出青翼连接运行日志',
         defaultPath: defaultFilename,
         filters: [
           { name: 'Log 文本文件 (*.log)', extensions: ['log', 'txt'] },
@@ -306,12 +336,12 @@ export class LogManager {
       }
 
       const ext = path.extname(result.filePath).toLowerCase();
-      if (path.resolve(result.filePath).toLowerCase() === path.resolve(this.logFilePath).toLowerCase()) {
+      const blocked = [this.logFilePath, this.recording.snapshot().file].filter((file): file is string => !!file);
+      if (blocked.some(file => path.resolve(result.filePath!).toLowerCase() === path.resolve(file).toLowerCase())) {
         return { success: false, error: '请选择其他文件，避免覆盖当前运行日志' };
       }
-      // In-memory entries have already been sanitized on ingestion.
       const output = ext === '.json' ? JSON.stringify(snapshot, null, 2)
-        : ids === undefined ? await this.exportText()
+        : !original && ids === undefined ? await this.exportText()
         : snapshot.map(l => `[${l.timestamp}] [${l.source.toUpperCase()}] [${l.level.toUpperCase()}] ${l.message}`).join('\n');
       await fs.promises.writeFile(result.filePath, output, 'utf8');
 
@@ -328,6 +358,8 @@ export class LogManager {
   }
 
   public destroy() {
+    void this.recording.stop();
+    this.originals.clear();
     if (this.flushTimer) {
       clearTimeout(this.flushTimer);
       this.flushTimer = null;

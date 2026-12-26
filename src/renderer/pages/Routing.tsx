@@ -131,10 +131,13 @@ export const Routing: React.FC<RoutingProps> = ({
     setIsUpdatingRuleSets(true);
     try {
       const res = await window.electronAPI.routing.updateRuleSets();
-      if (res.failed.length === 0) {
-        toast.success(`规则数据已更新(${res.updated.length} 个规则集),流量分流即刻生效`);
+      const status = res.load === 'next' ? '下次加载路由时生效' : '已生效';
+      if (res.load === 'failed') {
+        toast.error('规则数据已下载，重载失败，请查看运行日志。');
+      } else if (res.failed.length === 0) {
+        toast.success(`已更新 ${res.updated.length} 个规则集，${status}`);
       } else if (res.updated.length > 0) {
-        toast.warn(`部分规则更新成功(${res.updated.length} 个),失败: ${res.failed[0]}`);
+        toast.warn(`已更新 ${res.updated.length} 个规则集，${status}。更新失败 · ${res.failed[0]}`);
       } else {
         toast.error(`规则更新失败(${res.failed.length} 个): ${res.failed[0] || '未知原因'}`);
         if (!res.coreRunning) {

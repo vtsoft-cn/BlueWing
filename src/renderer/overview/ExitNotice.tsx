@@ -5,7 +5,8 @@ import type { AppSettings, ProxyNode } from '../../types';
 type Exit = { id?: string; name: string };
 type Change = { from: Exit; to: Exit; state: 'switching' | 'applied' | 'failed' };
 
-export function useExitChange({ nodes, activeNodeId, settings, setActiveNodeId, setSettings }: {
+export function useExitChange({ nodes, activeNodeId, settings, setActiveNodeId, setSettings, confirmReload }: {
+  confirmReload: (kind: 'exit') => Promise<boolean>;
   nodes: ProxyNode[]; activeNodeId: string; settings: AppSettings;
   setActiveNodeId: (id: string) => void; setSettings: (settings: AppSettings) => void;
 }) {
@@ -30,13 +31,18 @@ export function useExitChange({ nodes, activeNodeId, settings, setActiveNodeId, 
     busy.current = true;
     update({ from, to, state: 'switching' });
     try {
-      const ok = await (id === undefined ? api.nodes.selectDirect() : api.nodes.setActiveId(id));
+      const request = (confirmed = false) => id === undefined ? api.nodes.selectDirect(confirmed) : api.nodes.setActiveId(id, confirmed);
+      let ok = await request();
+      if (ok === 'confirm') {
+        if (!await confirmReload('exit')) { update(undefined); return; }
+        ok = await request(true);
+      }
       const [selected, saved] = await Promise.all([api.nodes.getActiveId(), api.settings.get()]);
       setActiveNodeId(selected);
       setSettings(saved);
       const applied = id === undefined ? saved.routingMode === 'direct'
         : saved.routingMode !== 'direct' && selected === id;
-      update({ from, to, state: ok && applied ? 'applied' : 'failed' });
+      update({ from, to, state: ok === true && applied ? 'applied' : 'failed' });
     } catch {
       update({ from, to, state: 'failed' });
     } finally {

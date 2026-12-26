@@ -10,6 +10,7 @@ fs.mkdirSync(output, { recursive: true });
 app.setPath('userData', path.join(output, 'profile'));
 app.disableHardwareAcceleration();
 const fixtures = {
+  'updates:get':{phase:'idle'}, 'log:record': {status:'idle'}, 'care:get':{proxy:{condition:'inactive'},events:[],revision:0},
   'routing:identifyApps': [], 'nodes:getAll': [], 'nodes:getActiveId': '', 'subs:getAll': [], 'routing:getRules': [], 'routing:getAppRules': [],
   'dns:get': { mode: 'standard', servers: [], hosts: [] },
   'settings:get': { theme: 'dark', mixedPort: 2080, routingMode: 'direct', webdav: {}, systemProxyEnabled: true },

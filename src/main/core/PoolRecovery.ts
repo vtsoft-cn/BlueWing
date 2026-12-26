@@ -43,6 +43,7 @@ export class PoolStalls {
 export function watchIndependentPools(
   config: Record<string, any>,
   onRecovery: (selector: string, reason: RuleHealth['reason'], path: RuleHealth['path'], backupId?: string) => void,
+  trace?: (message: string, level?: 'debug' | 'info' | 'warn') => void,
 ): (() => void) | undefined {
   const api = config.experimental?.clash_api;
   const match = /^127\.0\.0\.1:(\d+)$/.exec(api?.external_controller || '');
@@ -73,6 +74,9 @@ export function watchIndependentPools(
   const stalls = new PoolStalls();
   const backupStalls = new PoolStalls();
   const uploads = new UploadHealth();
+  const errorDetail = (step: string, error: unknown) => {
+    if (!signal.aborted) trace?.(step + ' · 控制端口=' + port + ' · ' + String(error), 'warn');
+  };
   const request = <T = unknown>(path: string, name?: string, probe = false): Promise<T> => new Promise((resolve, reject) => {
     const req = http.request({
       hostname: '127.0.0.1', port, path, signal, timeout: probe ? 7000 : 1500, method: name ? 'PUT' : 'GET',
@@ -83,8 +87,10 @@ export function watchIndependentPools(
         res.resume();
         // A failed outbound delay test returns 503/504. A controller error
         // (auth, missing tag, etc.) must never cause a path change.
-        if (probe && [503, 504].includes(res.statusCode ?? 0)) resolve({ delay: 0 } as T);
-        else reject(new Error('Local controller unavailable'));
+        if (probe && [503, 504].includes(res.statusCode ?? 0)) {
+          trace?.('探测失败 · ' + path + ' · HTTP ' + res.statusCode, 'warn');
+          resolve({ delay: 0 } as T);
+        } else reject(new Error('Local controller ' + path + ' HTTP ' + res.statusCode));
         return;
       }
       let body = '';
@@ -98,19 +104,22 @@ export function watchIndependentPools(
       });
     });
     req.on('error', reject);
-    req.on('timeout', () => req.destroy(new Error('Local controller timeout')));
+    req.on('timeout', () => req.destroy(new Error('Local controller timeout ' + path)));
     req.end(name ? JSON.stringify({ name }) : undefined);
   });
   const monitors = pairs.map(pair => new ProtocolMonitor(pair, {
+    trace,
     async alive(tag) {
       const url = encodeURIComponent('https://speed.cloudflare.com/cdn-cgi/trace');
       const { delay } = await request<{ delay: number }>('/proxies/' + encodeURIComponent(tag) +
         '/delay?timeout=5000&url=' + url, undefined, true);
+      trace?.('线路探测 · ' + tag + ' · ' + decodeURIComponent(url) + ' · 延迟 ' + delay + ' ms · 超时 5000 ms');
       return delay > 0;
     },
     upload: tag => SpeedTestRunner.checkUploadTag(tag, port, testPort, signal),
     async select(selector, name) {
       await request('/proxies/' + encodeURIComponent(selector), name);
+      trace?.('选择器已同步 · ' + selector + ' → ' + name + ' · 已有连接保持原线路');
     },
     changed(selector, udp, backup) {
       onRecovery(selector, udp ? 'udp-active' : 'tcp-restored', udp ? 'backup' : 'primary',
@@ -122,12 +131,14 @@ export function watchIndependentPools(
   const initializing = new Set(groups.keys());
   function report(group: Group, reason: RuleHealth['reason']) {
     const path = group.current === group.backup ? 'backup' : group.current === group.fresh ? 'fresh' : 'primary';
+    trace?.('独立分流 · 规则=' + group.selector + ' · 当前线路=' + group.current + ' · 原因=' + reason, 'info');
     onRecovery(group.selector, reason, path, path === 'backup' ? group.backup!.slice(5) : undefined);
   }
   // A measured slow upload is not proof of an outage. Check the user-selected
   // alternative once, and keep the current path on errors or marginal gains.
   async function checkBackup(group: Group, rate: number) {
     const { current, selector, backup } = group;
+    trace?.('持续慢上传 · ' + selector + ' · ' + current + ' · 实际传输 ' + Math.round(rate) + ' B/s', 'warn');
     if (!backup) {
       report(group, 'slow');
       return;
@@ -137,6 +148,8 @@ export function watchIndependentPools(
       report(group, 'checking');
       const measured = await SpeedTestRunner.checkUpload(backup.slice(5), port, testPort, signal);
       if (signal.aborted || group.current !== current) return;
+      trace?.('备用上传验证 · ' + selector + ' · ' + backup + ' · 实测 ' + Math.round(measured) +
+        ' B/s · 原线路 ' + Math.round(rate) + ' B/s');
       if (!fasterUpload(rate, measured)) {
         report(group, 'no-improvement');
         return;
@@ -145,7 +158,8 @@ export function watchIndependentPools(
       if (signal.aborted) return;
       group.current = backup;
       report(group, 'backup');
-    } catch {
+    } catch (error) {
+      errorDetail('备用线路验证失败 · ' + selector + ' → ' + backup, error);
       if (!signal.aborted) report(group, 'no-improvement');
     } finally {
       group.checking = false;
@@ -164,9 +178,8 @@ export function watchIndependentPools(
       if (monitors.length) {
         const { now } = await request<{ now: string }>('/proxies/proxy');
         for (const monitor of monitors) {
-          void monitor.tick(connections, monitor.pair.selectors.has(now)).catch(() => {
-            // No fail-open on control plane failures. Retry on the next poll.
-          });
+          void monitor.tick(connections, monitor.pair.selectors.has(now))
+            .catch(error => errorDetail('双协议检查中断 · ' + monitor.pair.primary, error));
         }
       }
       const pooled = new Set([...groups.keys()].filter(key => {
@@ -202,8 +215,9 @@ export function watchIndependentPools(
         group.nextCheck = now + 10 * 60_000;
         void checkBackup(group, rate);
       }
-    } catch {
+    } catch (error) {
       // Stats are optional. A missing sample must not change a route.
+      errorDetail('线路采样失败，保持当前线路', error);
     } finally {
       if (!signal.aborted && (groups.size || monitors.length)) timer = setTimeout(poll, 2000);
     }

@@ -1,11 +1,12 @@
 import React, { useState } from 'react';
 import { AlertCircle, ChevronDown, Clock3, Pencil, Plus, RefreshCw, Rss, Trash2 } from 'lucide-react';
-import type { Subscription } from '../../types';
+import type { ProxyNode, Subscription, SubscriptionView } from '../../types';
+import { SubscriptionPreview } from './SubscriptionPreview';
 import { ModalCloseX, ModalShell } from '../components/ModalShell';
 import { Portal } from '../components/Portal';
 import { formatBytes } from '../components/TrafficRanking';
 import { QuickImport } from '../components/QuickImport';
-import { confirmDialog } from '../components/ConfirmDialog';
+import { requestRemoval } from '../components/nodeRemoval';
 import { toast } from '../components/Toast';
 import './subscriptions.css';
 
@@ -27,29 +28,36 @@ function Usage({ sub }: { sub: Subscription }) {
   </div>;
 }
 
-export function Subscriptions({subscriptions}: {subscriptions:Subscription[]}) {
+export function Subscriptions({subscriptions, nodes, running, navigate}: {
+  subscriptions: SubscriptionView[]; nodes: ProxyNode[]; running: boolean;
+  navigate: (page: 'nodes' | 'routing' | 'dashboard') => void;
+}) {
   const [draft, edit] = useState<Draft>();
+  const [preview, view] = useState<string>();
+  const selected = subscriptions.find(s => s.id === preview);
   const [pending, setPending] = useState<string[]>([]);
   const [saving, save] = useState(false);
   const [error, setError] = useState('');
   const api = window.electronAPI.subscriptions;
   const close = () => { if (!saving) { edit(undefined); setError(''); } };
-  async function update(ids: string[]) {
+  async function update(ids: string[], preview = false) {
     const todo = ids.filter(id => !pending.includes(id));
     setPending(p => p.concat(todo));
     let count = 0;
+    const reviews: string[] = [];
     for (const id of todo) {
-      try { if (await api.update(id)) count++; }
+      try {
+        const result = await api.update(id, preview);
+        if (result === 'review') reviews.push(id);
+        else if (result) count++;
+      }
       catch { /* The last good set of nodes stays available. */ }
       finally { setPending(p => p.filter(i => i !== id)); }
     }
-    if (count === todo.length) toast.success(todo.length === 1 ? '订阅已更新' : '已更新 ' + count + ' 个订阅');
-    else toast.error('部分订阅未能更新，原有节点已保留');
-  }
-  async function remove(sub:Subscription) {
-    if (await confirmDialog({ title:'删除订阅',message:'删除「' + sub.name + '」及其 ' + sub.nodeCount + ' 个节点？', danger:true })) {
-      try { if (!await api.delete(sub.id)) throw Error(); } catch { toast.error('删除失败，请重试'); }
-    }
+    if (reviews.length === 1) view(reviews[0]);
+    if (reviews.length > 1) toast.info(reviews.length + ' 个订阅待确认，请分别查看变更。');
+    if (count && count === todo.length) toast.success(todo.length === 1 ? '订阅已更新' : '已更新 ' + count + ' 个订阅');
+    if (count + reviews.length < todo.length) toast.error('订阅更新失败，原有节点已保留');
   }
   async function submit(event:React.FormEvent) {
     event.preventDefault();
@@ -83,20 +91,28 @@ export function Subscriptions({subscriptions}: {subscriptions:Subscription[]}) {
           <div className="bw-source-title">
             <span className="bw-import-glyph"><Rss size={19}/></span>
             <div><h3>{s.name}</h3><small>{host(s.url)} · {s.nodeCount || 0} 个节点</small></div>
-            <span data-status={s.status}>{updating ? '更新中' : s.status === 'success' ? '已同步' : s.status === 'error' ? '更新失败' : '待更新'}</span>
+            <span data-status={s.review ? 'review' : s.status}>{updating ? '更新中' : s.review ? '待确认' : s.status === 'success' ? '已同步' : s.status === 'error' ? '更新失败' : '待更新'}</span>
           </div>
           <Usage sub={s}/>
-          {s.status === 'error' && <p className="issue"><AlertCircle size={14}/>{s.errorMessage || '请检查订阅链接。'}</p>}
+          {s.review ? <div className="bw-review-strip">
+            <span>新增 {s.review.added} · 保留 {s.review.retained} · 移除 {s.review.removed}</span>
+            <button className="bw-link" disabled={updating} onClick={() => update([s.id], true)}>查看变更</button>
+          </div> : s.status === 'error' && <p className="issue"><AlertCircle size={14}/>{s.errorMessage || '请检查订阅链接。'}</p>}
           <div className="bw-source-bottom">
             <div><Clock3 size={14}/><span>{s.autoUpdate ? '每 ' + s.updateIntervalHours + ' 小时' : '手动更新'}
               <small>{s.lastUpdate ? date(s.lastUpdate) + ' 更新' : '尚未更新'}</small></span></div>
-            <button disabled={updating} aria-label="立即更新订阅" title="立即更新订阅" onClick={() => update([s.id])}><RefreshCw className={updating ? 'animate-spin' : ''} size={16}/></button>
+            {!s.review && s.nodeCount > 0 && <button className="bw-preview-action" disabled={updating} aria-label="预览订阅更新"
+              title="先看变更，再决定是否更新" onClick={() => update([s.id],true)}>预览</button>}
+            {!s.review && <button disabled={updating} aria-label="立即更新订阅" title="立即更新订阅" onClick={() => update([s.id])}><RefreshCw className={updating ? 'animate-spin' : ''} size={16}/></button>}
             <button disabled={updating} aria-label="编辑订阅" title="编辑订阅" onClick={() => edit({ id:s.id,name:s.name,url:s.url,autoUpdate:s.autoUpdate,updateIntervalHours:s.updateIntervalHours })}><Pencil size={16}/></button>
-            <button aria-label="删除订阅" title="删除订阅" onClick={() => remove(s)}><Trash2 size={16}/></button>
+            <button aria-label="删除订阅" title="删除订阅" onClick={() => requestRemoval({kind:'subscription',id:s.id}, navigate)}><Trash2 size={16}/></button>
           </div>
         </article>;
       })}
     </div>
+    {subscriptions.length > 0 && <p className="bw-sub-hint">更新时自动保留本机设置。要移除节点时，会先请你确认。</p>}
+    {selected?.review && <SubscriptionPreview key={selected.review.token} name={selected.name} id={selected.id}
+      review={selected.review} running={running} navigate={navigate} nodes={nodes} close={() => view(undefined)}/>}
     {!subscriptions.length ? <QuickImport/> : <details className="bw-card"><summary>从文件或剪贴板导入<ChevronDown size={15}/></summary><QuickImport/></details>}
     {draft && <Portal><ModalShell busy={saving} onClose={close} overlayClassName="bg-slate-950/45">{dismiss => (
       <form className="bw-restore bw-card bw-sub-edit" role="dialog" onSubmit={submit}>

@@ -1,4 +1,5 @@
 import React, { useEffect, useId, useState } from 'react';
+import { Portal } from './Portal';
 import { modalOverlayClass, modalPopClass, useBackdrop } from './ModalShell';
 
 export interface ConfirmOptions {
@@ -73,10 +74,12 @@ export const ConfirmDialogHost: React.FC = () => {
     setTimeout(() => setPending((curr) => (curr === mine ? null : curr)), 200);
   }
 
+  // Match ModalShell's portal root. The app's own stacking context can
+  // otherwise place the confirmation underneath an open node editor.
   return (
-    <div
+    <Portal><div
       {...backdrop}
-      className={`no-drag fixed inset-0 z-[210] bg-black/60 flex items-center justify-center p-4 ${modalOverlayClass(exiting)}`}
+      className={`no-drag fixed inset-0 z-[250] bg-black/60 flex items-center justify-center p-4 ${modalOverlayClass(exiting)}`}
     >
       <div
         ref={dialogRef}
@@ -114,20 +117,20 @@ export const ConfirmDialogHost: React.FC = () => {
         <div className="flex shrink-0 justify-end gap-2 mt-4">
           <button
             onClick={() => close(false)}
-            className="px-3 py-1.5 rounded-lg text-xs font-medium border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"
+            className="bw-button"
           >
             {options.cancelText || '取消'}
           </button>
           <button
             onClick={() => close(true)}
-            className={`px-3 py-1.5 rounded-lg text-xs font-medium text-white transition-colors ${
-              options.danger ? 'bg-red-600 hover:bg-red-700' : 'bg-blue-600 hover:bg-blue-700 dark:bg-blue-500 dark:hover:bg-blue-400'
-            }`}
+            className={options.danger
+              ? 'px-3 py-2 rounded-lg text-[13px] font-medium text-white bg-red-600 hover:bg-red-700 transition-colors'
+              : 'bw-primary'}
           >
             {options.confirmText || '确定'}
           </button>
         </div>
       </div>
-    </div>
+    </div></Portal>
   );
 };

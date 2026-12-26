@@ -1,5 +1,5 @@
 import { WebDAVClient } from './WebDAVClient';
-import { BackupService } from '../db/backup/BackupService';
+import { BackupService, type BeforeRestore } from '../db/backup/BackupService';
 import { Database } from '../db/Database';
 import { LogManager } from '../log/LogManager';
 import { WebDAVConfig, BackupCategories } from '../../types';
@@ -88,7 +88,8 @@ export class WebDAVSyncService {
    */
   public static async restore(
     cfgOverride?: WebDAVConfig,
-    categories?: BackupCategories
+    categories?: BackupCategories,
+    beforeRestore?: BeforeRestore
   ): Promise<{ success: boolean; message: string; importedCounts?: any }> {
     const db = Database.getInstance();
     const cfg = cfgOverride || db.getSettings().webdav;
@@ -114,7 +115,7 @@ export class WebDAVSyncService {
       }
 
       const importCats = categories || { profiles: true, rules: true, settings: true };
-      const result = await BackupService.importWithTransaction(content, importCats, 'merge', cfg.backupPassphrase);
+      const result = await BackupService.importWithTransaction(content, importCats, 'merge', cfg.backupPassphrase, beforeRestore);
 
       if (result.success) {
         LogManager.getInstance().addLog(

@@ -1,14 +1,18 @@
-import { windowsBypass } from '../../utils/sitePatterns';
 import { ThemeIcon, windowPalette, traySizes } from './ThemeIcon';
 import { Tray, Menu, nativeImage, nativeTheme, NativeImage, BrowserWindow, app } from 'electron';
 import { Database } from '../db/Database';
 import { SingBoxManager } from '../core/SingBoxManager';
-import { SystemProxy } from '../system/SystemProxy';
-import { TakeoverLinkage } from '../system/TakeoverLinkage';
-import { ConfigGenerator } from '../core/ConfigGenerator';
+import type { AppSettings } from '../../types';
 import { resourcePath, trayIconPath } from '../branding';
 
+interface TrayActions {
+  connect(enabled: boolean): Promise<boolean>;
+  select(id?: string): Promise<boolean>;
+  settings(change: Partial<AppSettings>): Promise<boolean>;
+}
+
 export class TrayManager {
+  private actions?: TrayActions;
   private static instance: TrayManager;
   private tray: Tray | null = null;
   private mainWindow: BrowserWindow | null = null;
@@ -38,7 +42,8 @@ export class TrayManager {
     return nativeImage.createEmpty();
   }
 
-  public init(window: BrowserWindow): void {
+  public init(window: BrowserWindow, actions: TrayActions): void {
+    this.actions = actions;
     this.mainWindow = window;
 
     const icon = this.getTrayIcon();
@@ -83,7 +88,14 @@ export class TrayManager {
     if (!this.tray) return;
 
     const tray = this.tray;
-    const canStart = () => this.tray === tray;
+    const actions = this.actions;
+    if (!actions) return;
+    const run = (action: () => Promise<boolean>) => async () => {
+      if (this.tray !== tray) return;
+      try { await action(); }
+      catch { this.showFromTray(); }
+      finally { this.updateMenu(); }
+    };
     const db = Database.getInstance();
     const core = SingBoxManager.getInstance();
     const nodes = db.getNodes();
@@ -121,52 +133,8 @@ export class TrayManager {
       { type: 'separator' },
       {
         label: isRunning ? '断开连接' : '立即连接',
-        click: async () => {
-          if (isRunning) {
-            await core.stop();
-            if (settings.systemProxyEnabled) {
-              await SystemProxy.disable();
-            }
-          } else {
-            // TUN 连接门禁(与主进程 handleCoreStart 同一约束):TUN 已开启但非管理
-            // 员时,静默剥除+代理回退会让 TUN 开关"假开启",改为弹提权引导由用户
-            // 抉择(确认=管理员重启;取消=关 TUN 改用系统代理连接)
-            if (settings.tunEnabled && !core.isAdmin()) {
-              if (this.mainWindow && !this.mainWindow.isDestroyed()) {
-                this.mainWindow.setSkipTaskbar(false);
-                this.mainWindow.show();
-                this.mainWindow.focus();
-              }
-              this.mainWindow?.webContents.send('tun:elevation-required', 'connect');
-              return;
-            }
-            // 连接意图保护:用户显式连接且系统代理与 TUN 都未启用时自动补开,确保连接真实生效
-            if (SystemProxy.shouldAutoEnableSystemProxy(true, settings)) {
-              settings.systemProxyEnabled = true;
-              db.saveSettings({ systemProxyEnabled: true });
-              this.mainWindow?.webContents.send('settings:changed', db.getSettings());
-            }
-            const config = ConfigGenerator.generate(
-              activeNodeId,
-              nodes,
-              db.getRules(),
-              db.getAppRules(),
-              db.getDns(),
-              settings
-            );
-            const started = await core.start(config, canStart);
-            if (started && settings.systemProxyEnabled) {
-              await SystemProxy.enable('127.0.0.1', settings.mixedPort, ...windowsBypass(db.getRules(), db.getAppRules(), settings.systemProxyBypassLan, db.getDns().hosts));
-            }
-            // 与主进程 handleCoreStart 同一套 TUN 剥除兜底:权限不足被剥除且代理为关时
-            // 自动开启系统代理,避免托盘连接后无任何流量出口
-            if (started && core.wasTunStrippedLastStart() && (await TakeoverLinkage.ensureProxyWhenTunStripped())) {
-              this.mainWindow?.webContents.send('settings:changed', db.getSettings());
-            }
-          }
-          this.updateMenu();
-          this.mainWindow?.webContents.send('core:stateChange', core.getState());
-        },
+        enabled: !['starting', 'stopping'].includes(core.getState()),
+        click: run(() => actions.connect(!isRunning)),
       },
       {
         label: `网络出口: ${settings.routingMode === 'direct' || !activeNode ? '本机直连' : activeNode.name}`,
@@ -174,23 +142,12 @@ export class TrayManager {
           label: '本机直连（无需节点）',
           type: 'radio' as const,
           checked: settings.routingMode === 'direct' || nodes.length === 0,
-          click: async () => {
-            const { ProxySelectionService } = await import('../core/ProxySelectionService');
-            await ProxySelectionService.selectDirect();
-            this.mainWindow?.webContents.send('settings:changed', db.getSettings());
-            this.updateMenu();
-          },
+          click: run(() => actions.select()),
         }, ...nodes.map((n) => ({
           label: `${n.name} (${n.type.toUpperCase()})`,
           type: 'radio' as const,
           checked: settings.routingMode !== 'direct' && n.id === activeNodeId,
-          click: async () => {
-            const { ProxySelectionService } = await import('../core/ProxySelectionService');
-            await ProxySelectionService.selectNode(n.id);
-            this.updateMenu();
-            this.mainWindow?.webContents.send('node:changed', n.id);
-            this.mainWindow?.webContents.send('settings:changed', db.getSettings());
-          },
+          click: run(() => actions.select(n.id)),
         }))],
       },
       { type: 'separator' },
@@ -198,91 +155,16 @@ export class TrayManager {
         label: '系统代理',
         type: 'checkbox',
         checked: settings.systemProxyEnabled,
-        click: async () => {
-          const newState = !settings.systemProxyEnabled;
-          // 反向联动(二选一):TUN 开着时开系统代理 → 联动关 TUN
-          const patch = newState
-            ? TakeoverLinkage.proxyTogglePatch(settings, { tunEnabled: settings.tunEnabled, systemProxyEnabled: newState })
-            : null;
-          db.saveSettings({ systemProxyEnabled: newState, ...(patch || {}) });
-          if (core.getState() === 'running') {
-            if (newState) {
-              await SystemProxy.enable('127.0.0.1', settings.mixedPort, ...windowsBypass(db.getRules(), db.getAppRules(), settings.systemProxyBypassLan, db.getDns().hosts));
-            } else {
-              await SystemProxy.disable();
-            }
-            // TUN 被联动关闭:按新设置重载核心(去掉 TUN 入站)
-            if (patch) {
-              const config = ConfigGenerator.generate(
-                activeNodeId,
-                nodes,
-                db.getRules(),
-                db.getAppRules(),
-                db.getDns(),
-                db.getSettings()
-              );
-              await core.start(config, canStart);
-            }
-          } else if (newState) {
-            // 核心未运行时勾选系统代理:自动连接,确保开关真实生效而不是只改设置
-            const config = ConfigGenerator.generate(
-              activeNodeId,
-              nodes,
-              db.getRules(),
-              db.getAppRules(),
-              db.getDns(),
-              db.getSettings()
-            );
-            const started = await core.start(config, canStart);
-            if (started) {
-              await SystemProxy.enable('127.0.0.1', settings.mixedPort, ...windowsBypass(db.getRules(), db.getAppRules(), settings.systemProxyBypassLan, db.getDns().hosts));
-            }
-          }
-          this.updateMenu();
-          this.mainWindow?.webContents.send('settings:changed', db.getSettings());
-        },
+        click: run(() => actions.settings({ systemProxyEnabled: !settings.systemProxyEnabled })),
       },
       {
         label: 'TUN 模式 (虚拟网卡)',
         type: 'checkbox',
         checked: settings.tunEnabled,
-        click: async () => {
-          const newState = !settings.tunEnabled;
-          // 非管理员下开 TUN:与设置页同一套引导——唤醒主窗口并通知渲染层弹
-          // 自定义提权引导弹窗(TUN 不可能生效时明确告知,而不是静默走
-          // "剥除+代理回退"三步舞);取消则完全不开启
-          if (newState && !core.isAdmin()) {
-            this.showFromTray();
-            this.mainWindow?.webContents.send('tun:elevation-required');
-            return;
-          }
-          // TUN↔系统代理互斥联动(二选一):切 TUN 时联动拨系统代理开关,
-          // 与设置页 settings:save 的归一化同一规则
-          const patch = TakeoverLinkage.exclusivityPatch(
-            settings,
-            { tunEnabled: newState, systemProxyEnabled: settings.systemProxyEnabled },
-            core.getState() === 'running'
-          );
-          db.saveSettings({ tunEnabled: newState, ...(patch || {}) });
-          if (patch?.systemProxyEnabled === false) {
-            await SystemProxy.disable();
-          } else if (patch?.systemProxyEnabled === true && core.getState() === 'running') {
-            await SystemProxy.enable('127.0.0.1', settings.mixedPort, ...windowsBypass(db.getRules(), db.getAppRules(), settings.systemProxyBypassLan, db.getDns().hosts));
-          }
-          if (core.getState() === 'running') {
-            const config = ConfigGenerator.generate(
-              activeNodeId,
-              nodes,
-              db.getRules(),
-              db.getAppRules(),
-              db.getDns(),
-              db.getSettings()
-            );
-            await core.start(config, canStart);
-          }
-          this.updateMenu();
-          this.mainWindow?.webContents.send('settings:changed', db.getSettings());
-        },
+        click: run(() => {
+          if (!settings.tunEnabled && !core.isAdmin()) this.showFromTray();
+          return actions.settings({ tunEnabled: !settings.tunEnabled });
+        }),
       },
       { type: 'separator' },
       {
@@ -301,6 +183,7 @@ export class TrayManager {
   }
 
   public destroy(): void {
+    this.actions = undefined;
     nativeTheme.removeListener('updated',this.handleTheme);
     if (this.tray) {
       this.tray.destroy();

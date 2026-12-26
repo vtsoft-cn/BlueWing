@@ -12,6 +12,8 @@ import { connectionLook } from '../utils/windowPhoto';
 import { AppearancePanel } from './appearance/AppearancePanel';
 import { normalizeAppearance, presetIcons, themeVariables } from '../utils/appearance';
 import { PathExplorer } from './overview/PathExplorer';
+import { NetworkHistory, ProxyStatus, useNetworkCare, type HistoryFilter } from './overview/NetworkHistory';
+import { PendingChanges, useTaskGuard } from './overview/TaskGuard';
 import { Diagnostics } from './overview/Diagnostics';
 import { useExitChange, ExitNotice } from './overview/ExitNotice';
 import { createTrafficFeed, noTrafficUpdates } from './overview/history';
@@ -22,7 +24,10 @@ import { Routing } from './pages/Routing';
 import { AppRouting } from './pages/AppRouting';
 import { DNS } from './pages/DNS';
 import { SpeedTest } from './pages/SpeedTest';
-import { Logs } from './pages/Logs';
+import { useRecording } from './hooks/useRecording';
+import './pages/logs.css';
+import type { ApplyChoice, LogFocus } from '../types/networkCare';
+import { settingsReload } from '../utils/networkSettings';
 import { Backup } from './pages/Backup';
 import { Settings } from './pages/Settings';
 import { About } from './pages/About';
@@ -30,13 +35,15 @@ import { useUpdateBadge } from './hooks/useAppUpdates';
 import { VpnAccess, VpnAccessStatus } from './pages/VpnAccess';
 import {
   ProxyNode,
-  Subscription,
+  SubscriptionView,
   RouteRule,
   AppRule,
   DnsConfig,
   AppSettings,
   TrafficStats,
 } from '../types';
+
+const Logs = React.lazy(() => import('./pages/Logs').then(page => ({ default: page.Logs })));
 
 // 首帧主题初始值:与 index.html 的早期脚本一致——优先取上次使用的主题设置,首次启动跟随系统
 const initialTheme: AppSettings['theme'] = (() => {
@@ -106,7 +113,12 @@ export const App: React.FC = () => {
     setCompanyPaths(company);
     setCurrentTab('paths');
   };
+  const backToHistory = React.useCallback(() => setCurrentTab('history'), []);
+  const [historyFilter, setHistoryFilter] = useState<HistoryFilter>({filter:'all',app:''});
+  const [logFocus, setLogFocus] = useState<LogFocus>();
+  const openLogs = (event?: LogFocus) => { setLogFocus(event); setCurrentTab('logs'); };
   const navigate = (tab: NavTab) => {
+    if (tab === 'logs') return openLogs();
     if (tab === 'vpn-access') openAccess();
     else if (tab === 'paths') openPaths();
     else if (tab === 'routing') openRule();
@@ -114,12 +126,15 @@ export const App: React.FC = () => {
   };
 
   const [coreState, setCoreState] = useState<string>('stopped');
+  const network = useNetworkCare();
+  const recording = useRecording();
+  const guard = useTaskGuard(coreState === 'running', network.pending);
   // stateChange 事件序号:loadAllData 的 core:getState 快照仅在拉取窗口内无新事件时应用
   const coreEventSeqRef = useRef(0);
   const [coreVersion, setCoreVersion] = useState<string>('1.14.3');
   const [nodes, setNodes] = useState<ProxyNode[]>([]);
   const [activeNodeId, setActiveNodeId] = useState<string>('');
-  const [subscriptions, setSubscriptions] = useState<Subscription[]>([]);
+  const [subscriptions, setSubscriptions] = useState<SubscriptionView[]>([]);
   const [rules, setRules] = useState<RouteRule[]>([]);
   const [appRules, setAppRules] = useState<AppRule[]>([]);
   const [dns, setDns] = useState<DnsConfig>({
@@ -315,18 +330,20 @@ export const App: React.FC = () => {
   };
 
   const { change, selectNode: handleSelectNode, selectDirect: handleSelectDirect, undo } = useExitChange({
-    nodes, activeNodeId, settings, setActiveNodeId, setSettings,
+    nodes, activeNodeId, settings, setActiveNodeId, setSettings, confirmReload: guard.confirmReload,
   });
 
 
   // Save Routing Rules
   const handleSaveRules = async (newRules: RouteRule[]) => {
+    const choice = await guard.choose('sites');
+    if (!choice) return false;
     setRules(newRules);
     if (window.electronAPI) {
       try {
-        const applied = await window.electronAPI.routing.saveRules(newRules);
+        const applied = await window.electronAPI.routing.saveRules(newRules, choice);
         if (applied === false) {
-          toast.error('规则已保存，代理重连失败，请检查日志');
+          toast.error('规则已保存但未生效，请检查日志');
           return false;
         }
       } catch {
@@ -340,12 +357,14 @@ export const App: React.FC = () => {
 
   // Save App Rules
   const handleSaveAppRules = async (newRules: AppRule[]) => {
+    const choice = await guard.choose('apps');
+    if (!choice) return false;
     setAppRules(newRules);
     if (!window.electronAPI) return true;
     try {
-      const applied = await window.electronAPI.routing.saveAppRules(newRules);
-      if (applied === false) toast.error('应用规则已保存，代理重载失败，请查看日志');
-      return true;
+      const applied = await window.electronAPI.routing.saveAppRules(newRules, choice);
+      if (applied === false) toast.error('应用规则已保存但未生效，请查看日志');
+      return applied !== false;
     } catch {
       const saved = await window.electronAPI.routing.getAppRules().catch(() => null);
       setAppRules(saved ?? appRules);
@@ -356,11 +375,14 @@ export const App: React.FC = () => {
 
   // Save DNS
   const handleSaveDns = async (newDns: DnsConfig) => {
+    const choice = await guard.choose('dns');
+    if (!choice) return false;
     setDns(newDns);
     if (!window.electronAPI) return true;
     try {
-      if (await window.electronAPI.dns.save(newDns) === false) toast.error('DNS 已保存，代理重载失败，请查看日志');
-      return true;
+      const applied = await window.electronAPI.dns.save(newDns, choice);
+      if (applied === false) toast.error('DNS 已保存但未生效，请查看日志');
+      return applied !== false;
     } catch {
       const saved = await window.electronAPI.dns.get().catch(() => null);
       setDns(saved ?? dns);
@@ -371,10 +393,16 @@ export const App: React.FC = () => {
 
   // Update Settings
   const handleUpdateSettings = async (partial: Partial<AppSettings>) => {
+    const reload = settingsReload(settings, partial);
+    let choice: ApplyChoice | undefined;
+    if (reload === 'logLevel') {
+      choice = await guard.choose('logLevel');
+      if (!choice) return false;
+    } else if (reload && !await guard.confirmReload(reload)) return false;
     const revision=++settingsRevision.current;
     setSettings(prev => ({ ...prev, ...partial }));
     try {
-      if (window.electronAPI && await window.electronAPI.settings.save(partial) === false) {
+      if (window.electronAPI && await window.electronAPI.settings.save(partial, choice) === false) {
         toast.error('设置已保存，代理未能应用更改，请查看日志');
         return false;
       }
@@ -436,6 +464,7 @@ export const App: React.FC = () => {
       {/* Workspace Body: Sidebar 通顶 + 右侧(页头 + 内容);空白区域可拖动窗口 */}
       <div className="bw-layout flex-1 flex overflow-hidden" inert={!!editor}>
         <Sidebar
+          recording={recording.status === 'recording'}
           currentTab={visibleTab}
           updateBadge={updateBadge}
           onSelectTab={navigate}
@@ -457,6 +486,12 @@ export const App: React.FC = () => {
           <main ref={scroller} key={page} data-page={visibleTab} className={`flex-1 min-h-0 no-drag ${currentTab === 'vpn-access' ? 'overflow-hidden' : 'overflow-y-auto'}`}>
           <div className={`bw-content bw-page-enter ${currentTab === 'vpn-access' ? 'h-full min-h-0' : ''}`}>
             <SectionNavigation currentTab={visibleTab} updateBadge={updateBadge} onSelectTab={navigate}/>
+            {['dashboard','diagnostics','system-proxy'].includes(currentTab) &&
+              <ProxyStatus proxy={network.proxy} full={currentTab !== 'dashboard'} open={currentTab === 'dashboard' ? undefined : () => navigate('history')}/>}
+            {network.pending && ['dashboard','routing','app-routing','dns','history','advanced'].includes(currentTab) &&
+              <PendingChanges pending={network.pending}/>}
+            {currentTab === 'history' && <NetworkHistory state={network} control={settings.clashApiEnabled} logs={openLogs}
+              value={historyFilter} change={setHistoryFilter}/>}
             {currentTab === 'appearance' && <AppearancePanel hidden={editor === 'dashboard'} onAdjustPhoto={() => setPreviewPage('dashboard')}
               value={savedAppearance} preview={stylePreview} onPreview={previewStyle} mode={settings.theme}
               dark={isDark} onHome={() => navigate('dashboard')}
@@ -492,6 +527,8 @@ export const App: React.FC = () => {
 
             {currentTab === 'nodes' && (
               <Nodes
+                navigate={navigate}
+                confirmReload={guard.confirmReload}
                 running={coreState === 'running'}
                 nodes={nodes}
                 activeNodeId={activeNodeId}
@@ -504,7 +541,7 @@ export const App: React.FC = () => {
             )}
 
             {currentTab === 'subscriptions' && (
-              <Subscriptions subscriptions={subscriptions}/>
+              <Subscriptions subscriptions={subscriptions} navigate={navigate} nodes={nodes} running={coreState === 'running'}/>
             )}
 
             {currentTab === 'routing' && (
@@ -537,7 +574,9 @@ export const App: React.FC = () => {
               />
             )}
 
-            {currentTab === 'logs' && <Logs />}
+            {currentTab === 'logs' && <React.Suspense fallback={<p role="status">正在打开日志…</p>}>
+              <Logs key={logFocus?.logId} initialFocus={logFocus} recording={recording} back={backToHistory}/>
+            </React.Suspense>}
 
             {currentTab === 'backup' && (
               <Backup
@@ -573,6 +612,7 @@ export const App: React.FC = () => {
 
       {/* 全局轻提示与确认对话框 */}
       <ToastHost />
+      {guard.dialog}
       <ConfirmDialogHost />
     </div>
   );

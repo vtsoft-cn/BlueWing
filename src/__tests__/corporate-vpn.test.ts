@@ -1442,18 +1442,22 @@ test('Windows backup imports DNS and company category separately without exposin
   db.saveDns({ ...db.getDns(), hosts: [] });
   repo.save({ ...p, name: 'Keep local name' });
   db.flush();
+  const restoreCalls: boolean[] = [];
+  const prepare = async (company: boolean) => { restoreCalls.push(company); };
   await BackupService.importWithTransaction(
     backup,
     { profiles: false, rules: false, settings: true, corporateVpn: false },
-    'replace',
+    'replace', undefined, prepare,
   );
+  assert.deepEqual(restoreCalls,[false]);
   assert.deepEqual(db.getDns().hosts, originalDns.hosts);
   assert.equal(new ProfileRepository(dir).get(p.id).name, 'Keep local name');
   const result = await BackupService.importWithTransaction(
     backup,
     { profiles: false, rules: false, settings: false, corporateVpn: true },
-    'merge',
+    'merge', undefined, prepare,
   );
+  assert.deepEqual(restoreCalls,[false,true]);
   assert.equal(result.importedCounts.corporateVpn, 1);
   assert.equal(new ProfileRepository(dir).get(p.id).name, p.name);
   assert.ok(!fs.existsSync(path.join(dir, 'backup-import-journal.json')));

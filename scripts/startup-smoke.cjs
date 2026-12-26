@@ -45,7 +45,8 @@ const {SingBoxManager}=require(path.join(root,'dist/main/core/SingBoxManager.js'
 SingBoxManager.prototype.cleanupOrphanCores=async()=>{};
 SingBoxManager.prototype.stop=async()=>{shutdownOrder.push('core');};
 SingBoxManager.prototype.start=async()=>{networkStarts++;throw Error('Unexpected network startup');};
-require(path.join(root,'dist/main/tray/TrayManager.js')).TrayManager.prototype.init=()=>{};
+let tray;
+require(path.join(root,'dist/main/tray/TrayManager.js')).TrayManager.prototype.init=(_win,actions)=>{tray=actions;};
 require(path.join(root,'dist/main/system/vpn/VpnEngineManager.js')).VpnEngineManager.prototype.shutdown=async()=>{shutdownOrder.push('vpn');};
 BrowserWindow.prototype.show=function(){};BrowserWindow.prototype.focus=function(){};
 dialog.showErrorBox=(title,message)=>{throw Error('Unexpected startup error dialog');};
@@ -55,9 +56,9 @@ app.on('browser-window-created',(_,win)=>{win.webContents.once('did-finish-load'
  try{
   assert.equal(beforeReadyReads,0);assert.equal(networkStarts,0);
   const status=await win.webContents.executeJavaScript('window.electronAPI.settings.credentialStatus()');
-  assert.equal(status.mode,mode==='disk-error'?'normal':mode==='invalid-record'?'locked':mode);
+  assert.equal(status.mode,(mode==='disk-error'||mode==='network')?'normal':mode==='invalid-record'?'locked':mode);
   const nodes=await win.webContents.executeJavaScript('window.electronAPI.nodes.getAll()');
-  if(mode==='normal'||mode==='disk-error')assert.equal(nodes[0].password,'fixture-password');
+  if(mode==='normal'||mode==='disk-error'||mode==='network')assert.equal(nodes[0].password,'fixture-password');
   else{
    for(let i=0;i<100;i++){if(await win.webContents.executeJavaScript('!!document.querySelector("[role=alert]")'))break;await new Promise(r=>setTimeout(r,30));}
    assert.ok(await win.webContents.executeJavaScript('!!document.querySelector("[role=alert]")'));
@@ -68,7 +69,37 @@ app.on('browser-window-created',(_,win)=>{win.webContents.once('did-finish-load'
    }else assert.equal(nodes.length,0);
   }
   assert.deepEqual(fs.readFileSync(file),before);assert.equal(networkStarts,0);
+  if(mode==='network'){
+   await require(__NETWORK_CHECK__)({win,root,db:Database.getInstance(),core:SingBoxManager.getInstance(),system:SystemProxy,tray,dialog});
+   assert.equal(networkStarts,0);
+   app.quit();
+   return;
+  }
   if(mode==='normal'){
+   const call=code=>win.webContents.executeJavaScript('window.electronAPI.'+code);
+   assert.equal((await call('care.get()')).proxy.condition,'inactive');
+   assert.equal((await call('care.inspect()')).available,false);
+   assert.equal(await call('care.reclaim()'),false);
+   const log=require(path.join(root,'dist/main/log/LogManager.js')).LogManager.getInstance();
+   const line='Codex.exe 192.0.2.50:443 socket reset ?token=fixture-not-a-credential';
+   dialog.showOpenDialog=async()=>({canceled:false,filePaths:[data]});
+   const recording=await call('logs.record("start")');
+   assert.equal(recording.status,'recording');
+   log.detail(line,'warn');
+   assert.equal((await call('logs.record("stop")')).status,'stopped');
+   assert.ok(fs.readFileSync(recording.file,'utf8').includes(line));
+   const event=(await call('logs.read(undefined,true)')).entries.find(e=>e.message===line);
+   assert.ok(event);
+   assert.ok(!(await call('logs.read(undefined,false)')).entries.some(e=>e.message===line));
+   for(const ext of ['.log','.json']){
+    const filePath=path.join(data,'fixture'+ext);
+    dialog.showSaveDialog=async()=>({canceled:false,filePath});
+    assert.equal((await call('logs.exportLogs('+JSON.stringify([event.id])+',true)')).success,true);
+    const raw=fs.readFileSync(filePath,'utf8');
+    if(ext==='.json')assert.deepEqual(JSON.parse(raw),[event]);
+    else assert.ok(raw.endsWith(line));
+   }
+   console.log('PASS production IPC, raw file recording, selected text and JSON export');
    win.close();
    assert.equal(win.isDestroyed(),false);
   }
@@ -89,4 +120,4 @@ app.on('browser-window-created',(_,win)=>{win.webContents.once('did-finish-load'
 });});
 require(path.join(root,'dist/main/index.js'));`;
 function run(file){return new Promise((resolve,reject)=>{const env={...process.env};delete env.ELECTRON_RUN_AS_NODE;const child=spawn(electron,[file],{cwd:root,env,windowsHide:true,stdio:'inherit'});const timer=setTimeout(()=>{child.kill();reject(Error('Startup smoke timeout: '+path.basename(file)));},30000);child.on('error',reject);child.on('exit',code=>{clearTimeout(timer);code===0?resolve():reject(Error('Startup smoke failed: '+path.basename(file)+' ('+code+')'));});});}
-(async()=>{for(const mode of ['normal','locked','invalid-record','disk-error']){const dir=path.join(base,mode);fs.mkdirSync(dir,{recursive:true});for(const [name,template]of [['seed',seed],['main',main]]){const file=path.join(base,mode+'-'+name+'.cjs');fs.writeFileSync(file,template.replaceAll('__ROOT__',JSON.stringify(root)).replaceAll('__DATA__',JSON.stringify(dir)).replaceAll('__MODE__',JSON.stringify(mode)));await run(file);}}})().catch(e=>{console.error(e.stack);process.exitCode=1;});
+(async()=>{for(const mode of ['normal','locked','invalid-record','disk-error','network']){const dir=path.join(base,mode);fs.mkdirSync(dir,{recursive:true});for(const [name,template]of [['seed',seed],['main',main]]){const file=path.join(base,mode+'-'+name+'.cjs');fs.writeFileSync(file,template.replaceAll('__NETWORK_CHECK__',JSON.stringify(path.join(__dirname,'network-care-ipc.cjs'))).replaceAll('__ROOT__',JSON.stringify(root)).replaceAll('__DATA__',JSON.stringify(dir)).replaceAll('__MODE__',JSON.stringify(mode)));await run(file);}}})().catch(e=>{console.error(e.stack);process.exitCode=1;});

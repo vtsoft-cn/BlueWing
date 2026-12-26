@@ -413,11 +413,42 @@ test('Running core switches node-free → proxy → direct → deleted/re-added 
   };
   await verify('PUBLIC-DIRECT');
   const node: ProxyNode = { id: 'added', name: 'Proxy fixture', type: 'http', server: '127.0.0.1', port: proxyPort, groupId: 'test' };
+  // Hold an edit that would visibly break the public fixture if a subsequent
+  // VPN-aware rebuild accidentally used saved values instead of live routing.
+  db.saveRouting('sites', [{ id:'pending-block', name:'held', domains:['ordinary.public.example'], enabled:true, outbound:'block' }], true);
+  db.saveRouting('dns', { ...db.getDns(), directDns:'udp://127.0.0.1:9' }, true);
+  db.saveRouting('logLevel','trace',true);
   db.addNode(node);
+  db.addNode({...node,id:'hot-peer',name:'Other exit'});
   await ProxySelectionService.selectDirect(); // collection sync preserves the existing outlet
+  await verify('PUBLIC-DIRECT');
+  const directPid=manager.getPid();
+  assert.equal((await ProxySelectionService.selectNode(node.id,false)).requiresReload,true);
+  assert.equal(db.getSettings().routingMode,'direct');
+  assert.equal(manager.getPid(),directPid);
   await verify('PUBLIC-DIRECT');
   assert.equal((await ProxySelectionService.selectNode(node.id)).success, true);
   await verify('PUBLIC-PROXY');
+  const publicPid=manager.getPid();
+  assert.notEqual(JSON.parse(manager.getLiveConfig()).log.level,'trace');
+  assert.equal((await ProxySelectionService.selectDirect(false)).requiresReload,true);
+  assert.equal((await ProxySelectionService.selectNode('hot-peer',false)).hotSwitched,true);
+  assert.equal(db.getActiveNodeId(),'hot-peer');
+  await verify('PUBLIC-PROXY');
+  assert.equal((await ProxySelectionService.selectNode(node.id,false)).hotSwitched,true);
+  db.updateNode({...node,id:'hot-peer',name:'New password',username:'demo',password:'new-credential'});
+  assert.equal((await ProxySelectionService.selectNode('hot-peer',false)).requiresReload,true);
+  assert.equal(db.getActiveNodeId(),node.id);
+  assert.equal(manager.getPid(),publicPid);
+  await verify('PUBLIC-PROXY');
+  // An invalid server_port is rejected by the real bundled check before
+  // any saved selection, routing core or company tunnel is touched.
+  db.updateNode({...node,id:'hot-peer',port:70000});
+  assert.equal((await ProxySelectionService.selectNode('hot-peer')).success,false);
+  assert.equal(db.getActiveNodeId(),node.id);
+  assert.equal(manager.getPid(),publicPid);
+  await verify('PUBLIC-PROXY');
+  db.deleteNode('hot-peer');
   assert.equal((await ProxySelectionService.selectDirect()).success, true);
   await verify('PUBLIC-DIRECT');
   assert.equal((await ProxySelectionService.selectNode(node.id)).success, true);
@@ -428,6 +459,10 @@ test('Running core switches node-free → proxy → direct → deleted/re-added 
   db.addNode({ ...node, id: 're-added' });
   await verify('PUBLIC-DIRECT');
   assert.equal((await ProxySelectionService.selectNode('re-added')).success, true);
+  await verify('PUBLIC-PROXY');
+  assert.deepEqual(db.pendingAreas, ['sites', 'dns', 'logLevel']);
+  db.releaseRouting(true);
+  assert.deepEqual(db.getRules(), []);
   await verify('PUBLIC-PROXY');
   // Failed reloads and explicit stops still propagate a terminal state.
   const invalid = ConfigGenerator.generate('re-added', db.getNodes(), [], [], db.getDns(), db.getSettings());

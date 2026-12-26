@@ -50,9 +50,9 @@
 | 功能 | Windows x64 | Android 8.0+ |
 | --- | --- | --- |
 | 企业 VPN | 深信服 EasyConnect、aTrust、原生 SoftEther，支持多接入并行。WireGuard 为实验功能 | EasyConnect、aTrust、SoftEther，公网代理和企业 VPN 可切换使用 |
-| 节点与订阅 | 基于 sing-box，支持 VLESS、Hysteria 2 等协议、订阅更新、延迟和带宽测试、备用线路 | VLESS 链接、HTTPS 订阅、收藏、延迟测试 |
-| 智能分流 | 系统代理、TUN、网站和应用规则、通配符 DNS 映射 | 企业域名和网段分流，可排除不走公网代理的应用 |
-| 流量与诊断 | 实时曲线、应用排行、线路明细、连接诊断、运行日志 | 流量曲线、应用排行、连接日志和网关请求详情 |
+| 节点与订阅 | 基于 sing-box，支持 VLESS、Hysteria 2 等协议、订阅变更预览、延迟和带宽测试、备用线路 | VLESS 链接、HTTPS 订阅、收藏、延迟测试 |
+| 智能分流 | 系统代理、TUN、网站和应用规则、通配符 DNS 映射、长任务保护 | 企业域名和网段分流，可排除不走公网代理的应用 |
+| 流量与诊断 | 实时曲线、应用排行、线路明细、系统代理冲突检查、故障回看、原始日志录制 | 流量曲线、应用排行、连接日志和网关请求详情 |
 | 主题与动效 | 12 套主题、动态插画、自定义背景、分区透明度 | 共用 12 套主题、底栏滑选、自定义连接按钮与玻璃效果 |
 | 配置迁移 | 节点与订阅导入导出、本机加密备份、WebDAV | 导入兼容的节点与订阅、同一安装内加密恢复 |
 
@@ -92,6 +92,7 @@
 | 连接公司网络 | 打开「VPN 接入 → 新增接入」，填写公司提供的网关和账号，按提示认证。[连接与排查](docs/guide/connections.md) |
 | 使用已有节点 | 从「节点」导入链接或在「订阅」添加订阅地址，回到首页选择出口 |
 | 设置网站或应用的出口 | 进入「网站分流」或「应用分流」。[通配符与优先级](docs/guide/routing.md) |
+| 排查应用反复重连 | Windows 打开「网络工具 → 故障回看」，选择应用，点击事件查看前后 30 秒的[原始日志](docs/guide/connections.md#应用反复重连) |
 | 换电脑或手机 | 在「设置 → 备份」导出配置。文件含节点凭据和订阅地址，请仅在自己的设备间传递。[备份与恢复](docs/guide/backup.md) |
 
 **Android**　同一时间使用一条系统 VPN 隧道。切换公网代理和企业 VPN 时，按提示断开当前连接。首次安装或从调试版迁移前，请看 [Android 安装说明](android/README.md)。
@@ -136,6 +137,7 @@ npx electron dist/main/index.js
 | --- | --- |
 | `npm test` | 运行桌面端自动化测试 |
 | `npm run build` 后运行 `npm run test:desktop:ui` | 使用模拟数据检查桌面交互、主题、动效和窗口布局 |
+| `npm run build` 后运行 `npm run test:network:ui` | 检查订阅预览、长任务保护、系统代理冲突和故障回看 |
 | `npm run test:vpn:integration` | 使用本地模拟服务和实际内核验证路由、DNS 与转发 |
 | `npm run build` | 编译桌面端，输出到 `dist/` |
 | `npm run dist:dir` | 生成免安装目录 `release/win-unpacked/` |

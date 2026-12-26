@@ -5,7 +5,7 @@ import { QuickImport } from '../components/QuickImport';
 import { ModalShell } from '../components/ModalShell';
 import { Portal } from '../components/Portal';
 import { toast } from '../components/Toast';
-import { confirmDialog } from '../components/ConfirmDialog';
+import { requestRemoval, type RemovalPage } from '../components/nodeRemoval';
 import {Plus,
   Search,
   Zap,
@@ -33,6 +33,8 @@ interface NodesProps {
   activeNodeId: string;
   onSelectNode: (id: string) => void;
   onSelectDirect: () => void;
+  navigate: (page: RemovalPage) => void;
+  confirmReload: (kind: 'node') => Promise<boolean>;
   directSelected: boolean;
   selectionDisabled?: boolean;
   running?: boolean;
@@ -89,6 +91,8 @@ export const Nodes: React.FC<NodesProps> = ({
   activeNodeId,
   onSelectNode,
   onSelectDirect,
+  navigate,
+  confirmReload,
   directSelected,
   selectionDisabled,
   running = false,
@@ -266,8 +270,7 @@ export const Nodes: React.FC<NodesProps> = ({
 
   const handleDeleteNode = async (nodeId: string, e: React.MouseEvent) => {
     e.stopPropagation();
-    if (!(await confirmDialog({ title: '删除节点', message: '确定要删除此节点吗？', danger: true }))) return;
-    await window.electronAPI?.nodes.remove(nodeId);
+    await requestRemoval({kind:'node',id:nodeId}, navigate);
   };
 
   const handleCopyLink = (node: ProxyNode, e: React.MouseEvent) => {
@@ -675,13 +678,25 @@ export const Nodes: React.FC<NodesProps> = ({
           }}
           onSave={async (saved) => {
             try {
-              const ok = editingNode
-                ? await window.electronAPI?.nodes.replace(saved)
-                : await window.electronAPI?.nodes.add(saved);
-              if (ok === false) toast.error('节点未能应用，请检查配置和日志');
-              else toast.success(`节点「${saved.name}」${editingNode ? '已更新' : '添加成功'}`);
+              const api = window.electronAPI.nodes;
+              const apply = (confirmed = false) => editingNode
+                ? api.replace(saved, editingNode, confirmed) : api.add(saved);
+              let result = await apply();
+              if (result === 'confirm') {
+                if (!await confirmReload('node')) return false;
+                result = await apply(true);
+              }
+              if (result === true) {
+                toast.success('节点「' + saved.name + '」' + (editingNode ? '已更新' : '添加成功'));
+                return true;
+              }
+              if (result === 'changed') return '配置已在其他地方更改，请重新打开节点再编辑。';
+              if (result === 'invalidConfig') return '节点配置未通过检查，已保留原线路。请核对连接参数，具体错误见原始日志。';
+              if (result === 'inUse') return '这个节点仍是备用线路，请先在主节点里解除绑定。';
+              if (result === 'invalidPair') return '备用线路已不可用，请重新选择。';
+              return '节点未能应用，请检查配置和日志。';
             } catch {
-              toast.error('保存节点失败，请检查配置和日志');
+              return '保存节点失败，请检查配置和日志。';
             }
           }}
         />

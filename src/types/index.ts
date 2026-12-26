@@ -101,6 +101,48 @@ export interface Subscription {
   };
 }
 
+/** Projected for the UI only. The candidate nodes and credentials stay in the main process. */
+export interface NodeBinding {
+  node: string;
+  owner: string;
+  origin: 'rule' | 'held' | 'fallback';
+}
+
+export interface RemovalTarget {
+  kind: 'node' | 'subscription';
+  id: string;
+}
+
+export interface RemovalPlan extends RemovalTarget {
+  label: string;
+  nodeIds: string[];
+  source?: string;
+  binding?: NodeBinding;
+  blockedName?: string;
+  active?: string;
+}
+
+export interface SubscriptionReview {
+  token: string;
+  added: number;
+  retained: number;
+  removed: number;
+  renamed: number;
+  favorites: number;
+  paired: number;
+  multiplex: number;
+  protectedIds: string[];
+  removedIds: string[];
+  replacedIds: string[];
+  changes: { id?: string; name: string; type: ProxyType; server: string; port: number }[];
+  blockedIds: string[];
+  binding?: NodeBinding;
+  activeRemoved: boolean;
+}
+
+export type SubscriptionView = Subscription & { review?: SubscriptionReview };
+export type SubscriptionOutcome = boolean | 'review';
+
 export interface RouteRule {
   id: string;
   name: string;
@@ -268,6 +310,10 @@ export interface TrafficStats extends TrafficCounters {
 }
 
 export const LOG_WINDOW = 1000;
+export interface RecordingState {
+  status: 'idle' | 'recording' | 'stopped' | 'limit' | 'slow' | 'failed';
+  file?: string;
+}
 export interface LogBatch {
   reset: boolean;
   entries: LogEntry[];

@@ -8,7 +8,7 @@ const root = path.resolve(__dirname, '..');
 if (!process.versions.electron) {
   const env = { ...process.env };
   delete env.ELECTRON_RUN_AS_NODE;
-  const result = require('node:child_process').spawnSync(require('electron'), [__filename],
+  const result = require('node:child_process').spawnSync(require('electron'), [__filename, ...process.argv.slice(2)],
     { env, cwd: root, windowsHide: true, timeout: 340000, stdio: 'inherit' });
   process.exitCode = result.status ?? 1;
 } else {
@@ -59,6 +59,9 @@ if (!process.versions.electron) {
   ].map(r => ({...r,enabled:true}));
   const apps = ['chrome.exe','msedge.exe','pwsh.exe','xftp.exe','explorer.exe'];
   const values = {
+    'care:get':{proxy:{condition:'ok', expectedPort:2080, checkedAt:Date.now()}, revision:0, events:[]},
+    'care:inspect':{available:true,ticket:'empty',apps:[],count:0,pending:[]},
+    'log:record':{status:'idle'},
     'updates:get':{phase:'idle'},
     'settings:get':settings, 'settings:credentialStatus':{mode:'normal',lockedRecords:0,lockedSettings:[],pendingChanges:false},
     'core:getState':'running','core:getVersion':'1.14.3','core:getRuleHealth':[],
@@ -136,10 +139,10 @@ if (!process.versions.electron) {
     }
     const geometry=()=>js('(()=>{const nav=document.querySelector(".bw-nav-marker").getBoundingClientRect(), target=document.querySelector("nav [aria-current=page]").getBoundingClientRect(), main=document.querySelector("main");return {y:nav.y,ty:target.y,w:nav.width,tw:target.width,top:main.getBoundingClientRect().top,over:main.scrollWidth-main.clientWidth,scroll:main.scrollHeight-main.clientHeight,tab:main.dataset.page}})()');
     async function tab(label) {
-      const sub = {'连接诊断':'diagnostics','流量路径':'paths','测速':'speedtest','备份':'backup','关于':'about','主题':'appearance','高级':'advanced','系统代理':'system-proxy','TUN':'tun'}[label];
+      const sub = {'故障回看':'history','连接诊断':'diagnostics','流量路径':'paths','测速':'speedtest','备份':'backup','关于':'about','主题':'appearance','高级':'advanced','系统代理':'system-proxy','TUN':'tun'}[label];
       if (sub) {
         if (!await js('!!document.querySelector("[data-target='+sub+']")')) {
-          await press(['diagnostics','speedtest','paths'].includes(sub)?'网络工具':'设置');
+          await press(['diagnostics','speedtest','paths','history'].includes(sub)?'网络工具':'设置');
         }
         await click('[data-target='+sub+']');
       } else await press(label);
@@ -160,6 +163,11 @@ if (!process.versions.electron) {
     // The offscreen renderer starts hidden. Simulate a visible window and
     // drive the very same Page Visibility handlers used when restoring it.
     await js('Object.defineProperty(document,"hidden",{value:false, configurable:true});document.dispatchEvent(new Event("visibilitychange"));void 0');
+    if (process.argv.includes('--network-care')) {
+      await require('./network-care-ui.cjs')({ipcMain,values,page,win,capture,js,tab,ready,press,click,fill,geometry});
+      assert.deepEqual(errors, []);
+      return app.exit(0);
+    }
     await js('window.normalClock=Date.now;window.sampleTime=Date.now()-61000; Date.now=()=>window.sampleTime;void 0');
     let lastTraffic;
     const totals=apps.map(()=>({up:0,down:0}));
@@ -344,7 +352,7 @@ if (!process.versions.electron) {
     await tab('首页');
     await ready('document.body.innerText.includes("Google Chrome")');
 
-    for(const label of ['节点','订阅','网站分流','应用分流','DNS','流量路径','测速','连接诊断','日志','备份','设置','系统代理','TUN','高级','关于','VPN 接入','主题']) {
+    for(const label of ['节点','订阅','网站分流','应用分流','DNS','流量路径','测速','连接诊断','故障回看','日志','备份','设置','系统代理','TUN','高级','关于','VPN 接入','主题']) {
       const g=await tab(label); await capture(g.tab);
       if (g.tab === 'about') {
         await checkBrandFlight('.bw-about');

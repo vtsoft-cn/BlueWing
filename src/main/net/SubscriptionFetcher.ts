@@ -30,7 +30,7 @@ export class SubscriptionFetcher {
     for (const { name, port } of attempts) {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 15_000);
-      step?.('正在请求订阅 · ' + name);
+      step?.('正在请求订阅 · ' + name + (port ? ' 127.0.0.1:' + port : '') + ' · 站点=' + url.origin + ' · 超时 15000 ms');
       try {
         const client = session.fromPartition('bluewing-subscription-' + port, { cache:false });
         if (port) await client.setProxy({ mode:'fixed_servers', proxyRules:'http://127.0.0.1:' + port });
@@ -42,7 +42,9 @@ export class SubscriptionFetcher {
           await response.body?.cancel();
           throw new Error('订阅重定向到不安全的地址');
         }
+        step?.('收到响应 · HTTP ' + response.status + ' · 重定向=' + response.redirected);
         const content = await readSubscription(response);
+        step?.('读取完成 · ' + Buffer.byteLength(content) + ' B');
         return { content, userInfo: parseUsage(response.headers.get('subscription-userinfo')) };
       } catch (e) {
         const raw = e instanceof Error ? e.message : '';
@@ -51,7 +53,7 @@ export class SubscriptionFetcher {
           /ERR_NAME_NOT_RESOLVED|ENOTFOUND/.test(raw) ? '域名解析失败' :
           /ERR_CERT|SSL|TLS/.test(raw) ? '证书校验失败' : '网络连接失败';
         failures.push(name + ' · ' + reason);
-        step?.('本次下载失败 · ' + failures[failures.length-1]);
+        step?.('本次下载失败 · ' + failures[failures.length-1] + ' · ' + raw);
         if (/^(HTTP 4|订阅过大|订阅重定向)/.test(reason)) break;
       } finally { clearTimeout(timer); }
     }

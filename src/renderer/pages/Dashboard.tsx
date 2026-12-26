@@ -14,10 +14,10 @@ import type { NavTab } from '../components/Sidebar';
 import type { Appearance } from '../../types/appearance';
 import type { TrafficPoint } from '../overview/history';
 import {
-  Activity, AlertTriangle, ChevronDown, ChevronRight, Clock3, Check, Gauge,
+  Activity, AlertTriangle, History, ChevronDown, ChevronRight, Clock3, Check, Gauge,
   GitFork, LayoutGrid, Rss, Server, ShieldCheck, Signal, Search,
 } from 'lucide-react';
-import type { ProxyNode, TrafficStats, Subscription, AppSettings } from '../../types';
+import type { ProxyNode, TrafficStats, SubscriptionView, AppSettings } from '../../types';
 
 interface DashboardProps {
   coreState: string;
@@ -32,7 +32,7 @@ interface DashboardProps {
   onNavigate: (tab: NavTab) => void;
   onRequestTunElevation: () => void;
   history?: TrafficPoint[];
-  subscriptions?: Subscription[];
+  subscriptions?: SubscriptionView[];
   onAccess?: (id?: string) => void;
   onAddAccess?: () => void;
   onPaths?: (name?: string, company?: boolean) => void;
@@ -115,6 +115,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
   const latency = !directOnly && (onUdp ? secondary?.ping : activeNode.ping);
   const activeName = directOnly ? '本机直连' : onUdp ? secondary?.name : activeNode.name;
   const subscriptionStatus = subscriptions.some(s => s.status === 'updating') ? '正在更新订阅'
+    : subscriptions.some(s => s.review) ? '订阅更新待确认'
     : subscriptions.some(s => s.status === 'error' || s.credentialsUnavailable) ? '订阅需检查'
     : subscriptions.length ? subscriptions.length + ' 个订阅' : '添加订阅';
   return (
@@ -123,6 +124,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
         <h2>网络概览</h2>
         <div className="bw-head-actions">
           <button type="button" className="bw-link" onClick={() => onNavigate('subscriptions')}><Rss size={15}/>{subscriptionStatus}</button>
+          <button type="button" className="bw-link" onClick={() => onNavigate('history')}><History size={15}/>故障回看</button>
           <button type="button" className="bw-button" onClick={() => onNavigate('diagnostics')}><Activity size={16}/>连接诊断</button>
         </div>
       </div>

@@ -34,12 +34,19 @@ export function QuickImport({ onClose }: { onClose?: () => void }) {
     if (result?.state !== 'done' || pending.current) return;
     pending.current = true;
     spin(true);
-    let ok = 0;
+    let ok = 0, reviews = 0;
     for (const id of result.subscriptions) {
-      try { if (await window.electronAPI.subscriptions.update(id)) ok++; } catch { /* Keep every source available for retry. */ }
+      try {
+        const status = await window.electronAPI.subscriptions.update(id);
+        if (status === 'review') reviews++;
+        else if (status) ok++;
+      } catch { /* Keep every source available for retry. */ }
     }
-    show({ ...result, subscriptions: [], notes: [ok === result.subscriptions.length ? '订阅更新完成。' :
-      '已更新 ' + ok + ' 个订阅，其他订阅可在订阅页重试。'] });
+    const failed = result.subscriptions.length - ok - reviews;
+    show({ ...result, subscriptions: [], notes: [
+      '已更新 ' + ok + ' 个订阅。' + (reviews ? reviews + ' 个等待在订阅页确认。' : '') +
+      (failed ? failed + ' 个更新失败，可在订阅页重试。' : ''),
+    ] });
     pending.current = false;
     spin(false);
   }

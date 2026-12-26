@@ -113,7 +113,7 @@ export function Settings({settings: s, onUpdateSettings: apply, coreVersion, onR
       <div className="bw-card">
         <h3>路由核心</h3>
         <Row name="运行配置" help={coreVersion}><button className="bw-button" onClick={inspect}><Code2 size={16}/>查看配置</button></Row>
-        <Row name="日志级别" help="控制核心写入日志的详细程度">
+        <Row name="日志级别" help="提高级别需要重载核心。只查连接时，直接到「日志」录制原文即可。">
           <Select ariaLabel="核心日志级别" value={s.logLevel} onChange={v=>apply({logLevel:v as AppSettings['logLevel']})}
             options={[{value:'error',label:'仅错误'},{value:'warn',label:'警告与错误'},{value:'info',label:'常规'},
               {value:'debug',label:'调试'},{value:'trace',label:'跟踪'}]}/>

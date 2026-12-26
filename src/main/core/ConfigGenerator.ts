@@ -8,6 +8,7 @@ import { parseDnsAddress } from '../../utils/dnsAddress';
 import { isValidIpLiteral } from '../../utils/ip';
 import { activeHostMappings, mappingBase } from '../../utils/hostMappings';
 import { VpnRuntime } from '../../types/corporateVpn';
+import { recordNodeInputs } from './NodeRuntime';
 import { ADAPTIVE_PUBLIC_OUTBOUND, applyCorporateConfig } from '../vpn/CorporateConfig';
 import { canBackUpUpload, smuxOptions, supportsIndependentConnection } from '../../utils/routingPools';
 
@@ -621,6 +622,7 @@ export class ConfigGenerator {
     if (!directOnly) attachProtocolPairs(rootConfig, nodes, rulePaths);
     applyCorporateConfig(rootConfig, corporateRuntime);
     this.rulePaths.set(rootConfig, rulePaths);
+    recordNodeInputs(rootConfig, nodes);
     return rootConfig;
   }
 

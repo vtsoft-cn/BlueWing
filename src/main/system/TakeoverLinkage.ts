@@ -66,7 +66,7 @@ export class TakeoverLinkage {
     const enabled = await SystemProxy.enable(
       '127.0.0.1',
       settings.mixedPort,
-      ...windowsBypass(db.getRules(), db.getAppRules(), settings.systemProxyBypassLan, db.getDns().hosts),
+      ...windowsBypass(db.liveRouting.sites, db.liveRouting.apps, settings.systemProxyBypassLan, db.liveRouting.dns.hosts),
       isCurrent
     );
     if (!enabled) {

@@ -17,6 +17,7 @@ import { BackupTransaction } from './BackupTransaction';
 import { UniversalSubscriptionParser } from '../../net/UniversalSubscriptionParser';
 import { ProfileRepository, validateProfile } from '../../vpn/ProfileRepository';
 import { ImportJournal } from './ImportJournal';
+import { countMembers } from './NodeImport';
 import { BackupProtection, unprotectBackup } from '../../security/BackupProtection';
 import {
   BackupCategories,
@@ -24,6 +25,10 @@ import {
   BackupImportResult,
   ProxyNode,
 } from '../../../types';
+
+// Called only after the file has been read, unlocked and parsed, immediately
+// before the transaction. It never receives credentials or backup text.
+export type BeforeRestore = (withCompany: boolean) => Promise<void>;
 
 export class BackupService {
   /** Explicit, portable export of connection profiles only. Never include
@@ -84,7 +89,7 @@ export class BackupService {
         if (counts.corporateVpn) { db.flushPending(); ImportJournal.begin(dir); }
         try {
           if (counts.corporateVpn) vpn.import(added.corporateVpn, 'merge');
-          db.replaceForImport({ nodes, subscriptions: current.subscriptions.concat(added.subscriptions),
+          db.replaceForImport({ nodes, subscriptions: countMembers(current.subscriptions.concat(added.subscriptions), nodes),
             rules: current.rules.concat(added.rules), appRules: current.appRules.concat(added.appRules),
             dns: db.getDns(), settings: db.getSettings(), activeNodeId: db.getActiveNodeId() || nodes[0]?.id || '' });
           if (counts.corporateVpn) ImportJournal.commit(dir);
@@ -140,13 +145,15 @@ export class BackupService {
   public static async importWithTransaction(
     content: string,
     categories: BackupCategories = { profiles: true, rules: true, settings: true, corporateVpn:true },
-    mode: 'merge' | 'replace' = 'merge', passphrase?: string
+    mode: 'merge' | 'replace' = 'merge', passphrase?: string, beforeRestore?: BeforeRestore
   ): Promise<BackupImportResult> {
     const parsed = this.parseRawContent(content, passphrase);
 
     const db=Database.getInstance(),dir=db.getDataDir();
     const withCompany=categories.corporateVpn===true&&!!parsed.corporateVpn?.length;
-    if(withCompany){db.flush();ImportJournal.begin(dir);}
+    if (withCompany) db.flush();
+    if (beforeRestore) await beforeRestore(withCompany);
+    if (withCompany) ImportJournal.begin(dir);
     try {
     const result=BackupTransaction.execute(
       {
@@ -223,13 +230,13 @@ export class BackupService {
   /**
    * Restores from local latest backup.
    */
-  public static async restoreLocalBackup(): Promise<BackupImportResult> {
+  public static async restoreLocalBackup(beforeRestore?: BeforeRestore): Promise<BackupImportResult> {
     const targetPath = this.getLocalBackupPath();
     if (!fs.existsSync(targetPath)) {
       throw new Error('未找到本地备份文件 (BlueWing_latest.bluewingbackup)');
     }
     const content = fs.readFileSync(targetPath, 'utf8');
-    return this.importWithTransaction(content, { profiles: true, rules: true, settings: true, corporateVpn:true }, 'replace');
+    return this.importWithTransaction(content, { profiles: true, rules: true, settings: true, corporateVpn:true }, 'replace', undefined, beforeRestore);
   }
 
   /**

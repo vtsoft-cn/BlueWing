@@ -1,4 +1,7 @@
+import type { LogQuery, LogScope } from '../utils/logQuery';
 import { contextBridge, ipcRenderer } from 'electron';
+import type { ApplyChoice, NetworkSnapshot, ProxyCheck, TaskImpact } from '../types/networkCare';
+import type { RecordingState, SubscriptionView, SubscriptionOutcome, RemovalPlan, RemovalTarget } from '../types';
 import type { AppUpdateState } from '../types/updates';
 import type { RuleHealth, QuickImportResult, ApplicationIdentity } from '../types';
 import { ProxyNode, Subscription, RouteRule, AppRule, DnsConfig, AppSettings, LogBatch, LatencyResult, TrafficStats, WireGuardProfile, WireGuardRuntime } from '../types';
@@ -38,11 +41,24 @@ export const api = {
     endDrag: () => ipcRenderer.send('window:drag-end'),
   },
 
+  care: {
+    get: (): Promise<NetworkSnapshot> => ipcRenderer.invoke('care:get'),
+    check: (): Promise<ProxyCheck> => ipcRenderer.invoke('care:check'),
+    reclaim: (): Promise<boolean> => ipcRenderer.invoke('care:reclaim'),
+    clear: (): Promise<void> => ipcRenderer.invoke('care:clear'),
+    inspect: (): Promise<TaskImpact> => ipcRenderer.invoke('care:inspect'),
+    pending: (action: 'apply' | 'discard'): Promise<boolean> => ipcRenderer.invoke('care:pending', action),
+    onChanged(callback: (data: NetworkSnapshot) => void) {
+      const listener = (_: unknown, data: NetworkSnapshot) => callback(data);
+      ipcRenderer.on('care:changed', listener);
+      return () => ipcRenderer.removeListener('care:changed', listener);
+    },
+  },
+
   // Sing-box core control
   core: {
     start: () => ipcRenderer.invoke('core:start'),
     stop: () => ipcRenderer.invoke('core:stop'),
-    restart: () => ipcRenderer.invoke('core:restart'),
     getState: () => ipcRenderer.invoke('core:getState'),
     getRuleHealth: (): Promise<RuleHealth[]> => ipcRenderer.invoke('core:getRuleHealth'),
     onRuleHealth: (callback: (health: RuleHealth[]) => void) => {
@@ -75,12 +91,14 @@ export const api = {
     bulkUpdate: (patches: { id: string; patch: Partial<ProxyNode> }[]) =>
       ipcRenderer.invoke('nodes:bulkUpdateFields', patches),
     /** 编辑节点:同 id 整体替换 */
-    replace: (node: ProxyNode) => ipcRenderer.invoke('nodes:updateFull', node),
+    replace: (node: ProxyNode, opened: ProxyNode, allowReload = false): Promise<boolean | 'changed' | 'confirm' | 'invalidPair' | 'inUse' | 'invalidConfig'> =>
+      ipcRenderer.invoke('nodes:updateFull', node, opened, allowReload),
     add: (node: ProxyNode) => ipcRenderer.invoke('nodes:add', node),
-    remove: (id: string) => ipcRenderer.invoke('nodes:delete', id),
+    inspectRemoval: (target: RemovalTarget): Promise<RemovalPlan | undefined> => ipcRenderer.invoke('nodes:inspectRemoval', target),
+    remove: (plan: RemovalPlan): Promise<'removed' | 'blocked' | 'changed'> => ipcRenderer.invoke('nodes:remove', plan),
     getActiveId: (): Promise<string> => ipcRenderer.invoke('nodes:getActiveId'),
-    setActiveId: (id: string) => ipcRenderer.invoke('nodes:setActiveId', id),
-    selectDirect: (): Promise<boolean> => ipcRenderer.invoke('nodes:selectDirect'),
+    setActiveId: (id: string, confirmed = false): Promise<boolean | 'confirm'> => ipcRenderer.invoke('nodes:setActiveId', id, confirmed),
+    selectDirect: (confirmed = false): Promise<boolean | 'confirm'> => ipcRenderer.invoke('nodes:selectDirect', confirmed),
     ping: (host: string, port: number) => ipcRenderer.invoke('nodes:ping', host, port),
     batchPing: (nodes: { id: string; host: string; port: number }[]) =>
       ipcRenderer.invoke('nodes:batchPing', nodes),
@@ -100,14 +118,16 @@ export const api = {
 
   // Subscriptions
   subscriptions: {
-    getAll: (): Promise<Subscription[]> => ipcRenderer.invoke('subs:getAll'),
+    getAll: (): Promise<SubscriptionView[]> => ipcRenderer.invoke('subs:getAll'),
     upsert: (sub: Pick<Subscription, 'name'|'url'|'autoUpdate'|'updateIntervalHours'> & { id?: string }):
       Promise<{id: string; refresh: boolean}> => ipcRenderer.invoke('subs:upsert', sub),
-    delete: (id: string) => ipcRenderer.invoke('subs:delete', id),
-    update: (id: string) => ipcRenderer.invoke('subs:update', id),
+    update: (id: string, preview = false): Promise<SubscriptionOutcome> => ipcRenderer.invoke('subs:update', id, preview),
+    resolve: (id: string, token: string, decision: 'keep' | 'reset' | 'cancel'):
+      Promise<'applied' | 'cancelled' | 'running' | 'bound' | 'changed' | 'expired'> =>
+      ipcRenderer.invoke('subs:resolve', id, token, decision),
     // 订阅更新(含后台自动更新)状态变化后刷新 UI
-    onSubsChanged: (callback: (subs: Subscription[]) => void) => {
-      const sub = (_: any, subs: Subscription[]) => callback(subs);
+    onSubsChanged: (callback: (subs: SubscriptionView[]) => void) => {
+      const sub = (_: any, subs: SubscriptionView[]) => callback(subs);
       ipcRenderer.on('subs:changed', sub);
       return () => ipcRenderer.removeListener('subs:changed', sub);
     },
@@ -116,14 +136,14 @@ export const api = {
   // Routing
   routing: {
     getRules: (): Promise<RouteRule[]> => ipcRenderer.invoke('routing:getRules'),
-    saveRules: (rules: RouteRule[]) => ipcRenderer.invoke('routing:saveRules', rules),
+    saveRules: (rules: RouteRule[], choice?: ApplyChoice) => ipcRenderer.invoke('routing:saveRules', rules, choice),
     getAppRules: (): Promise<AppRule[]> => ipcRenderer.invoke('routing:getAppRules'),
-    saveAppRules: (rules: AppRule[]) => ipcRenderer.invoke('routing:saveAppRules', rules),
+    saveAppRules: (rules: AppRule[], choice?: ApplyChoice) => ipcRenderer.invoke('routing:saveAppRules', rules, choice),
     chooseApp: (): Promise<string | undefined> => ipcRenderer.invoke('routing:chooseApp'),
     getRunningApps: () => ipcRenderer.invoke('routing:getRunningApps'),
     identifyApps: (names: string[]): Promise<ApplicationIdentity[]> => ipcRenderer.invoke('routing:identifyApps', names),
     /** 更新分流规则集数据(.srs)到用户数据目录,返回成功/失败清单与核心连接状态 */
-    updateRuleSets: (): Promise<{ updated: string[]; failed: string[]; coreRunning: boolean }> =>
+    updateRuleSets: (): Promise<{ updated: string[]; failed: string[]; coreRunning: boolean; load:'applied'|'next'|'failed' }> =>
       ipcRenderer.invoke('rules:updateRuleSets'),
     // 备份导入替换规则后刷新 UI
     onRulesChanged: (callback: (rules: RouteRule[]) => void) => {
@@ -141,7 +161,7 @@ export const api = {
   // DNS
   dns: {
     get: (): Promise<DnsConfig> => ipcRenderer.invoke('dns:get'),
-    save: (dns: DnsConfig) => ipcRenderer.invoke('dns:save', dns),
+    save: (dns: DnsConfig, choice?: ApplyChoice) => ipcRenderer.invoke('dns:save', dns, choice),
     testResolve: (
       domain: string
     ): Promise<{ success: boolean; ip?: string; allIps?: string[]; latency?: number; error?: string }> =>
@@ -156,10 +176,18 @@ export const api = {
 
   // Logs
   logs: {
-    read: (after?: string): Promise<LogBatch> => ipcRenderer.invoke('log:read', after),
+    record: (action: 'get' | 'start' | 'stop' | 'reveal'): Promise<RecordingState> =>
+      ipcRenderer.invoke('log:record', action),
+    onRecording(callback: (state: RecordingState) => void) {
+      const listener = (_: unknown, state: RecordingState) => callback(state);
+      ipcRenderer.on('log:recording', listener);
+      return () => ipcRenderer.removeListener('log:recording', listener);
+    },
+    read: (after?: string, original = false, around?: number, query?: LogQuery, focus?: string): Promise<LogBatch> =>
+      ipcRenderer.invoke('log:read', after, original, around, query, focus),
     clear: (): Promise<void> => ipcRenderer.invoke('log:clear'),
-    exportLogs: (ids?: string[]): Promise<{ success: boolean; filePath?: string; error?: string }> =>
-      ipcRenderer.invoke('log:export', ids),
+    exportLogs: (ids?: string[], original = false, scope?: LogScope): Promise<{ success: boolean; filePath?: string; error?: string }> =>
+      ipcRenderer.invoke('log:export', ids, original, scope),
   },
 
   // Speed test
@@ -202,7 +230,7 @@ export const api = {
   settings: {
     credentialStatus: () => ipcRenderer.invoke('settings:credentialStatus'),
     get: (): Promise<AppSettings> => ipcRenderer.invoke('settings:get'),
-    save: (settings: Partial<AppSettings>) => ipcRenderer.invoke('settings:save', settings),
+    save: (settings: Partial<AppSettings>, choice?: ApplyChoice) => ipcRenderer.invoke('settings:save', settings, choice),
     resetDefaults: (): Promise<AppSettings> => ipcRenderer.invoke('settings:resetDefaults'),
     // 托盘菜单切换系统代理/TUN 后同步 UI,避免设置页残留旧值、保存时把旧状态写回
     onSettingsChanged: (callback: (settings: AppSettings) => void) => {

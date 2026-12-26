@@ -657,6 +657,7 @@ describe('ProxySelectionService', () => {
     const core = SingBoxManager.getInstance();
     t.mock.method(core, 'getState', () => 'running');
     t.mock.method(core, 'getLiveConfig', () => JSON.stringify(original));
+    t.mock.method(core, 'validate', async () => ({valid:true}));
     const restart = t.mock.method(core, 'start', async (_config: any) => true);
     const select = t.mock.method(ProxySelectionService as any, 'putClashSelector', async () => { throw new Error('a PUT cannot change direct DNS or routes'); });
     assert.equal((await ProxySelectionService.selectNode('new')).success, true);
@@ -677,6 +678,7 @@ describe('ProxySelectionService', () => {
     t.mock.method(core, 'getState', () => 'running');
     t.mock.method(core, 'getLiveConfig', () => JSON.stringify({ route: { final: 'proxy' } }));
     const restart = t.mock.method(core, 'start', async (_config: any) => true);
+    t.mock.method(core, 'validate', async () => ({valid:true}));
     assert.equal((await ProxySelectionService.selectDirect()).success, true);
     const config = restart.mock.calls[0].arguments[0];
     assert.equal(config.route.final, 'direct');
@@ -699,13 +701,46 @@ describe('ProxySelectionService', () => {
     t.mock.method(core, 'getState', () => 'running');
     t.mock.method(core, 'getLiveConfig', () => JSON.stringify({ route: { final: 'proxy' }, outbounds: [{ tag: 'proxy', outbounds: ['node-saved'] }] }));
     const restart = t.mock.method(core, 'start', async () => { throw new Error('unexpected restart'); });
+    t.mock.method(core, 'hasCurrentNode', () => true);
     t.mock.method(ProxySelectionService as any, 'putClashSelector', async () => true);
-    assert.deepEqual(await ProxySelectionService.selectNode('saved'), { success: true, hotSwitched: true });
+    assert.deepEqual(await ProxySelectionService.selectNode('saved', false), { success: true, hotSwitched: true });
     assert.equal(db.getSettings().routingMode, 'global');
     assert.equal(restart.mock.callCount(), 0);
     db.saveSettings({ routingMode: 'direct' });
     assert.equal((await ProxySelectionService.selectNode('missing')).success, false);
     assert.equal(db.getSettings().routingMode, 'direct');
+  });
+
+  test('A rejected candidate or a node changed during preflight never replaces the live outlet', async t => {
+    const { Database } = await import('../main/db/Database');
+    const { SingBoxManager } = await import('../main/core/SingBoxManager');
+    Database.resetInstance();
+    const db = Database.getInstance(path.resolve(__dirname, 'temp_db_core_test', 'preflight'));
+    const node: ProxyNode = { id:'current', name:'Current', type:'socks', server:'127.0.0.1', port:1080, groupId:'test' };
+    const candidate = { ...node, id:'candidate', port:1081 };
+    db.saveNodes([node, candidate]);
+    db.saveSettings({routingMode:'direct'});
+    const core = SingBoxManager.getInstance();
+    t.mock.method(core, 'getState', () => 'running');
+    t.mock.method(core, 'getLiveConfig', () => JSON.stringify({route:{final:'direct'}}));
+    const restart = t.mock.method(core, 'start', async () => true);
+    let check = 0;
+    t.mock.method(core, 'validate', async () => {
+      if (++check === 1) return {valid:false,error:'rejected fixture'};
+      if (check === 2) db.updateNode({...candidate,port:2081});
+      if (check === 3) db.updateNodeFields('current',{ping:100});
+      return {valid:true};
+    });
+    for (let i=0;i<2;i++) {
+      assert.equal((await ProxySelectionService.selectNode(candidate.id)).success,false);
+      assert.equal(db.getActiveNodeId(),node.id);
+      assert.equal(db.getSettings().routingMode,'direct');
+      assert.equal(restart.mock.callCount(),0);
+    }
+    assert.equal((await ProxySelectionService.selectNode(candidate.id)).success,true);
+    assert.equal(db.getActiveNodeId(),candidate.id);
+    assert.equal(db.getSettings().routingMode,'rule');
+    assert.equal(restart.mock.callCount(),1);
   });
 
   test('Selects node and maintains active node state', async () => {

@@ -14,7 +14,7 @@ export class ProxyLifecycle {
     private owner: Owner = SystemProxy,
   ) {}
   invalidate(): void { this.revision++; }
-  configured(config: Record<string, any>): Promise<boolean> {
+  configured(config: Record<string, any>, reclaim = false): Promise<boolean> {
     const revision = ++this.revision, pid = this.core.pid();
     const settings = this.settings();
     const current = () => this.revision === revision && this.core.running() && this.core.pid() === pid;
@@ -22,7 +22,7 @@ export class ProxyLifecycle {
     const port = config.inbounds?.find((i: any) => i.type === 'mixed')?.listen_port || settings.mixedPort;
     this.pending = settings.systemProxyEnabled
       ? this.owner.enable('127.0.0.1', port, settings.systemProxyBypassLan, settings.exclusions,
-        () => current() && this.settings().systemProxyEnabled)
+        () => current() && this.settings().systemProxyEnabled, !reclaim)
       : this.owner.restoreOriginal();
     return this.pending;
   }

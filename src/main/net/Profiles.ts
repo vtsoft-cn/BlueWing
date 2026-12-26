@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { ProxyNode } from '../../types';
+import { canPairUdp } from '../../utils/routingPools';
 
 const types = new Set(['vless', 'vmess', 'trojan', 'shadowsocks', 'shadowsocksr', 'hysteria', 'hysteria2',
   'tuic', 'wireguard', 'snell', 'socks', 'http', 'naive']);
@@ -39,16 +40,21 @@ export function subscriptionUrl(text: string): URL | undefined {
   } catch {}
 }
 
-/** Refresh one subscription without invalidating node bookmarks, active
- * selections or per-node rules when a server merely reorders its output. */
-export function refreshedNodes(previous: ProxyNode[], parsed: ProxyNode[], groupId: string) {
-  const existing = new Map(previous.map(n => [nodeKey(n), n]));
+// A local SMUX choice does not turn a subscription node into a different
+// account. Keep the stricter key for ordinary imports and raw outbounds.
+export function subscriptionKey(n: ProxyNode) {
+  return nodeKey(n.type === 'vless' && !n.rawOutbound ? { ...n, smuxMode: undefined } : n);
+}
+
+export function refreshedNodes(previous: ProxyNode[], parsed: ProxyNode[], groupId: string,
+  other: ProxyNode[] = [], preserve = true) {
+  const existing = new Map(previous.map(n => [subscriptionKey(n), n]));
   const seen = new Set<string>();
   const ids = new Map<string, string>();
   const nodes: ProxyNode[] = [];
   for (const n of parsed) {
     if (!validNode(n)) continue;
-    const key = nodeKey(n);
+    const key = subscriptionKey(n);
     if (seen.has(key)) continue;
     seen.add(key);
     const old = existing.get(key);
@@ -57,11 +63,20 @@ export function refreshedNodes(previous: ProxyNode[], parsed: ProxyNode[], group
     const next = { ...n, id, groupId, name: visible(n.name) ? n.name : n.server,
       ping: old?.ping, httpLatency: old?.httpLatency, downloadSpeed: old?.downloadSpeed,
       lastTested: old?.lastTested, trafficUp: old?.trafficUp, trafficDown: old?.trafficDown,
-      starred: old?.starred };
+      starred: preserve ? old?.starred : undefined };
+    if (preserve && old?.smuxMode && n.type === 'vless' && !n.rawOutbound) next.smuxMode = old.smuxMode;
     nodes.push(next);
   }
+  const byId = new Map([...other, ...nodes].map(n => [n.id, n]));
+  const previousById = new Map(previous.map(n => [n.id, n]));
   for (const node of nodes) {
-    if (node.protocolFallbackId) node.protocolFallbackId = ids.get(node.protocolFallbackId);
+    const local = preserve && previousById.get(node.id)?.protocolFallbackId;
+    // Only a local binding may refer outside this source. An upstream ID
+    // must resolve within this one response, even if a local ID collides.
+    const id = local || (node.protocolFallbackId && ids.get(node.protocolFallbackId));
+    const udp = id && byId.get(id);
+    if (udp && canPairUdp(node, udp)) node.protocolFallbackId = udp.id;
+    else delete node.protocolFallbackId;
   }
   return nodes;
 }

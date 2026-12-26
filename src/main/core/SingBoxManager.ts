@@ -7,7 +7,8 @@ import net from 'net';
 import http from 'http';
 import { createInterface } from 'readline';
 import { EventEmitter } from 'events';
-import { CoreState, RuleHealth } from '../../types';
+import { runtimeNodes, canReuseNode } from './NodeRuntime';
+import { CoreState, RuleHealth, type ProxyNode } from '../../types';
 import { ConfigGenerator } from './ConfigGenerator';
 import { LogManager } from '../log/LogManager';
 import { Database } from '../db/Database';
@@ -20,6 +21,11 @@ export class SingBoxManager extends EventEmitter {
   private static instance: SingBoxManager;
   private process: ChildProcess | null = null;
   private state: CoreState = 'stopped';
+  private loadedNodes?: ReadonlyMap<string, ProxyNode>;
+
+  public hasCurrentNode(target: ProxyNode, all: ProxyNode[]) {
+    return !!this.loadedNodes && canReuseNode(this.loadedNodes, target, all);
+  }
   private stopPoolRecovery?: () => void;
   private readonly ruleHealth = new Map<string, RuleHealth>();
   getRuleHealth(): RuleHealth[] { return [...this.ruleHealth.values()]; }
@@ -419,6 +425,7 @@ export class SingBoxManager extends EventEmitter {
         const isReady = await this.waitForReady(mixedPort, clashPort, 20_000, tunName);
         if (!isCurrent()) { await this.stopInternal(); return false; }
         if (isReady && this.process && !this.process.killed) {
+          this.loadedNodes = runtimeNodes(config);
           this.setState('running');
           this.emit('configured',config);
           this.log('info', `青翼连接 核心引擎启动成功 (PID: ${this.process.pid}, 监听端口: ${mixedPort})`, 'core');
@@ -446,7 +453,7 @@ export class SingBoxManager extends EventEmitter {
             }[reason];
             this.log(reason === 'tcp-restored' ? 'info' : 'warn',
               (selector.startsWith('node-') ? '节点协议' : '独立规则 ' + selector) + ' ' + message, 'core');
-          });
+          }, (message, level) => LogManager.getInstance().detail(message, level, 'core'));
           return true;
         } else {
           this.log('error', 'Sing-box 核心就绪超时或中途异常退出', 'core');
@@ -683,6 +690,7 @@ export class SingBoxManager extends EventEmitter {
 
   private setState(state: CoreState) {
     if (state !== 'running') {
+      this.loadedNodes = undefined;
       this.stopPoolRecovery?.();
       this.stopPoolRecovery = undefined;
       if (this.ruleHealth.size) {

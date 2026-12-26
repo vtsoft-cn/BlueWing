@@ -2,10 +2,7 @@ import React, { memo, useImperativeHandle, useLayoutEffect, useMemo, useRef, use
 import type { LogEntry } from '../../types';
 import { troubleshooting } from '../../utils/troubleshooting';
 
-export const levels = {debug: '调试', info: '信息', warn: '警告', error: '错误'};
-export const sources = {core: '内核', app: '应用', net: '网络', system: '系统'};
-const operation = /^\[([^\]#]+) #([0-9a-f]{12}) · (\d+) · \+(\d+)ms \/ (\d+)ms\] (.*)$/;
-export const asLine = (l: LogEntry) => `[${l.timestamp}] [${l.source.toUpperCase()}] [${l.level.toUpperCase()}] ${l.message}`;
+import { levels, operation, sources } from '../../utils/logQuery';
 
 export function entryModel(entry: LogEntry) {
   const match = operation.exec(entry.message);
@@ -17,10 +14,10 @@ export function entryModel(entry: LogEntry) {
 
 export type LogRow = ReturnType<typeof entryModel>;
 
-const LogLine = memo(function LogLine({ row, onAttempt }: { row: LogRow; onAttempt: (id: string) => void }) {
+const LogLine = memo(function LogLine({ row, onAttempt, focused }: { row: LogRow; onAttempt: (id: string) => void; focused: boolean }) {
   const {entry: l, id, area, step, body, elapsed, delta} = row;
   const suggestion = row.suggestion || (l.level === 'error' ? troubleshooting(body) : undefined);
-  return <div className="bw-log-line" data-level={l.level}>
+  return <div className="bw-log-line" data-level={l.level} aria-current={focused || undefined}>
     <time title={l.timestamp}>{l.timeFormatted || l.timestamp.slice(11,23)}</time>
     <span>{levels[l.level]}</span>
     <span>{area || sources[l.source]}</span>
@@ -45,8 +42,8 @@ export type LogScroll = { latest: () => void };
 
 // Keep natural wrapping, including multi-line failures and suggestions. Anchor
 // the first visible entry, not an absolute scrollTop, when old entries expire.
-export const LogLines = memo(function LogLines({ rows, onAttempt, ref }: {
-  rows: LogRow[]; onAttempt: (id: string) => void; ref: React.Ref<LogScroll>;
+export const LogLines = memo(function LogLines({ rows, onAttempt, focus, ref, empty }: {
+  rows: LogRow[]; onAttempt: (id: string) => void; ref: React.Ref<LogScroll>; focus?: string; empty?: string;
 }) {
   const view = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLDivElement>(null);
@@ -63,7 +60,9 @@ export const LogLines = memo(function LogLines({ rows, onAttempt, ref }: {
   const total = offsets[rows.length];
   const limit = Math.max(0, total - size.height);
   const index = anchor ? rows.indexOf(anchor.row) : -1;
-  const y = !anchor ? limit : index < 0 ? 0 : Math.min(limit, offsets[index] + anchor.inset);
+  const match = focus ? rows.findIndex(r => r.entry.id === focus) : -1;
+  const origin = match < 0 ? limit : Math.min(limit, Math.max(0, offsets[match] - size.height / 3));
+  const y = !anchor ? origin : index < 0 ? 0 : Math.min(limit, offsets[index] + anchor.inset);
   const first = rowAt(offsets, y - 220);
   const end = Math.min(rows.length, rowAt(offsets, y + size.height + 220) + 1);
 
@@ -101,11 +100,11 @@ export const LogLines = memo(function LogLines({ rows, onAttempt, ref }: {
     const top = e.currentTarget.scrollTop;
     if (Math.abs(top - y) < 1) return;
     const i = rowAt(offsets, top);
-    hold(top >= limit - 3 || !rows[i] ? undefined : {row: rows[i], inset: top - offsets[i]});
+    hold((!focus && top >= limit - 3) || !rows[i] ? undefined : {row: rows[i], inset: top - offsets[i]});
   }}>
     <div ref={list} style={{paddingTop: offsets[first], paddingBottom: total - offsets[end]}}>
-      {rows.slice(first, end).map(row => <LogLine key={row.entry.id} row={row} onAttempt={onAttempt}/>)}
+      {rows.slice(first, end).map(row => <LogLine key={row.entry.id} row={row} focused={row.entry.id === focus} onAttempt={onAttempt}/>)}
     </div>
-    {!rows.length && <div className="bw-quiet">没有匹配的记录</div>}
+    {!rows.length && <div className="bw-quiet">{empty || '没有匹配的记录'}</div>}
   </div>;
 });

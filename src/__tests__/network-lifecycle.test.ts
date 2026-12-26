@@ -139,13 +139,82 @@ function entryFunctions(names: string[]): string {
   return ts.transpileModule(source.statements.filter(s => ts.isFunctionDeclaration(s) && names.includes(s.name?.text || '')).map(s => s.getText(source)).join('\n'), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
 }
 
+test('main and tray stop names the active company sessions; cancel and superseded confirmation leave them intact', async () => {
+  let stopCalls = 0, prompts = 0, generation = 1, answer = 0;
+  const context: any = {
+    quitState:'running', confirmingStop:false, mainWindow:null, cancelTunAutoRecovery() {},
+    handleCoreStop: async()=>{stopCalls++;return true;},
+    existingCorporateVpn:()=>({ snapshot:()=>({
+      profiles:[{id:'a',name:'Office A'},{id:'b',name:'Office B'},{id:'c',name:'Idle profile'}],
+      states:{ a:{state:'connected',generation:1}, b:{state:'authenticating',generation}, c:{state:'idle',generation:1} },
+    }) }),
+    dialog:{showMessageBox:async (options:any)=>{
+      prompts++;
+      assert.equal(options.defaultId,0); assert.equal(options.cancelId,0);
+      assert.match(options.detail,/Office A/); assert.match(options.detail,/Office B/);
+      assert.doesNotMatch(options.detail,/Idle/);
+      if(prompts===2) generation++;
+      return {response:answer};
+    }},
+  };
+  vm.runInNewContext(entryFunctions(['toggleCore']),context);
+  assert.equal(await context.toggleCore(false),false);
+  answer=1;
+  assert.equal(await context.toggleCore(false),false);
+  assert.equal(stopCalls,0);
+  assert.equal(await context.toggleCore(false),true);
+  assert.equal(stopCalls,1);
+});
+
+test('configuration preflight failure leaves the old runtime, VPN sessions and undo intact; success applies once',async t=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'bw-config-preflight-'));
+  const db=Database.getInstance(dir);
+  t.after(()=>{Database.resetInstance();fs.rmSync(dir,{recursive:true,force:true});});
+  const prior=db.getDns();
+  const candidate={...prior,directDns:'192.0.2.133'};
+  const events:string[]=[];
+  let starts=0, valid=false;
+  const core={
+    getState:()=> 'running', isAdmin:()=>true, wasTunStrippedLastStart:()=>false,
+    validate:async(config:any)=>{
+      assert.equal(db.liveRouting.dns,prior); assert.equal(config.dns.directDns,candidate.directDns);
+      assert.equal(config.runtime.profiles[0].id,'office');
+      return {valid,error:valid?undefined:'fixture check failed'};
+    },
+    start:async()=>{starts++;assert.equal(db.liveRouting.dns.directDns,candidate.directDns);return true;},
+  };
+  const context:any={
+    applyingRouting:false,quitState:'running',coreConnectionIntent:new ConnectionIntent(),
+    Database:{getInstance:()=>db},SingBoxManager:{getInstance:()=>core},
+    getCorporateVpn:()=>({prepareRuntime:async()=>({profiles:[{id:'office'}]}),publicCoreStarted(){}}),
+    failureCode, LogManager:{getInstance:()=>({detail(){},addLog(){},operation:()=>new Operation('代理')})},
+    SystemProxy:{shouldAutoEnableSystemProxy:()=>false,setCorporateRouting(){}},
+    VpnEngineManager:{getInstance:()=>({getSplitConfig:()=>undefined})},
+    TrayManager:{getInstance:()=>({updateMenu(){}})},proxyLifecycle:{settled:async()=>true},
+    ConfigGenerator:{generate:(...args:any[])=>({dns:args[4],runtime:args[7],inbounds:[]})},
+    care:{defer:()=>events.push('deferred'),finish:()=>events.push('release'),record:(kind:string)=>events.push(kind)},
+    lastCoreStartOkAt:0,lastCoreStartHadTun:false,tunFatalRetryCount:0,
+  };
+  vm.runInNewContext(entryFunctions(['handleCoreStart','saveRouting','applySavedRouting']),context);
+  assert.equal(await context.saveRouting('dns',candidate,{when:'now'}),false);
+  assert.equal(starts,0);
+  assert.equal(db.liveRouting.dns,prior);
+  assert.deepEqual(db.pendingAreas,['dns']);
+  assert.deepEqual(events,['deferred']);
+  valid=true;
+  assert.equal(await context.applySavedRouting(),true);
+  assert.equal(starts,1);
+  assert.deepEqual(db.pendingAreas,[]);
+  assert.deepEqual(events,['deferred','release','applied']);
+});
+
 test('regression: manual public-core stop must cancel the in-flight two-second startup retry', async () => {
   let state = 'stopped', starts = 0, release!: () => void, entered!: () => void;
   const waiting = new Promise<void>(r => entered = r);
   const core = { getState: () => state, isAdmin: () => true, consumeTunAdapterFatal: () => false, wasTunStrippedLastStart: () => false,
     start: async () => { starts++; state = starts === 1 ? 'error' : 'running'; return starts > 1; }, stop: async () => { state = 'stopped'; } };
   const settings = { tunEnabled: false, systemProxyEnabled: true };
-  const db = { credentialStatus:()=>({mode:'normal',lockedSettings:[]}), getSettings: () => settings, getNodes: () => [], getActiveNodeId: () => '', getRules: () => [], getAppRules: () => [], getDns: () => ({}) };
+  const db = { credentialStatus:()=>({mode:'normal',lockedSettings:[]}), getSettings: () => settings, getNodes: () => [], getActiveNodeId: () => '', liveRouting: { sites: [], apps: [], dns: {} } };
   const vpn = { prepareRuntime: async () => ({ profiles: [] }), publicCoreStarted() {}, disconnect: async () => {} };
   const context: any = { quitState: 'running', coreConnectionIntent: new ConnectionIntent(),
     cancelTunAutoRecovery() {},

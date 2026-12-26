@@ -1,8 +1,13 @@
+import { isDeepStrictEqual } from 'node:util';
 import { windowPalette } from './tray/ThemeIcon';
 import { app, BrowserWindow, dialog, ipcMain as electronIpcMain, nativeTheme, powerMonitor, screen, session, shell } from 'electron';
 import { guardedIpc } from './security/IpcSecurity';
 import { ConnectionIntent } from './core/ConnectionIntent';
-import { canBackUpUpload } from '../utils/routingPools';
+import { NetworkCare } from './core/NetworkCare';
+import { readTasks } from './core/TaskInspection';
+import type { ApplyChoice, RoutingArea } from '../types/networkCare';
+import { canBackUpUpload, canPairUdp } from '../utils/routingPools';
+import { affectsLiveExit, sameNodeConfig } from './core/NodeRuntime';
 import { fetchTrafficSnapshot, TrafficSampler } from './core/TrafficSampler';
 import path from 'path';
 import { pathToFileURL } from 'url';
@@ -16,6 +21,7 @@ import { launchDataDir } from './system/LaunchDataDir';
 import { isRunningAsAdmin } from './system/Elevation';
 import { resourcePath } from './branding';
 import { SingBoxManager } from './core/SingBoxManager';
+import { settingsReload } from '../utils/networkSettings';
 import { windowsBypass } from '../utils/sitePatterns';
 import { ConfigGenerator } from './core/ConfigGenerator';
 import { ProxySelectionService } from './core/ProxySelectionService';
@@ -30,21 +36,33 @@ import { AppUpdates, cleanOldUpdates, updateRequestAllowed } from './net/AppUpda
 import { TcpPing } from './net/TcpPing';
 import { SpeedTestRunner } from './net/SpeedTestRunner';
 import { WebDAVSyncService } from './net/WebDAVSyncService';
-import { BackupService } from './db/backup/BackupService';
+import { BackupService, type BeforeRestore } from './db/backup/BackupService';
+import { captureRestore, restoreNeedsReload } from './db/backup/RestoreRuntime';
 import { randomUUID } from 'node:crypto';
-import { refreshedNodes, subscriptionUrl } from './net/Profiles';
+import { subscriptionUrl } from './net/Profiles';
 import { SubscriptionFetcher } from './net/SubscriptionFetcher';
-import { UniversalSubscriptionParser } from './net/UniversalSubscriptionParser';
+import { SubscriptionRefresh } from './net/SubscriptionRefresh';
+import { inspectRemoval, removeReviewed } from './net/NodeRemoval';
+import type { RemovalTarget, RemovalPlan, ProxyNode } from '../types';
 import { TrayManager } from './tray/TrayManager';
-import { TrafficStats, Subscription, WireGuardProfile, WireGuardRuntime } from '../types';
+import { AppSettings, TrafficStats, Subscription, WireGuardProfile, WireGuardRuntime } from '../types';
 import { failureCode } from './log/Operation';
-import { redactLogMessage } from './security/DiagnosticRedaction';
 import { LogManager } from './log/LogManager';
 import { existingCorporateVpn, getCorporateVpn, setVpnRoutingInitializer } from './vpn/VpnService';
 import { applyCorporateConfig } from './vpn/CorporateConfig';
 import { VpnEngineManager } from './system/vpn/VpnEngineManager';
 
 const coreConnectionIntent = new ConnectionIntent();
+let liveMixedPort: number | undefined;
+const care = new NetworkCare({
+  now: Date.now, tasks: readTasks, proxy: port => SystemProxy.inspect(port),
+  detail: (message, level) => LogManager.getInstance().detail(message, level),
+  publish(snapshot) {
+    if (quitState === 'running' && mainWindow && !mainWindow.isDestroyed() && !mainWindow.webContents.isDestroyed()) {
+      mainWindow.webContents.send('care:changed', snapshot);
+    }
+  },
+});
 let mainWindow: BrowserWindow | null = null;
 const ipcMain = guardedIpc(electronIpcMain, () => mainWindow, () =>
   !app.isPackaged && process.env.VITE_DEV_SERVER_URL
@@ -272,7 +290,20 @@ function createWindow(): void {
     }
   });
 
-  TrayManager.getInstance().init(mainWindow);
+  TrayManager.getInstance().init(mainWindow, {
+    connect: toggleCore,
+    async select(id) {
+      const result = await selectPublicExit(id);
+      if (result !== 'confirm') return result;
+      return await confirmTrayReload() && (await selectPublicExit(id, true)) === true;
+    },
+    async settings(change) {
+      if (settingsReload(Database.getInstance().getSettings(), change) && !await confirmTrayReload()) return false;
+      const ok = await saveSettings(change);
+      broadcastSettingsChanged();
+      return ok;
+    },
+  });
 }
 
 let quitState: 'running' | 'cleaning' | 'ready' = 'running';
@@ -374,11 +405,17 @@ app.whenReady().then(async () => {
   // A suspended transport cannot retain a truthful connected state. Require a fresh
   // company login after waking; the public proxy lifecycle remains independent.
   powerMonitor.on('suspend', () => {
+    care.record('sleep');
     existingCorporateVpn()?.disconnect().catch(() => {});
+  });
+  powerMonitor.on('resume', () => {
+    care.record('wake');
+    void care.checkProxy();
   });
 
   let polling = false;
   trafficTimer = setInterval(async () => {
+    care.tick();
     const sampler = trafficSampler;
     if (!sampler || polling) return;
     const db = Database.getInstance();
@@ -442,6 +479,7 @@ app.on('before-quit', async (event) => {
   if (quitState === 'cleaning') return;
   quitState = 'cleaning';
   updates.cancel();
+  refresh.reset();
   coreConnectionIntent.cancel();
   proxyLifecycle.invalidate();
   cancelTunAutoRecovery('应用退出');
@@ -468,7 +506,11 @@ app.on('before-quit', async (event) => {
     try { await SingBoxManager.getInstance().stop(); } catch { cleanupFailed(); }
     if (!restored) await SystemProxy.restoreOriginal().catch(cleanupFailed);
   } finally {
-    try { await LogManager.getInstance().drain(); LogManager.getInstance().destroy(); } catch { cleanupFailed(); }
+    try {
+      const log = LogManager.getInstance();
+      await Promise.all([log.drain(), log.recording.stop()]);
+      log.destroy();
+    } catch { cleanupFailed(); }
     quitState = 'ready';
     app.quit();
   }
@@ -505,12 +547,8 @@ async function handleCoreStop(): Promise<boolean> {
  * - 核心运行中:热切换到回落节点(运行配置本就含全部节点 outbound,通常瞬时完成,失败自动重载核心);
  * - 节点被全部删除:切换本机直连，保留 VPN 和系统代理入口。
  * - 无节点运行时首次添加节点:保留直连，直到用户明确选择代理节点。
- * coreAlreadyConsistent:订阅更新按服务器地址保留活跃节点时,运行中核心仍走同一服务器,不打断连接。
  */
-async function syncActiveNodeAfterNodesReplaced(
-  prevActiveId: string,
-  options?: { coreAlreadyConsistent?: boolean }
-): Promise<void> {
+async function syncActiveNodeAfterNodesReplaced(prevActiveId: string): Promise<void> {
   const db = Database.getInstance();
   // 原活跃节点仍在列表(普通编辑/测速/排序):无需任何同步
   if (prevActiveId && db.getNodes().some((n) => n.id === prevActiveId)) return;
@@ -518,7 +556,6 @@ async function syncActiveNodeAfterNodesReplaced(
   const newActiveId = db.getActiveNodeId();
   mainWindow?.webContents.send('node:changed', newActiveId);
 
-  if (options?.coreAlreadyConsistent) return;
   if (SingBoxManager.getInstance().getState() !== 'running') return;
 
   if (!prevActiveId || !newActiveId) {
@@ -562,29 +599,54 @@ function broadcastSettingsChanged(): void {
   mainWindow?.webContents.send('settings:changed', Database.getInstance().getSettings());
 }
 
-/**
- * 备份导入/恢复会整体替换节点(乃至订阅/规则/DNS/设置):成功后同步托盘与全部
- * 渲染层状态,并在活跃节点被替换时同步运行中核心(与删除路径同一套回落语义)。
- */
-async function runBackupImport<T>(fn: () => Promise<T> | T): Promise<T> {
-  const db = Database.getInstance();
-  const wasRunning=SingBoxManager.getInstance().getState()==='running';
-  await existingCorporateVpn()?.disconnect();
-  const res = await fn();
-  if (!res || (res as any).success !== false) {
-    existingCorporateVpn()?.reloadProfiles();
-    TrayManager.getInstance().updateMenu();
-    broadcastNodesChanged();
-    mainWindow?.webContents.send('subs:changed', db.getSubscriptions());
-    broadcastSettingsChanged();
-    mainWindow?.webContents.send('rules:changed', db.getRules());
-    mainWindow?.webContents.send('apprules:changed', db.getAppRules());
-    mainWindow?.webContents.send('dns:changed', db.getDns());
-    if(wasRunning){
-      const applied=await handleCoreStart({userInitiated:false});
-      if(res&&typeof res==='object')Object.assign(res,{runtimeApplied:applied});
-      if(!applied)LogManager.getInstance().addLog('warn','备份已保存，但运行配置未应用，请检查日志后重新连接','app');
+// Downloads, parsing failures and public-only imports leave company sessions
+// alone. A restore reloads the running core only if a live path changed.
+async function runBackupImport<T extends { success: boolean; runtimeApplied?: boolean }>(
+  fn: (prepare: BeforeRestore) => Promise<T>
+): Promise<T> {
+  const db = Database.getInstance(), core = SingBoxManager.getInstance();
+  let initial: ReturnType<typeof captureRestore> | undefined;
+  let company = false, wasRunning = false;
+  let pid: number | undefined;
+  const res = await fn(async withCompany => {
+    if (quitState !== 'running' || applyingRouting || ['starting','stopping'].includes(core.getState())) {
+      throw new Error('请等待连接操作完成');
     }
+    company = withCompany;
+    if (company) await existingCorporateVpn()?.disconnect();
+    if (quitState !== 'running') throw new Error('正在退出，已取消恢复');
+    initial = captureRestore(db);
+    wasRunning = core.getState() === 'running';
+    pid = core.getPid();
+  });
+  if (!res.success || !initial) return res;
+  if (company) existingCorporateVpn()?.reloadProfiles();
+  if (!isDeepStrictEqual(initial.subscriptions, db.getSubscriptions()) ||
+      !isDeepStrictEqual([...initial.nodes.values()], db.getNodes())) refresh.reset();
+  const cleared = db.reconcileRouting(initial.saved);
+  if (cleared.length) {
+    if (db.pendingAreas.length) care.defer(db.pendingAreas, { when:'continue' });
+    else care.finish('reset');
+  }
+  // A running node-free profile already uses a direct exit. Importing the
+  // first node must not switch all of its traffic without an explicit choice.
+  const unchangedCore = wasRunning && core.getState() === 'running' && pid === core.getPid();
+  if (unchangedCore && !initial.selected && db.getActiveNodeId() && initial.settings.routingMode === db.getSettings().routingMode) {
+    db.selectExit();
+    initial.settings = { ...initial.settings, routingMode: 'direct' };
+  }
+  TrayManager.getInstance().updateMenu();
+  broadcastNodesChanged();
+  broadcastSubscriptions();
+  broadcastSettingsChanged();
+  mainWindow?.webContents.send('node:changed', db.getActiveNodeId());
+  publishRouting();
+  const reload = company || restoreNeedsReload(initial, db);
+  LogManager.getInstance().detail('备份已恢复 · 企业接入=' + company + ' · 需要重载=' + reload +
+    ' · 已替换的暂存项=' + (cleared.join(',') || '无'), 'info', 'app');
+  if (unchangedCore && reload) {
+    res.runtimeApplied = await handleCoreStart({ userInitiated:false });
+    if (!res.runtimeApplied) LogManager.getInstance().addLog('warn','备份已保存，但运行配置未应用，请检查日志后重新连接','app');
   }
   return res;
 }
@@ -646,7 +708,7 @@ function scheduleTunFatalRetry(): void {
   }, TUN_FATAL_RETRY_DELAY_MS);
 }
 
-async function handleCoreStart(options?: { userInitiated?: boolean; shouldContinue?: () => boolean }): Promise<boolean> {
+async function handleCoreStart(options?: { userInitiated?: boolean; shouldContinue?: () => boolean; applySavedRouting?: boolean }): Promise<boolean> {
   const trace = LogManager.getInstance().operation('代理', 'core');
   try {
     if (quitState !== 'running' || coreConnectionIntent.isStopping) return false;
@@ -714,21 +776,34 @@ async function handleCoreStart(options?: { userInitiated?: boolean; shouldContin
     trace.step('准备企业接入资源');
     const corporateRuntime = await getCorporateVpn().prepareRuntime();
     if (!isCurrent()) { trace.step('操作已取消或被后续请求取代'); return false; }
-    trace.step('生成路由配置 · 企业接入 ' + corporateRuntime.profiles.length + ' · 路由 ' + db.getRules().length +
-      ' · 应用规则 ' + db.getAppRules().length + ' · DNS ' + db.getDns().mode);
+    const routes = options?.applySavedRouting ? db.savedRouting : db.liveRouting;
+    trace.step('生成路由配置 · 企业接入 ' + corporateRuntime.profiles.length + ' · 路由 ' + routes.sites.length +
+      ' · 应用规则 ' + routes.apps.length + ' · DNS ' + routes.dns.mode);
     SystemProxy.setCorporateRouting(corporateRuntime.profiles.length > 0);
     const config = ConfigGenerator.generate(
       activeNodeId,
       nodes,
-      db.getRules(),
-      db.getAppRules(),
-      db.getDns(),
-      settings,
+      routes.sites,
+      routes.apps,
+      routes.dns,
+      { ...settings, logLevel: routes.logLevel },
       undefined,
       corporateRuntime,
       VpnEngineManager.getInstance().getSplitConfig()
     );
 
+    if (options?.applySavedRouting) {
+      // Check the candidate while the previous core is still serving traffic.
+      // start() will validate the final VPN-enriched config again.
+      const validation = await core.validate(config);
+      if (!isCurrent() || core.getState() !== 'running') return false;
+      if (!validation.valid) {
+        trace.step('配置预检失败，保留运行中的线路 · ' + validation.error, 'error');
+        return false;
+      }
+      db.releaseRouting();
+      care.finish();
+    }
     trace.step('启动路由核心');
     let started = await core.start(config, isCurrent);
     if (!started) {
@@ -779,7 +854,7 @@ async function handleCoreStart(options?: { userInitiated?: boolean; shouldContin
     if (started) trace.step('配置生效 · TUN ' + lastCoreStartHadTun);
     return started;
   } catch (error) {
-    trace.step('启动中断 · ' + failureCode(error), 'error');
+    trace.step('启动中断 · ' + failureCode(error) + ' · ' + String(error), 'error');
     throw error;
   }
 
@@ -888,13 +963,46 @@ for (const [name, handler] of Object.entries({
 }
 
 // Logs
-ipcMain.handle('log:read', (_, after?: string) => LogManager.getInstance().readAfter(after));
+ipcMain.handle('log:read', (_, after?: string, original?: boolean, around?: number, query?: import('../utils/logQuery').LogQuery, focus?: string) => {
+  const log = LogManager.getInstance();
+  return original === true ? log.originals.read(after, around, query, focus) : log.readAfter(after);
+});
 ipcMain.handle('log:clear', async () => {
   await LogManager.getInstance().clearLogs();
   return true;
 });
-ipcMain.handle('log:export', async (_, ids?: string[]) => {
-  return LogManager.getInstance().exportLogs(undefined, ids);
+ipcMain.handle('log:export', async (_, ids?: string[], original?: boolean, scope?: import('../utils/logQuery').LogScope) => {
+  return LogManager.getInstance().exportLogs(undefined, ids, original === true, scope);
+});
+// Only the main process selects the directory and creates a new file.
+// A renderer cannot supply an arbitrary write path or overwrite a recording.
+ipcMain.handle('log:record', async (_, action: 'get' | 'start' | 'stop' | 'reveal') => {
+  const log = LogManager.getInstance();
+  const state = log.recording.snapshot();
+  if (!mainWindow || mainWindow.isDestroyed() || quitState !== 'running') return state;
+  if (action === 'reveal' && state.file) shell.showItemInFolder(state.file);
+  if (action === 'stop') return log.recording.stop();
+  if (action === 'start' && state.status !== 'recording') {
+    const dir = await dialog.showOpenDialog(mainWindow, {
+      title: '保存原始日志的本机目录（包含真实地址和路径，请勿公开）',
+      buttonLabel: '开始录制', properties: ['openDirectory', 'createDirectory'],
+    });
+    if (!dir.canceled && dir.filePaths[0] && quitState === 'running') {
+      const result = await log.recording.start(dir.filePaths[0]);
+      if (result.status === 'recording') {
+        const db = Database.getInstance(), settings = db.getSettings();
+        const node = db.getNodes().find(n => n.id === db.getActiveNodeId());
+        const route = settings.routingMode === 'direct' || !node ? '本机直连' : node.name + ' · ' + node.type + ' · ' + node.server + ':' + node.port;
+        log.detail('开始录制 · BlueWing ' + app.getVersion() + ' · 核心=' + SingBoxManager.getInstance().getState() +
+          ' · ' + route + ' · 模式=' + settings.routingMode + ' · 系统代理=' + settings.systemProxyEnabled +
+          ' · TUN=' + settings.tunEnabled + ' · 监听端口=' + (liveMixedPort ?? '未启动') +
+          ' · DNS=' + db.liveRouting.dns.mode, 'info', 'app');
+        void care.checkProxy();
+        void care.recordingStarted();
+      }
+    }
+  }
+  return log.recording.snapshot();
 });
 
 // Window controls
@@ -990,19 +1098,35 @@ ipcMain.handle('system:getAppVersion', () => app.getVersion());
 // Core
 // 用户手动连接/重启会取消待执行的 TUN 自动重连(用户意图优先,避免定时器
 // 迟到触发一次多余的停止-重启)
-ipcMain.handle('core:start', async () => {
-  cancelTunAutoRecovery('用户手动连接');
-  return handleCoreStart({ userInitiated: true });
-});
-ipcMain.handle('core:stop', async () => {
-  cancelTunAutoRecovery('用户手动断开');
-  return handleCoreStop();
-});
-ipcMain.handle('core:restart', async () => {
-  cancelTunAutoRecovery('用户手动重启');
-  await handleCoreStop();
-  return handleCoreStart({ userInitiated: true });
-});
+let confirmingStop = false;
+async function toggleCore(connect: boolean) {
+  if (confirmingStop) return false;
+  if (!connect) {
+    const active = () => {
+      const vpn = existingCorporateVpn()?.snapshot();
+      return vpn?.profiles.filter(p => !['idle','failed'].includes(vpn.states[p.id]?.state ?? 'idle'))
+        .map(p => ({ id:p.id, name:p.name, generation:vpn.states[p.id].generation })) ?? [];
+    };
+    const sessions = active();
+    if (sessions.length) {
+      confirmingStop = true;
+      try {
+        const options: Electron.MessageBoxOptions = {
+          type:'warning', title:'BlueWing Connect', message:'停止代理也会断开下列企业 VPN',
+          detail:sessions.map(p => '• ' + p.name).join('\n') + '\n\n如需保留公司接入，可改选本机直连。',
+          buttons:['取消','停止代理并断开接入'], defaultId:0, cancelId:0, noLink:true,
+        };
+        const answer = mainWindow?.isVisible() ? await dialog.showMessageBox(mainWindow, options) : await dialog.showMessageBox(options);
+        if (answer.response !== 1 || quitState !== 'running' || active().some(p =>
+          !sessions.some(before => p.id === before.id && p.generation === before.generation))) return false;
+      } finally { confirmingStop = false; }
+    }
+  }
+  cancelTunAutoRecovery(connect ? '用户手动连接' : '用户手动断开');
+  return connect ? handleCoreStart({ userInitiated: true }) : handleCoreStop();
+}
+ipcMain.handle('core:start', () => toggleCore(true));
+ipcMain.handle('core:stop', () => toggleCore(false));
 ipcMain.handle('core:getState', () => SingBoxManager.getInstance().getState());
 ipcMain.handle('core:getRuleHealth', () => SingBoxManager.getInstance().getRuleHealth());
 
@@ -1035,12 +1159,13 @@ const proxyLifecycle = new ProxyLifecycle({
 }, () => {
   const db = Database.getInstance();
   const settings = db.getSettings();
-  const [systemProxyBypassLan, exclusions] = windowsBypass(db.getRules(), db.getAppRules(), settings.systemProxyBypassLan, db.getDns().hosts);
+  const [systemProxyBypassLan, exclusions] = windowsBypass(db.liveRouting.sites, db.liveRouting.apps, settings.systemProxyBypassLan, db.liveRouting.dns.hosts);
   return { ...settings, systemProxyBypassLan, exclusions };
 });
 function initializeCoreLifecycle(): void {
   // Creating the manager reads the encrypted database. Register listeners only after app readiness.
   SingBoxManager.getInstance().on('ruleHealth', health => {
+    care.routes(health);
     if (quitState === 'running') mainWindow?.webContents.send('core:ruleHealth', health);
   });
 SingBoxManager.getInstance().setConfigEnricher(async config=>{
@@ -1050,11 +1175,28 @@ SingBoxManager.getInstance().setConfigEnricher(async config=>{
 });
 SingBoxManager.getInstance().on('configured', config => {
   if (quitState !== 'running') return;
+  care.configured(config);
+  const db = Database.getInstance();
+  const node = db.getNodes().find(n => n.id === db.getActiveNodeId());
+  const settings = db.getSettings();
+  const route = settings.routingMode === 'direct' || !node ? '本机直连' :
+    node.name + ' · ' + node.type + ' · ' + node.server + ':' + node.port + ' · ID=' + node.id;
+  LogManager.getInstance().detail('核心配置生效 · PID=' + SingBoxManager.getInstance().getPid() +
+    ' · 公网出口=' + route + ' · 路由模式=' + settings.routingMode + ' · DNS=' + db.liveRouting.dns.mode + ' · 日志级别=' + config.log?.level +
+    ' · 监听=' + (config.inbounds ?? []).map((i: any) => i.type + (i.listen_port ? ' ' + i.listen + ':' + i.listen_port : '')).join(', '),
+    'info', 'core');
+  liveMixedPort = config.inbounds?.find((i: any) => i.type === 'mixed')?.listen_port;
   getCorporateVpn().publicCoreStarted(getCorporateVpn().policy.runtime());
-  proxyLifecycle.configured(config).catch(() => {});
+  void proxyLifecycle.configured(config).then(syncProxyCheck, syncProxyCheck);
 });
 SingBoxManager.getInstance().on('stateChange', (state) => {
   if (quitState !== 'running') return;
+  care.state(state);
+  if (state !== 'running') liveMixedPort = undefined;
+  if (state === 'stopped') {
+    Database.getInstance().releaseRouting();
+    care.finish('reset');
+  }
   trafficSampler = state === 'running' ? new TrafficSampler() : undefined;
   if (['stopped','crashed','error'].includes(state)) {
     // Explicit stops already disconnected above; every other terminal state
@@ -1107,20 +1249,31 @@ ipcMain.handle('nodes:bulkUpdateFields', (_, patches) => {
   if (applied > 0) broadcastNodesChanged();
   return applied;
 });
-ipcMain.handle('nodes:updateFull', async (_, node) => {
+ipcMain.handle('nodes:updateFull', async (_, node: ProxyNode, opened: ProxyNode, allowReload?: boolean) => {
   const db = Database.getInstance();
-  const previous = db.getNodes().find(n => n.id === node.id);
-  const ok = db.updateNode(node);
-  if (ok) {
-    TrayManager.getInstance().updateMenu();
-    broadcastNodesChanged();
-    const inUse = db.getActiveNodeId() === node.id || db.getRules().some(r => r.enabled && r.outbound === node.id);
-    if (inUse && SingBoxManager.getInstance().getState() === 'running' &&
-        JSON.stringify(ConfigGenerator.buildNodeOutbound(previous!)) !== JSON.stringify(ConfigGenerator.buildNodeOutbound(node))) {
-      return handleCoreStart();
-    }
+  const nodes = db.getNodes();
+  const previous = nodes.find(n => n.id === node.id);
+  if (!previous || !opened || opened.name !== previous.name || !sameNodeConfig(previous, opened)) return 'changed';
+  if (node.protocolFallbackId && !nodes.some(n => n.id === node.protocolFallbackId && canPairUdp(node, n))) return 'invalidPair';
+  if (nodes.some(n => n.protocolFallbackId === node.id && !canPairUdp(n, node))) return 'inUse';
+  const state = SingBoxManager.getInstance().getState();
+  if (state === 'starting' || state === 'stopping') return false;
+  const reload = state === 'running' && !sameNodeConfig(previous, node) &&
+    affectsLiveExit(node.id, nodes, db.getSettings().routingMode === 'direct' ? '' : db.getActiveNodeId(), db.liveRouting.sites);
+  if (reload && !allowReload) return 'confirm';
+  if (reload) {
+    const plan = await ProxySelectionService.prepareReload({edited: node});
+    if (!plan) return 'invalidConfig';
+    if (!plan.current()) return 'changed';
   }
-  return ok;
+  // A measurement or favorite change can arrive while the editor is open.
+  const latest = db.getNodes().find(n => n.id === node.id)!;
+  const { starred, ping, httpLatency, downloadSpeed, trafficUp, trafficDown, lastTested } = latest;
+  const ok = db.updateNode({ ...node, starred, ping, httpLatency, downloadSpeed, trafficUp, trafficDown, lastTested });
+  if (!ok) return false;
+  TrayManager.getInstance().updateMenu();
+  broadcastNodesChanged();
+  return reload ? handleCoreStart() : true;
 });
 ipcMain.handle('nodes:add', async (_, node) => {
   const db = Database.getInstance();
@@ -1131,42 +1284,85 @@ ipcMain.handle('nodes:add', async (_, node) => {
   broadcastNodesChanged();
   return true;
 });
-ipcMain.handle('nodes:delete', (_, id) => {
+function publicCoreActive() {
+  return ['running', 'starting', 'stopping'].includes(SingBoxManager.getInstance().getState());
+}
+ipcMain.handle('nodes:inspectRemoval', (_, target: RemovalTarget) =>
+  inspectRemoval(Database.getInstance(), publicCoreActive(), target));
+ipcMain.handle('nodes:remove', (_, review: RemovalPlan) => {
   const db = Database.getInstance();
-  const prevActiveId = db.getActiveNodeId();
-  const deleted = db.deleteNode(id);
-  if (deleted) {
-    // 节点列表变化后同步托盘菜单,避免显示过期列表
-    TrayManager.getInstance().updateMenu();
-    broadcastNodesChanged();
-    // 活跃节点被删除时同步运行中核心与渲染层;普通删除场景原活跃节点仍在,零开销返回
-    syncActiveNodeAfterNodesReplaced(prevActiveId).catch((e: any) =>
-      LogManager.getInstance().addLog(
-        'error',
-        `删除节点后同步切换活跃节点失败: ${e?.message || e}`,
-        'app'
-      )
-    );
+  const previous = db.getActiveNodeId();
+  const result = removeReviewed(db, publicCoreActive(), review);
+  LogManager.getInstance().detail('删除检查 · ' + review?.kind + ' · ID=' + review?.id + ' · 结果=' + result +
+    ' · 涉及节点=' + (Array.isArray(review?.nodeIds) ? review.nodeIds.join(',') : '未知'), 'info');
+  if (result !== 'removed') return result;
+  if (review.source) {
+    refresh.invalidate(review.source);
+    broadcastSubscriptions();
   }
-  return deleted;
+  TrayManager.getInstance().updateMenu();
+  broadcastNodesChanged();
+  // Live selections are protected by removeReviewed. A remembered node
+  // changing in direct mode must never start or reload the core.
+  if (previous !== db.getActiveNodeId()) mainWindow?.webContents.send('node:changed', db.getActiveNodeId());
+  return result;
 });
 ipcMain.handle('nodes:getActiveId', () => Database.getInstance().getActiveNodeId());
-ipcMain.handle('nodes:setActiveId', async (_, id) => {
-  const res = await ProxySelectionService.selectNode(id);
+async function confirmTrayReload() {
+  const core = SingBoxManager.getInstance();
+  if (core.getState() !== 'running') return true;
+  const pid = core.getPid();
+  const impact = await care.inspect(false);
+  const current = () => quitState === 'running' && core.getState() === 'running' && core.getPid() === pid;
+  if (!current() || (impact.available && !impact.count)) return current();
+  const options: Electron.MessageBoxOptions = {
+    type:'question', title:'BlueWing Connect', message:'现在重载路由核心？',
+    detail: (impact.available ? impact.apps.map(a => a.name).join('、') + ' 有 ' + impact.count + ' 条长连接或大流量连接。'
+      : '暂时无法检查活动连接。') + '应用更改可能中断现有连接。',
+    buttons:['取消','立即应用'], defaultId:0, cancelId:0, noLink:true,
+  };
+  const answer = mainWindow?.isVisible() ? await dialog.showMessageBox(mainWindow, options) : await dialog.showMessageBox(options);
+  return answer.response === 1 && current();
+}
+async function selectPublicExit(id?: string, allowReload = false) {
+  const res = id === undefined ? await ProxySelectionService.selectDirect(allowReload) :
+    await ProxySelectionService.selectNode(id, allowReload);
+  if (res.requiresReload) return 'confirm' as const;
+  if (res.hotSwitched) care.record('hot-switch');
   mainWindow?.webContents.send('node:changed', Database.getInstance().getActiveNodeId());
   broadcastSettingsChanged();
   return res.success;
-});
-ipcMain.handle('nodes:selectDirect', async () => {
-  const res = await ProxySelectionService.selectDirect();
-  broadcastSettingsChanged();
-  return res.success;
-});
+}
+ipcMain.handle('nodes:setActiveId', (_, id, confirmed) => selectPublicExit(id, confirmed === true));
+ipcMain.handle('nodes:selectDirect', (_, confirmed) => selectPublicExit(undefined, confirmed === true));
 ipcMain.handle('nodes:ping', (_, host, port) => TcpPing.ping(host, port));
 ipcMain.handle('nodes:batchPing', (_, list) => TcpPing.batchPing(list, 10));
 
 // Subscriptions
-ipcMain.handle('subs:getAll', () => Database.getInstance().getSubscriptions());
+function broadcastSubscriptions() {
+  if (!mainWindow?.isDestroyed()) mainWindow?.webContents.send('subs:changed', refresh.list());
+}
+
+const refresh = new SubscriptionRefresh({
+  db: () => Database.getInstance(),
+  running: publicCoreActive,
+  trace: () => LogManager.getInstance().operation('订阅', 'net'),
+  fetch(url, step) {
+    const port = SingBoxManager.getInstance().getState() === 'running' ? Database.getInstance().getSettings().mixedPort : undefined;
+    return SubscriptionFetcher.fetch(url, port, step);
+  },
+  changed: broadcastSubscriptions,
+  applied(previous) {
+    care.record('subscription');
+    TrayManager.getInstance().updateMenu();
+    broadcastNodesChanged();
+    // First download never selects a proxy on behalf of an already running
+    // direct session. Removals affecting a live selection require review.
+    void syncActiveNodeAfterNodesReplaced(previous).catch(() =>
+      LogManager.getInstance().addLog('warn', '订阅更新后未能同步出口，请检查当前线路', 'app'));
+  },
+});
+ipcMain.handle('subs:getAll', () => refresh.list());
 ipcMain.handle('subs:upsert', (_, input: Partial<Subscription>) => {
   const db = Database.getInstance();
   const current = db.getSubscriptions();
@@ -1175,195 +1371,131 @@ ipcMain.handle('subs:upsert', (_, input: Partial<Subscription>) => {
   const old = current.find(s => s.id === input.id);
   if (input.id && !old) throw new Error('订阅已删除');
   if (current.some(s => s.id !== input.id && subscriptionUrl(s.url)?.href === url.href)) throw new Error('订阅已存在');
-  const refresh = old?.url !== url.href;
+  const changedUrl = old?.url !== url.href;
   const next: Subscription = {
     ...old, id: old?.id || randomUUID(), name: input.name?.trim() || url.hostname, url: url.href,
     autoUpdate: !!input.autoUpdate, updateIntervalHours: Math.min(168,Math.max(1,Math.round(input.updateIntervalHours || 24))),
-    nodeCount: old?.nodeCount || 0, lastUpdate: refresh ? 0 : old?.lastUpdate || 0,
-    status: refresh ? 'idle' : old?.status || 'idle', userInfo: refresh ? undefined : old?.userInfo,
-    errorMessage: refresh ? undefined : old?.errorMessage, credentialsUnavailable: false,
+    nodeCount: old?.nodeCount || 0, lastUpdate: changedUrl ? 0 : old?.lastUpdate || 0,
+    status: changedUrl ? 'idle' : old?.status || 'idle', userInfo: changedUrl ? undefined : old?.userInfo,
+    errorMessage: changedUrl ? undefined : old?.errorMessage, credentialsUnavailable: false,
   };
   const list = old ? current.map(s => s.id === next.id ? next : s) : current.concat(next);
   db.saveSubscriptions(list);
-  mainWindow?.webContents.send('subs:changed', list);
-  return { id: next.id, refresh };
+  if (changedUrl) refresh.invalidate(next.id);
+  broadcastSubscriptions();
+  return { id: next.id, refresh: changedUrl };
 });
-ipcMain.handle('subs:delete', (_, id) => {
-  const db = Database.getInstance();
-  const prevActiveId = db.getActiveNodeId();
-  const deleted = db.deleteSubscriptionCascade(id);
-  if (deleted) mainWindow?.webContents.send('subs:changed', db.getSubscriptions());
-  // 节点列表变化后同步托盘菜单,避免显示过期列表
-  if (deleted) {
-    TrayManager.getInstance().updateMenu();
-    broadcastNodesChanged();
-    // 级联删除可能删掉活跃节点:同步运行中核心与渲染层
-    syncActiveNodeAfterNodesReplaced(prevActiveId).catch((e: any) =>
-      LogManager.getInstance().addLog(
-        'error',
-        `删除订阅后同步切换活跃节点失败: ${e?.message || e}`,
-        'app'
-      )
-    );
-  }
-  return deleted;
-});
-
-// 正在更新中的订阅(防止手动更新与自动调度并发重入)。
-// 后到者共享同一次在途更新的 Promise 并等待其真实结果:
-// 若像互斥锁那样直接返回 false,手动刷新撞上后台自动更新时会立刻弹出
-// 上一次失败遗留的 errorMessage,看起来像"没有重新刷新、直接报订阅地址有问题"。
-const subscriptionUpdatesInFlight = new Map<string, Promise<boolean>>();
-
-function updateSubscriptionById(id: string): Promise<boolean> {
-  const key = JSON.stringify([id, Database.getInstance().getSubscriptions().find(s => s.id === id)?.url]);
-  const inFlight = subscriptionUpdatesInFlight.get(key);
-  if (inFlight) return inFlight;
-  const p = doUpdateSubscription(id).finally(() => {
-    subscriptionUpdatesInFlight.delete(key);
-  });
-  subscriptionUpdatesInFlight.set(key, p);
-  return p;
-}
-
-/** 到期检查:对开启"自动更新"且超出更新间隔的订阅执行后台更新 */
-function checkSubscriptionAutoUpdates(): void {
-  const db = Database.getInstance();
-  const due = db.getSubscriptions().filter(
-    (s) =>
-      s.autoUpdate &&
-      s.url &&
-      Date.now() - (s.lastUpdate || 0) > (s.updateIntervalHours || 24) * 3600_000
-  );
-  if (due.length === 0) return;
-  LogManager.getInstance().addLog('info', `订阅自动更新: ${due.length} 个订阅已到期,开始后台更新`, 'app');
-  (async () => {
+function checkSubscriptionAutoUpdates() {
+  const due = refresh.list().filter(s => s.autoUpdate && s.url && !s.review &&
+    Date.now() - (s.lastUpdate || 0) > (s.updateIntervalHours || 24) * 3600_000);
+  void (async () => {
     for (const s of due) {
-      const ok = await updateSubscriptionById(s.id);
-      LogManager.getInstance().addLog(
-        ok ? 'info' : 'warn',
-        `订阅自动更新 · ${ok ? '成功' : '失败'}`,
-        'app'
-      );
+      if (quitState !== 'running') return;
+      const outcome = await refresh.update(s.id).catch(() =>
+        LogManager.getInstance().addLog('warn', '未能保存订阅更新，请检查数据目录', 'app'));
+      if (outcome === 'review') care.record('review');
     }
   })();
 }
 
-async function doUpdateSubscription(id: string): Promise<boolean> {
+ipcMain.handle('subs:update', (_, id, preview?: boolean) => refresh.update(id, preview === true));
+ipcMain.handle('subs:resolve', (_, id, token, decision) => refresh.resolve(id, token, decision));
+
+function syncProxyCheck() {
+  const s = Database.getInstance().getSettings();
+  care.expectProxy(s.systemProxyEnabled && !s.tunEnabled ? liveMixedPort : undefined);
+  if (liveMixedPort) void care.checkProxy();
+}
+
+ipcMain.handle('care:get', () => care.snapshot());
+ipcMain.handle('care:clear', () => care.clear());
+ipcMain.handle('care:inspect', () => care.inspect());
+ipcMain.handle('care:check', async () => {
+  await care.checkProxy();
+  return care.snapshot().proxy;
+});
+ipcMain.handle('care:reclaim', async () => {
+  const s = Database.getInstance().getSettings();
+  if (!liveMixedPort || !s.systemProxyEnabled || s.tunEnabled || quitState !== 'running') return false;
+  const port = liveMixedPort;
+  care.record('proxy-retry');
+  const ok = await proxyLifecycle.configured({ inbounds: [{ type: 'mixed', listen_port: port }] }, true);
+  if (!ok || liveMixedPort !== port) return false;
+  await care.checkProxy();
+  return care.snapshot().proxy.condition === 'ok';
+});
+
+function publishRouting() {
   const db = Database.getInstance();
-  const subs = db.getSubscriptions();
-  const target = subs.find((s) => s.id === id);
-  const trace = LogManager.getInstance().operation('订阅', 'net');
-  if (!target || !target.url) {
-    trace.step('未找到订阅或地址为空', 'warn');
-    return false;
-  }
-  trace.step('开始更新 · 原有节点 ' + (target.nodeCount || 0));
+  mainWindow?.webContents.send('rules:changed', db.getRules());
+  mainWindow?.webContents.send('apprules:changed', db.getAppRules());
+  mainWindow?.webContents.send('dns:changed', db.getDns());
+}
 
-  // 拉取期间订阅被删除:丢弃结果,防止写回过期数组把已删订阅及其节点复活
-  const subDeleted = () => {
-    const deleted = !db.getSubscriptions().some(s => s.id === id && s.url === target.url);
-    if (deleted) trace.step('订阅已删除或地址已更改，忽略本次结果');
-    return deleted;
-  };
-  // Parallel refreshes must not overwrite unrelated edits with the initial snapshot.
-  const saveResult = () => {
-    const current = db.getSubscriptions();
-    const updated = current.map(s => s.id === id && s.url === target.url ?
-      {...s, status: target.status, lastUpdate: target.lastUpdate, nodeCount: target.nodeCount,
-        userInfo: target.userInfo, errorMessage: target.errorMessage} : s);
-    db.saveSubscriptions(updated);
-    mainWindow?.webContents.send('subs:changed', updated);
-  };
-
+let applyingRouting = false;
+async function applySavedRouting(area?: RoutingArea) {
+  const db = Database.getInstance();
+  applyingRouting = true;
   try {
-    target.status = 'updating';
-    saveResult();
-
-    const settings = db.getSettings();
-    const port = SingBoxManager.getInstance().getState() === 'running' ? settings.mixedPort : undefined;
-    const result = await SubscriptionFetcher.fetch(target.url, port, step => trace.step(step));
-
-    if (subDeleted()) return false;
-
-    trace.step('已下载 · ' + Buffer.byteLength(result.content) + ' 字节');
-    const oldGroupNodes = db.getNodes().filter(n => n.groupId === id);
-    const parsed = UniversalSubscriptionParser.parse(result.content);
-    const newNodes = refreshedNodes(oldGroupNodes, parsed, id);
-    trace.step('订阅解析完成 · 有效节点 ' + newNodes.length + ' · 无效或重复 ' + (parsed.length - newNodes.length));
-
-    if (newNodes.length > 0) {
-      const prevActiveId = db.getActiveNodeId();
-      const keptActiveOnSameServer = newNodes.some(n => n.id === prevActiveId);
-      const otherNodes = db.getNodes().filter(n => n.groupId !== id);
-      db.saveNodes([...otherNodes, ...newNodes]);
-      if (oldGroupNodes.some(n => n.id === prevActiveId) && !keptActiveOnSameServer) {
-        trace.step('原活跃节点已变化，切换到当前可用配置', 'warn');
-      }
-
-      target.nodeCount = newNodes.length;
-      target.lastUpdate = Date.now();
-      target.status = 'success';
-      target.userInfo = undefined;
-      if (result.userInfo) {
-        const { upload = 0, download = 0, total = 0, expire = 0 } = result.userInfo;
-        target.userInfo = { upload, download, total, expire };
-      }
-      target.errorMessage = undefined;
-      saveResult();
-      trace.step('节点更新完成 · 原有 ' + oldGroupNodes.length + ' · 当前 ' + newNodes.length +
-        ' · 是否保留当前服务器 ' + keptActiveOnSameServer);
-      // 节点列表已整体替换,同步托盘菜单与渲染层(含后台自动更新场景)
-      TrayManager.getInstance().updateMenu();
-      broadcastNodesChanged();
-      // 活跃节点随更新被删/重映射:同步渲染层;运行中核心仅在未能保留原服务器时才切换
-      syncActiveNodeAfterNodesReplaced(prevActiveId, {
-        coreAlreadyConsistent: keptActiveOnSameServer,
-      }).catch((e: any) =>
-        LogManager.getInstance().addLog(
-          'error',
-          `订阅更新后同步切换活跃节点失败: ${e?.message || e}`,
-          'app'
-        )
-      );
-      return true;
-    } else {
-      target.status = 'error';
-      target.errorMessage = '未能从订阅源解析出有效节点';
-      saveResult();
-      trace.step('未解析到有效节点，已保留原有配置', 'warn');
-      return false;
-    }
-  } catch (e: any) {
-    if (subDeleted()) return false;
-    target.status = 'error';
-    target.errorMessage = redactLogMessage(String(e?.message || '更新订阅失败'));
-    saveResult();
-    trace.step('更新失败 · ' + failureCode(e) + ' · ' + target.errorMessage, 'error');
-    return false;
+    const ok = await handleCoreStart({ applySavedRouting: true });
+    if (ok) care.record('applied', { area });
+    return ok;
+  } finally {
+    applyingRouting = false;
+    // The candidate did not pass validation or a higher-priority VPN action
+    // superseded the request. Leave the previous runtime and undo available.
+    if (db.pendingAreas.length && area) care.defer(db.pendingAreas, { when: 'next' });
   }
 }
 
-ipcMain.handle('subs:update', (_, id) => updateSubscriptionById(id));
+// Only opt-in public configuration edits enter the hold. VPN resources,
+// connection intents, and controller failover always keep their own lifecycle.
+async function saveRouting(area: RoutingArea, value: Parameters<Database['saveRouting']>[1], choice?: ApplyChoice) {
+  const state = SingBoxManager.getInstance().getState();
+  if (applyingRouting || state === 'starting' || state === 'stopping') throw new Error('请等待连接操作完成');
+  const db = Database.getInstance();
+  const delayed = state === 'running' && (choice?.when === 'next' || choice?.when === 'remind' || choice?.when === 'continue');
+  LogManager.getInstance().detail('配置变更 · ' + area + ' · 核心=' + state + ' · 生效方式=' +
+    (choice?.when || 'now') + ' · 内容=' + JSON.stringify(value), 'info');
+  db.saveRouting(area, value, state === 'running');
+  if (state === 'running' && !db.pendingAreas.length) {
+    // Editing a field back to its running value needs no reload.
+    care.finish('discarded');
+    return true;
+  }
+  if (delayed) {
+    care.defer(db.pendingAreas, choice);
+    return true;
+  }
+  if (state === 'running') return applySavedRouting(area);
+  care.finish();
+  return true;
+}
+
+ipcMain.handle('care:pending', async (_, action: 'apply' | 'discard') => {
+  const db = Database.getInstance();
+  if (applyingRouting || !db.pendingAreas.length || (action !== 'apply' && action !== 'discard')) return false;
+  const state = SingBoxManager.getInstance().getState();
+  if (state === 'starting' || state === 'stopping') return false;
+  if (action === 'discard') {
+    const restoreLevel = db.pendingAreas.includes('logLevel');
+    db.releaseRouting(true);
+    if (restoreLevel) broadcastSettingsChanged();
+    care.finish('discarded');
+    publishRouting();
+    return true;
+  }
+  if (state === 'running') return applySavedRouting();
+  db.releaseRouting();
+  care.finish('applied');
+  return true;
+});
 
 // Routing & Apps
 ipcMain.handle('routing:getRules', () => Database.getInstance().getRules());
-ipcMain.handle('routing:saveRules', async (_, rules) => {
-  Database.getInstance().saveRules(rules);
-  // 核心运行中:自动重载使新规则立即生效(修复:此前改动需手动重连才生效)
-  if (SingBoxManager.getInstance().getState() === 'running') {
-    return handleCoreStart();
-  }
-  return true;
-});
+ipcMain.handle('routing:saveRules', (_, rules, choice) => saveRouting('sites', rules, choice));
 ipcMain.handle('routing:getAppRules', () => Database.getInstance().getAppRules());
-ipcMain.handle('routing:saveAppRules', (_, rules) => {
-  Database.getInstance().saveAppRules(rules);
-  if (SingBoxManager.getInstance().getState() === 'running') {
-    return handleCoreStart();
-  }
-  return true;
-});
+ipcMain.handle('routing:saveAppRules', (_, rules, choice) => saveRouting('apps', rules, choice));
 ipcMain.handle('routing:chooseApp', async () => {
   if (!mainWindow) return;
   const result = await dialog.showOpenDialog(mainWindow, {
@@ -1378,20 +1510,25 @@ ipcMain.handle('routing:identifyApps', (_, names: string[]) => ProcessScanner.de
   return image.isEmpty() ? '' : image.toDataURL();
 }));
 ipcMain.handle('rules:updateRuleSets', async () => {
+  const core = SingBoxManager.getInstance();
+  const pid = core.getPid();
   const res = await RuleSetUpdater.updateAll();
-  // 有更新且核心运行中:重载配置使新规则数据立即生效
-  if (res.updated.length > 0 && SingBoxManager.getInstance().getState() === 'running') {
-    await handleCoreStart();
+  // Downloads can outlive the connection they started on. Never restart a
+  // stopped/replaced core or cut a long transfer just to load data files.
+  if (res.updated.length && core.getState() === 'running') {
+    const impact = await care.inspect(false);
+    if (pid && impact.available && !impact.count && !impact.pending.length && pid === core.getPid() &&
+        core.getState() === 'running' && !applyingRouting) {
+      return { ...res, load: await handleCoreStart() ? 'applied' : 'failed' };
+    }
+    LogManager.getInstance().detail('规则集已更新，等待下次加载 · ' + res.updated.join(', '), 'info');
   }
-  return res;
+  return { ...res, load: 'next' };
 });
 
 // DNS
 ipcMain.handle('dns:get', () => Database.getInstance().getDns());
-ipcMain.handle('dns:save', (_, dns) => {
-  Database.getInstance().saveDns(dns);
-  return SingBoxManager.getInstance().getState() === 'running' ? handleCoreStart() : true;
-});
+ipcMain.handle('dns:save', (_, dns, choice) => saveRouting('dns', dns, choice));
 ipcMain.handle('dns:testResolve', async (_, domain: string) => {
   const start = Date.now();
   try {
@@ -1488,7 +1625,7 @@ ipcMain.handle('webdav:backup', async () => {
   return true;
 });
 ipcMain.handle('webdav:restore', async () => {
-  const res = await runBackupImport(() => WebDAVSyncService.restore());
+  const res = await runBackupImport(prepare => WebDAVSyncService.restore(undefined, undefined, prepare));
   if (!res.success) {
     throw new Error(res.message);
   }
@@ -1523,16 +1660,16 @@ ipcMain.handle('backup:saveFile', async (_, kind: 'transfer' | 'local') => {
 ipcMain.handle('backup:export', (_, categories, passphrase) => BackupService.exportWindowsBackup(categories, { passphrase }));
 ipcMain.handle('backup:previewImport', (_, content, categories, passphrase) => BackupService.previewImport(content, categories, passphrase));
 ipcMain.handle('backup:importWithTransaction', (_, content, categories, mode, passphrase) =>
-  runBackupImport(() => BackupService.importWithTransaction(content, categories, mode, passphrase))
+  runBackupImport(prepare => BackupService.importWithTransaction(content, categories, mode, passphrase, prepare))
 );
 ipcMain.handle('backup:createLocalBackup', () => BackupService.createLocalBackup());
 ipcMain.handle('backup:restoreLocalBackup', () =>
-  runBackupImport(() => BackupService.restoreLocalBackup())
+  runBackupImport(prepare => BackupService.restoreLocalBackup(prepare))
 );
 ipcMain.handle('backup:getLatestLocalBackupInfo', () => BackupService.getLatestLocalBackupInfo());
 ipcMain.handle('backup:import', (_, content) =>
-  runBackupImport(() =>
-    BackupService.importWithTransaction(content, { profiles: true, rules: true, settings: true })
+  runBackupImport(prepare =>
+    BackupService.importWithTransaction(content, { profiles: true, rules: true, settings: true }, 'merge', undefined, prepare)
   )
 );
 function quickImport(text: string) {
@@ -1548,7 +1685,7 @@ function quickImport(text: string) {
       broadcastNodesChanged();
       if (previous !== db.getActiveNodeId()) mainWindow?.webContents.send('node:changed', db.getActiveNodeId());
     }
-    if (counts.groups) mainWindow?.webContents.send('subs:changed', db.getSubscriptions());
+    if (counts.groups || (counts.nodes && db.getSubscriptions().length)) broadcastSubscriptions();
     if (counts.rules) mainWindow?.webContents.send('rules:changed', db.getRules());
     if (counts.appRules) mainWindow?.webContents.send('apprules:changed', db.getAppRules());
   }
@@ -1564,7 +1701,11 @@ ipcMain.handle('backup:importLinks', (_, text) => {
 // Settings
 ipcMain.handle('settings:get', () => Database.getInstance().getSettings());
 ipcMain.handle('settings:credentialStatus', () => Database.getInstance().credentialStatus());
-ipcMain.handle('settings:save', async (_, s) => {
+ipcMain.handle('settings:save', (_, s: Partial<AppSettings>, choice?: ApplyChoice) => {
+  if (s.logLevel !== undefined && Object.keys(s).length === 1) return saveRouting('logLevel', s.logLevel, choice);
+  return saveSettings(s);
+});
+async function saveSettings(s: Partial<AppSettings>) {
   const db = Database.getInstance();
   const prevSettings = { ...db.getSettings() };
 
@@ -1649,70 +1790,39 @@ ipcMain.handle('settings:save', async (_, s) => {
     }
   }
 
-  // 2. System Proxy sync — 仅当相关设置值真正变化时执行(渲染器每次都提交全量设置,
-  //    若按"字段存在"判断,改主题等无关保存也会触发代理开关/核心拉起)
   const core = SingBoxManager.getInstance();
-  let coreAutoStarted = false;
   let applied = true;
-  const valueChanged = (keys: string[]) =>
-    keys.some((k) => (s as any)[k] !== undefined && (s as any)[k] !== (prevSettings as any)[k]);
-
-  const proxyChanged = valueChanged([
-    'systemProxyEnabled',
-    'mixedPort',
-    'systemProxyBypassLan',
-  ]);
-  if (proxyChanged) {
-    if (!currentSettings.systemProxyEnabled) {
-      await SystemProxy.disable();
-    } else if (core.getState() === 'running') {
-      await proxyLifecycle.configured(JSON.parse(core.getLiveConfig()));
-    } else if (valueChanged(['systemProxyEnabled'])) {
-      // 核心未运行时打开系统代理开关:自动拉起核心,确保开关真实生效而不是只改设置
-      applied = await handleCoreStart();
-      coreAutoStarted = true;
-    }
+  const valueChanged = (keys: (keyof AppSettings)[]) =>
+    keys.some(k => s[k] !== undefined && s[k] !== prevSettings[k]);
+  const proxyChanged = valueChanged(['systemProxyEnabled', 'mixedPort', 'systemProxyBypassLan']);
+  const coreConfigChanged = settingsReload(prevSettings, s);
+  // A new core will synchronize WinINet itself. Never write the old port
+  // just before a restart, or restart for a plain system proxy toggle.
+  if (proxyChanged && !currentSettings.systemProxyEnabled) {
+    care.expectProxy();
+    applied = await SystemProxy.disable();
   }
-
-  // 3. Core dynamic reload if running — 仅当影响核心配置的设置变化时重载。
-  //    纯系统代理开关变化不重载核心(代理只改注册表,与核心配置无关;此前误重载,
-  //    还会经连接意图保护把刚关掉的代理又强制重开);"开代理但核心没跑"已在上方
-  //    分支单独拉起核心。
-  const coreConfigChanged = valueChanged([
-    'mixedPort',
-    'allowLan',
-    'systemProxyBypassLan',
-    'inboundAuth',
-    'inboundUser',
-    'inboundPass',
-    'tunEnabled',
-    'tunMtu',
-    'tunStack',
-    'tunAutoRoute',
-    'tunStrictRoute',
-    'tunDnsHijack',
-    'tunIPv6',
-    'tunEndpointIndependentNat',
-    'dnsCache',
-    'dnsOptimistic',
-    'routingMode',
-    'adaptivePublicRouting',
-    'logLevel',
-    'clashApiEnabled',
-    'clashApiPort',
-    'clashApiSecret',
-  ]);
-  if (core.getState() === 'running' && !coreAutoStarted && coreConfigChanged) {
+  if (core.getState() === 'running' && coreConfigChanged) {
     applied = await handleCoreStart();
+  } else if (proxyChanged && currentSettings.systemProxyEnabled) {
+    if (core.getState() === 'running' && liveMixedPort) {
+      applied = await proxyLifecycle.configured({ inbounds: [{ type: 'mixed', listen_port: liveMixedPort }] }, true);
+      syncProxyCheck();
+    } else if (valueChanged(['systemProxyEnabled'])) applied = await handleCoreStart();
   }
 
   TrayManager.getInstance().updateMenu();
   return applied;
-});
+}
 
 ipcMain.handle('settings:resetDefaults', async () => {
   const db = Database.getInstance();
+  const resetLevel = db.pendingAreas.includes('logLevel');
   const newSettings = db.resetSettings();
+  if (resetLevel) {
+    if (db.pendingAreas.length) care.defer(db.pendingAreas, { when: 'continue' });
+    else care.finish('discarded');
+  }
   app.setLoginItemSettings({ openAtLogin: newSettings.startOnBoot, path: process.execPath });
   broadcastSettingsChanged();
   const core = SingBoxManager.getInstance();

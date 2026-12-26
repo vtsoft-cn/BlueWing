@@ -89,14 +89,14 @@ export function Backup({ settings, onUpdateSettings, onRefreshAllData }: Props) 
 
   async function localCopy(recover: boolean) {
     if (recover && !await confirmDialog({ title: '恢复本机快照', danger: true,
-      message: '将断开企业 VPN，并用最近一次快照替换对应配置。', confirmText: '恢复快照' })) return;
+      message: '将用最近一次快照替换对应配置。如果快照含企业 VPN 配置，会先断开企业接入。', confirmText: '恢复快照' })) return;
     reset(); setBusy(true);
     try {
       const result = await (recover ? api.restoreLocalBackup() : api.createLocalBackup());
       if (!result?.success) throw Error();
       if (recover) onRefreshAllData();
       await checkSnapshot();
-      setNotice(recover ? '快照已恢复。' : '本机快照已更新。');
+      setNotice(recover ? (result.runtimeApplied === false ? '快照已恢复，运行配置未生效，请重新连接。' : '快照已恢复。') : '本机快照已更新。');
     } catch { setProblem('操作失败，请检查本机快照和目录权限。'); }
     finally { setBusy(false); }
   }
@@ -146,7 +146,9 @@ export function Backup({ settings, onUpdateSettings, onRefreshAllData }: Props) 
           {label}{count > 0 && ' · ' + count + ' 项'}</label>)}
         {restore.preview?.warnings.map((w, i) => <p key={i}>{w}</p>)}
         <label><input type="checkbox" checked={replace} onChange={e => setReplace(e.target.checked)}/>替换所选分类的本机配置</label>
-        <p>{replace ? '未包含在备份中的同类项目可能被删除。' : '同名配置会更新，其余内容会保留。'}确认后将断开企业 VPN。</p>
+        <p>{replace ? '未包含在备份中的同类项目可能被删除。' : '相同订阅和节点会合并，其余内容会保留。'}
+          {selected.corporateVpn && counts?.corporateVpn?.total ? '恢复企业 VPN 配置前会断开已有接入。' :
+            '保留企业 VPN 会话。更改正在使用的线路可能中断传输。'}</p>
         {problem && <p role="alert" className="error">{problem}</p>}
         <div className="bw-import-actions"><button className="bw-button" disabled={busy} onClick={dismiss}>取消</button>
           <button className="bw-primary" disabled={busy || !Object.values(selected).some(Boolean)} onClick={apply}>
@@ -166,7 +168,7 @@ function CloudCopy({ settings, onUpdateSettings, onRefreshAllData }: Props) {
     if (action !== 'test' && !validBackupPassphrase(data.backupPassphrase || '')) {
       setMessage('云备份需要 12～1024 位独立口令。'); return;
     }
-    if (action === 'restore' && !await confirmDialog({ title:'恢复云备份', message:'本机配置将被替换，企业 VPN 会断开。', danger:true })) return;
+    if (action === 'restore' && !await confirmDialog({ title:'恢复云备份', message:'合并云端的节点、订阅、分流和设置。保留企业 VPN 会话，更改运行中的线路可能中断传输。', danger:true })) return;
     setBusy(true); setMessage('');
     try {
       if (action === 'test') {

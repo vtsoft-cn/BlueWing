@@ -7,26 +7,29 @@ import { Select } from '../components/Select';
 import { ProtocolSettings, CertificateInfo } from './ProtocolRouting';
 import { supportsTcpPrimary } from '../../utils/routingPools';
 import { Portal } from '../components/Portal';
-import { FieldLabel, inputCls, Input, Button } from '../components/ui';
+import { FieldLabel, inputCls, Input } from '../components/ui';
 
 interface NodeEditorModalProps {
   node?: ProxyNode | null;
   nodes?: ProxyNode[];
-  onSave: (node: ProxyNode) => void;
+  // false means the user cancelled; an error belongs next to the fields.
+  onSave: (node: ProxyNode) => Promise<boolean | string>;
   onClose: () => void;
 }
 
-export const NodeEditorModal: React.FC<NodeEditorModalProps> = ({ node, nodes, onSave, onClose }) => (
-  <Portal>
-    <ModalShell overlayClassName="bg-black/60 z-[200]" onClose={onClose}>
-      <NodeEditorPanel nodes={nodes} node={node} onSave={onSave} onClose={onClose} />
+export const NodeEditorModal: React.FC<NodeEditorModalProps> = props => {
+  const [saving, setSaving] = useState(false);
+  return <Portal>
+    <ModalShell busy={saving} onClose={props.onClose}>
+      <NodeEditorPanel {...props} saving={saving} setSaving={setSaving} />
     </ModalShell>
-  </Portal>
-);
+  </Portal>;
+};
 
-// 面板必须是 ModalShell 的真实子组件:useModalClose 的 Context 只提供给 children,
-// 在外层组件里调用拿到的是默认空函数(X/取消点了没反应的根因)
-const NodeEditorPanel: React.FC<NodeEditorModalProps> = ({ node, nodes = [], onSave, onClose }) => {
+type PanelProps = NodeEditorModalProps & { saving: boolean; setSaving: (v: boolean) => void };
+
+const NodeEditorPanel: React.FC<PanelProps> = ({ node, nodes = [], onSave, onClose, saving, setSaving }) => {
+  const [error, setError] = useState('');
   const [formData, setFormData] = useState<Partial<ProxyNode>>({
     type: 'vless',
     name: '',
@@ -54,11 +57,18 @@ const NodeEditorPanel: React.FC<NodeEditorModalProps> = ({ node, nodes = [], onS
     }
   }, [node]);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (saving) return;
     // 端口必须是 1-65535 的整数(修复:此前展开顺序导致 port 以字符串保存,生成非法配置)
     const portNum = Number(formData.port);
-    if (!formData.name || !formData.server || !Number.isInteger(portNum) || portNum < 1 || portNum > 65535) {
+    const name = formData.name?.trim(), server = formData.server?.trim();
+    if (!name || !server) {
+      setError('请填写节点名称和服务器地址。');
+      return;
+    }
+    if (!Number.isInteger(portNum) || portNum < 1 || portNum > 65535) {
+      setError('端口需填写 1 至 65535 之间的整数。');
       return;
     }
 
@@ -67,14 +77,19 @@ const NodeEditorPanel: React.FC<NodeEditorModalProps> = ({ node, nodes = [], onS
       id: node?.id || Math.random().toString(36).substring(2),
       groupId: formData.groupId || 'default',
       type: formData.type as ProxyType,
-      name: formData.name || '',
-      server: formData.server || '',
+      name,
+      server,
       port: portNum,
     };
     if (!supportsTcpPrimary(finalNode)) delete finalNode.protocolFallbackId;
     if (finalNode.type !== 'hysteria2') delete finalNode.tlsCertificate;
-    onSave(finalNode);
-    onClose();
+    setError('');
+    setSaving(true);
+    try {
+      const result = await onSave(finalNode);
+      if (result === true) onClose();
+      else if (typeof result === 'string') setError(result);
+    } finally { setSaving(false); }
   };
 
   const protocolTypes: { id: ProxyType; label: string }[] = [
@@ -104,8 +119,9 @@ const NodeEditorPanel: React.FC<NodeEditorModalProps> = ({ node, nodes = [], onS
         </div>
 
         {/* Form Body */}
-        <form onSubmit={handleSubmit} className="flex min-h-0 flex-col text-xs text-slate-800 dark:text-slate-100">
-          <div className="overflow-y-auto space-y-4 py-4 pr-2 min-h-0">
+        <form onSubmit={handleSubmit} aria-busy={saving} onChange={() => error && setError('')} className="flex min-h-0 flex-col text-xs text-slate-800 dark:text-slate-100">
+          <div className="overflow-y-auto py-4 pr-2 min-h-0">
+          <fieldset disabled={saving} className="space-y-4 min-w-0">
           {/* Protocol Selector */}
           <div>
             <FieldLabel>
@@ -381,16 +397,18 @@ className="font-mono"
             )}
           </div>
 
+          </fieldset>
           </div>
+          {error && <p role="alert" className="py-2 text-red-600 dark:text-red-400 leading-relaxed shrink-0">{error}</p>}
           {/* Footer Buttons */}
-          <div className="flex items-center justify-end space-x-3 pt-3 border-t border-slate-200 dark:border-slate-800">
-            <Button type="button" variant="ghost" onClick={requestClose}>
+          <div className="flex items-center justify-end space-x-3 pt-3 shrink-0 border-t border-slate-200 dark:border-slate-800">
+            <button type="button" className="bw-button" disabled={saving} onClick={requestClose}>
               取消
-            </Button>
-            <Button type="submit">
+            </button>
+            <button type="submit" className="bw-primary" disabled={saving}>
               <Check className="w-4 h-4" />
-              保存节点
-            </Button>
+              {saving ? '正在保存…' : '保存节点'}
+            </button>
           </div>
         </form>
       </div>

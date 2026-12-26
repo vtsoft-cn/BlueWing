@@ -32,7 +32,7 @@ const groups = [
   { name: '偏好', items: [['settings', '设置', Settings]] },
 ] as const;
 
-const tools = [['paths', '流量路径'], ['speedtest', '测速'], ['diagnostics', '连接诊断']] as const;
+const tools = [['paths', '流量路径'], ['speedtest', '测速'], ['diagnostics', '连接诊断'], ['history', '故障回看']] as const;
 const preferences = [
   ['settings', '常规'], ['appearance', '主题'], ['system-proxy', '系统代理'], ['tun', 'TUN'],
   ['advanced', '高级'], ['backup', '备份'], ['about', '关于'],
@@ -47,6 +47,7 @@ export function primaryPage(page: NavTab) {
 
 interface SidebarProps {
   currentTab: NavTab;
+  recording?: boolean;
   updateBadge?: string;
   onSelectTab: (tab: NavTab) => void;
 }
@@ -93,7 +94,7 @@ function useMenuMarker(currentTab: NavTab) {
   return { root, marker };
 }
 
-export function Sidebar({ currentTab, onSelectTab, updateBadge }: SidebarProps) {
+export function Sidebar({ currentTab, onSelectTab, updateBadge, recording }: SidebarProps) {
   const selected = primaryPage(currentTab);
   const { root, marker } = useMenuMarker(selected);
   useLayoutEffect(() => listenForIconMotion(root.current!), [root]);
@@ -110,7 +111,9 @@ export function Sidebar({ currentTab, onSelectTab, updateBadge }: SidebarProps) 
         <h2>{group.name}</h2>
         {group.items.map(([id, label, Icon]) =>
           <button key={id} type="button" data-nav={id} aria-current={id === selected ? 'page' : undefined}
-            onClick={() => onSelectTab(id)}><Icon size={17} strokeWidth={1.8}/>{label}</button>
+            onClick={() => onSelectTab(id)}><Icon size={17} strokeWidth={1.8}/>{label}
+            {id === 'logs' && recording && <i className="bw-log-recording" title="正在录制原始日志" aria-label="正在录制原始日志"/>}
+          </button>
         )}
         {group.name === '偏好' && updateBadge && (
           <button type="button" className="bw-update-badge" data-new={updateBadge === '新版本'} aria-label={updateBadge + '，查看应用更新'}

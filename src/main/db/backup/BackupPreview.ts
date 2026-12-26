@@ -15,7 +15,7 @@ import {
   BackupPreviewItem,
 } from '../../../types';
 import { BackupFormatType } from './BackupValidator';
-import { planNodeMerge } from './NodeImport';
+import { planProfileMerge } from './NodeImport';
 import { VpnProfile } from '../../../types/corporateVpn';
 import { withoutSecrets } from '../../security/SecretFields';
 
@@ -64,8 +64,10 @@ export class BackupPreview {
     let groupUpdate = 0;
     let groupSkip = 0;
     const incomingSubs = categories.profiles && incoming.subscriptions ? incoming.subscriptions : [];
+    const incomingNodes = categories.profiles && incoming.nodes ? incoming.nodes : [];
+    const plan = planProfileMerge(current.subscriptions, current.nodes, incomingSubs, incomingNodes);
     for (const sub of incomingSubs) {
-      const match = current.subscriptions.find((s) => (sub.url && s.url === sub.url) || s.name === sub.name);
+      const match = plan.updatedGroups.has(sub.id);
       if (match) {
         groupUpdate++;
         itemsPreview.push({
@@ -89,8 +91,6 @@ export class BackupPreview {
     let nodeAdd = 0;
     let nodeUpdate = 0;
     let nodeSkip = 0;
-    const incomingNodes = categories.profiles && incoming.nodes ? incoming.nodes : [];
-    const plan = planNodeMerge(current.nodes, incomingNodes);
     for (const node of incomingNodes) {
       if (plan.updates.has(plan.mapped.get(node.id)!)) {
         nodeUpdate++;

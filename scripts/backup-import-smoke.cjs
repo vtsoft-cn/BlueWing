@@ -38,6 +38,7 @@ if (!process.versions.electron) {
     });
     const ipc = main('security/IpcSecurity').guardedIpc(ipcMain, () => win, () => pathToFileURL(page).href);
     const values = {
+      'updates:get':{phase:'idle'}, 'log:record': {status:'idle'}, 'care:get':{proxy:{condition:'inactive'},events:[],revision:0},
       'core:getState': 'stopped', 'core:getVersion': 'test', 'core:getRuleHealth': [],
       'evpn:getProfiles': [], 'evpn:getState': null, 'backup:getLatestLocalBackupInfo': { exists: false },
       'vpn:snapshot': { profiles: [], state: { state: 'idle', generation: 0 }, states: {}, encryptionAvailable: true, passwordSaved: {} }

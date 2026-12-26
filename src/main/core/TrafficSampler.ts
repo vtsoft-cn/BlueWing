@@ -15,16 +15,16 @@ type Sample = Snapshot & { time: number };
 type Baseline = { time: number; bytes: Map<string, Bytes> };
 type Reading = Omit<TrafficStats, 'latency'>;
 
-export function fetchTrafficSnapshot(port: number): Promise<Snapshot> {
+export function readControllerConnections(port: number, summary = false): Promise<Record<string, any>> {
   return new Promise((resolve, reject) => {
     const req = http.get({
-      host: '127.0.0.1', port, path: '/connections?summary=apps',
-      headers: coreApiHeaders(), timeout: 800,
+      host: '127.0.0.1', port, path: summary ? '/connections?summary=apps' : '/connections',
+      headers: coreApiHeaders(), timeout: summary ? 800 : 1800,
     }, res => {
       res.on('error', reject);
       if (res.statusCode !== 200) {
         res.resume();
-        reject(new Error('Traffic statistics unavailable'));
+        reject(new Error('Traffic statistics unavailable · HTTP ' + res.statusCode + ' ' + res.statusMessage));
         return;
       }
       let data = '';
@@ -40,23 +40,27 @@ export function fetchTrafficSnapshot(port: number): Promise<Snapshot> {
       });
       res.on('end', () => {
         try {
-          const body = JSON.parse(data);
-          if (!Number.isFinite(body.downloadTotal) || !Number.isFinite(body.uploadTotal)) {
-            throw new Error('Invalid traffic totals');
-          }
-          // Older cores ignore the summary parameter. Keep the dashboard
-          // working without passing their connection details to the renderer.
-          resolve({
-            downloadTotal: body.downloadTotal, uploadTotal: body.uploadTotal,
-            activeConnections: body.activeConnections ?? body.connections?.length ?? 0,
-            applications: body.applications,
-          });
+          resolve(JSON.parse(data));
         } catch (error) { reject(error); }
       });
     });
     req.on('error', reject);
     req.on('timeout', () => req.destroy(new Error('Traffic statistics timeout')));
+    const timer = setTimeout(() => req.destroy(new Error('Controller deadline exceeded')), summary ? 1600 : 3000);
+    req.once('close', () => clearTimeout(timer));
   });
+}
+
+export async function fetchTrafficSnapshot(port: number): Promise<Snapshot> {
+  const body = await readControllerConnections(port, true);
+  if (!Number.isFinite(body.downloadTotal) || !Number.isFinite(body.uploadTotal)) {
+    throw new Error('Invalid traffic totals');
+  }
+  return {
+    downloadTotal: body.downloadTotal, uploadTotal: body.uploadTotal,
+    activeConnections: body.activeConnections ?? body.connections?.length ?? 0,
+    applications: body.applications,
+  };
 }
 
 // One sampler per running core. Use the same samples and elapsed time for

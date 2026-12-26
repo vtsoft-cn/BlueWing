@@ -1,11 +1,15 @@
 import { defaultAppearance } from '../../types/appearance';
 import path from 'path';
 import fs from 'fs';
+import { isDeepStrictEqual } from 'node:util';
 import { ProxyNode, Subscription, RouteRule, AppRule, DnsConfig, AppSettings, WireGuardProfile } from '../../types';
 import { readWireGuardProfile, readWireGuardProfiles } from '../security/VpnConfigSecurity';
 import { CredentialSecurity } from '../security/CredentialSecurity';
 import { storedNode, storedWireGuard, storedSettings } from '../security/SecretFields';
 import { ImportJournal } from './backup/ImportJournal';
+import type { RoutingArea } from '../../types/networkCare';
+
+type RoutingValues = { sites: RouteRule[]; apps: AppRule[]; dns: DnsConfig; logLevel: AppSettings['logLevel'] };
 
 export class UnsupportedDatabaseVersion extends Error {}
 
@@ -30,6 +34,9 @@ export class Database {
   private rules: RouteRule[] = [];
   private appRules: AppRule[] = [];
   private dns: DnsConfig;
+  // Editors and backups see the saved values. Until the next genuine start
+  // all runtime builders, including VPN-initiated reloads, see the old ones.
+  private held: Partial<RoutingValues> = {};
   private settings: AppSettings;
   private vpnProfiles: WireGuardProfile[] = [];
 
@@ -412,6 +419,21 @@ export class Database {
     this.save();
   }
 
+  public exitMode(id?: string): AppSettings['routingMode'] {
+    return id === undefined ? 'direct' : this.settings.routingMode === 'direct' ? 'rule' : this.settings.routingMode;
+  }
+
+  /** The remembered node and public routing mode make up a single selection. */
+  public selectExit(id?: string): void {
+    const settings = this.settings, activeNodeId = this.activeNodeId;
+    const routingMode = this.exitMode(id);
+    if (routingMode === settings.routingMode && (id === undefined || id === activeNodeId)) return;
+    this.settings = { ...settings, routingMode };
+    this.activeNodeId = id ?? activeNodeId;
+    try { this.save(); }
+    catch (error) { Object.assign(this, {settings, activeNodeId}); throw error; }
+  }
+
   public getNodes(): ProxyNode[] {
     return this.nodes;
   }
@@ -439,8 +461,10 @@ export class Database {
   public updateNode(node: ProxyNode): boolean {
     const idx = this.nodes.findIndex((n) => n.id === node.id);
     if (idx < 0) return false;
-    this.nodes[idx] = { ...node, id: this.nodes[idx].id };
-    this.save();
+    const previous = this.nodes[idx];
+    this.nodes[idx] = { ...node, id: previous.id };
+    try { this.save(); }
+    catch (error) { this.nodes[idx] = previous; throw error; }
     return true;
   }
 
@@ -467,10 +491,20 @@ export class Database {
     return applied;
   }
 
-  public deleteNode(id: string): boolean {
-    if (!this.nodes.some((n) => n.id === id)) return false;
-    this.saveNodes(this.nodes.filter((n) => n.id !== id));
+  private removeMembership(nodes: ProxyNode[], subscriptions: Subscription[]) {
+    const previous = { nodes: this.nodes, subscriptions: this.subscriptions, activeNodeId: this.activeNodeId };
+    this.subscriptions = subscriptions;
+    try { this.saveNodes(nodes); }
+    catch (error) { Object.assign(this, previous); throw error; }
     return true;
+  }
+
+  public deleteNode(id: string): boolean {
+    const target = this.nodes.find(n => n.id === id);
+    if (!target) return false;
+    const nodes = this.nodes.filter(n => n.id !== id);
+    return this.removeMembership(nodes, this.subscriptions.map(s => s.id === target.groupId
+      ? { ...s, nodeCount: nodes.filter(n => n.groupId === s.id).length } : s));
   }
 
   public getSubscriptions(): Subscription[] {
@@ -482,19 +516,76 @@ export class Database {
     this.save();
   }
 
+  /** The membership, selection and usage timestamp must commit together. */
+  public commitSubscription(sub: Subscription, nodes: ProxyNode[]): void {
+    const previous = { nodes: this.nodes, subscriptions: this.subscriptions, activeNodeId: this.activeNodeId };
+    const before = this.nodes.findIndex(n => n.groupId === sub.id);
+    const others = this.nodes.filter(n => n.groupId !== sub.id);
+    this.nodes = before < 0 ? others.concat(nodes) : others.slice(0, before).concat(nodes, others.slice(before));
+    this.subscriptions = this.subscriptions.map(s => s.id === sub.id ? sub : s);
+    if (!this.nodes.some(n => n.id === this.activeNodeId)) this.activeNodeId = nodes[0]?.id || '';
+    try { this.save(); }
+    catch (error) { Object.assign(this, previous); throw error; }
+  }
+
   /**
    * 级联删除订阅及其全部节点(节点以 groupId === 订阅 id 关联)。
    * 单次落盘;活跃节点被删时由 saveNodes 语义回落(列表清空归空,否则取首节点)。
    */
   public deleteSubscriptionCascade(id: string): boolean {
     if (!this.subscriptions.some((s) => s.id === id)) return false;
-    this.subscriptions = this.subscriptions.filter((s) => s.id !== id);
-    this.saveNodes(this.nodes.filter((n) => n.groupId !== id));
-    return true;
+    return this.removeMembership(this.nodes.filter(n => n.groupId !== id), this.subscriptions.filter(s => s.id !== id));
   }
 
   public getRules(): RouteRule[] {
     return this.rules;
+  }
+
+  public get savedRouting(): RoutingValues {
+    return { sites: this.rules, apps: this.appRules, dns: this.dns, logLevel: this.settings.logLevel };
+  }
+
+  public get liveRouting(): RoutingValues {
+    return { ...this.savedRouting, ...this.held };
+  }
+
+  public get pendingAreas() { return Object.keys(this.held) as RoutingArea[]; }
+
+  public saveRouting(area: RoutingArea, value: RoutingValues[RoutingArea], defer: boolean) {
+    const old = { rules: this.rules, appRules: this.appRules, dns: this.dns, settings: this.settings };
+    const active = this.liveRouting;
+    try {
+      if (area === 'sites') this.saveRules(value as RouteRule[]);
+      else if (area === 'apps') this.saveAppRules(value as AppRule[]);
+      else if (area === 'logLevel') this.saveSettings({ logLevel: value as AppSettings['logLevel'] });
+      else this.saveDns(value as DnsConfig);
+    } catch (error) { Object.assign(this, old); throw error; }
+    if (!defer) this.held = {};
+    else if (isDeepStrictEqual(active[area], value)) delete this.held[area];
+    else this.held = { ...this.held, [area]: active[area] };
+  }
+
+  /** A partial restore supersedes only the fields it actually changed.
+   * Keeping other holds also keeps undo scoped to the user's earlier edits. */
+  public reconcileRouting(previous: RoutingValues) {
+    const saved = this.savedRouting;
+    const cleared = this.pendingAreas.filter(area => !isDeepStrictEqual(previous[area], saved[area]));
+    for (const area of cleared) delete this.held[area];
+    return cleared;
+  }
+
+  public releaseRouting(discard = false) {
+    if (discard && this.pendingAreas.length) {
+      const old = { rules: this.rules, appRules: this.appRules, dns: this.dns, settings: this.settings };
+      const active = this.liveRouting;
+      this.rules = active.sites;
+      this.appRules = active.apps;
+      this.dns = active.dns;
+      this.settings = { ...this.settings, logLevel: active.logLevel };
+      try { this.save(); }
+      catch (error) { Object.assign(this, old); throw error; }
+    }
+    this.held = {};
   }
 
   public saveRules(rules: RouteRule[]): void {
@@ -600,6 +691,7 @@ export class Database {
       },
     };
     this.save();
+    delete this.held.logLevel;
     return this.settings;
   }
 }
