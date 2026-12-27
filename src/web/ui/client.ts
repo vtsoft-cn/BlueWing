@@ -1,4 +1,4 @@
-import type { Snapshot, Command } from '../contract';
+import type { Snapshot, Command, TrafficBatch } from '../contract';
 
 const key = 'bluewing.session';
 export function signedIn() { return !!sessionStorage.getItem(key); }
@@ -34,4 +34,5 @@ export async function login(password: string) {
 }
 export const logout = () => request('logout', {});
 export const refresh = (logs: boolean) => request<Snapshot>(logs ? 'logs' : 'state');
+export const readTraffic = (since: number) => request<TrafficBatch>('traffic?since=' + since);
 export const execute = (command: Command, revision: string) => request<Snapshot>('command', {command, revision});

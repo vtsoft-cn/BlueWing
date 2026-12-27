@@ -130,6 +130,9 @@ func mergeOptionsList(optionsList []*OptionsEntry) (option.Options, error) {
 	return mergedOptions, nil
 }
 
+// Optional platform observer. Register trackers before the first inbound starts.
+var observeRun func(context.Context, *box.Box)
+
 func create(options option.Options) (*box.Box, context.CancelFunc, error) {
 	if disableColor {
 		if options.Log == nil {
@@ -162,6 +165,9 @@ func create(options option.Options) (*box.Box, context.CancelFunc, error) {
 			closeMonitor(startCtx)
 		}
 	}()
+	if observeRun != nil {
+		observeRun(ctx, instance)
+	}
 	err = instance.Start()
 	finishStart()
 	if err != nil {

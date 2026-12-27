@@ -28,12 +28,14 @@ export class Manager {
     if (this.events.length > 250) this.events.splice(0, this.events.length - 250);
   }
 
+  traffic(since: number) { return this.core.traffic(since); }
+
   snapshot(logs: boolean): Snapshot {
     const { nodes, selected, rules, prefs, mode } = this.profile;
     return {
       revision: this.revision, version: this.version, host: os.hostname(), arch: process.arch,
       nodes: nodes.map(({id, name, type, server, port}) => ({ id, name, type, server, port })),
-      selected, rules, prefs, mode, startedAt: this.core.startedAt, busy: !!this.current,
+      selected, rules, prefs, mode, serverTime: Date.now(), startedAt: this.core.startedAt, busy: !!this.current,
       events: logs ? this.events.slice().reverse() : [],
     };
   }

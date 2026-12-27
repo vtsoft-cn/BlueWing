@@ -14,8 +14,11 @@ export type Command =
   | { op: 'rule'; pattern: string; action: Action }
   | { op: 'save'; prefs: Preferences };
 export type Event = { at: number; level: 'info' | 'warn' | 'error'; message: string };
+// One server-side sample per second, scoped to the current proxy process.
+export type TrafficSample = [time: number, totalUpload: number, totalDownload: number];
+export type TrafficBatch = { startedAt: number | null; samples: TrafficSample[] };
 export type Snapshot = {
   revision: string; version: string; host: string; arch: string;
   nodes: PublicNode[]; selected: string; mode: Mode; rules: Site[]; prefs: Preferences;
-  startedAt: number | null; busy: boolean; events: Event[];
+  serverTime: number; startedAt: number | null; busy: boolean; events: Event[];
 };

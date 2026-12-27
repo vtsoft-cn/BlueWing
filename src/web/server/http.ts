@@ -56,6 +56,9 @@ export function handler(manager: Manager, access: Access, hosts: string[], schem
         throw new RequestError('请使用终端显示的管理地址访问。', 403);
       if (req.method === 'GET' && files.has(url)) {
         const file = files.get(url)!;
+        // Vite fingerprints static art, CSS and JS. Never cache the entry
+        // document, login responses, errors or any authenticated data.
+        if (url.startsWith('/assets/')) res.setHeader('Cache-Control', 'private, max-age=31536000, immutable');
         res.setHeader('Content-Type', file.type);
         return res.end(file.data);
       }
@@ -66,6 +69,8 @@ export function handler(manager: Manager, access: Access, hosts: string[], schem
       }
       const auth = req.headers.authorization;
       const token = access.require(auth);
+      const traffic = /^\/api\/traffic(?:\?since=(\d{1,16}))?$/.exec(url);
+      if (req.method === 'GET' && traffic) return json(manager.traffic(Number(traffic[1] || 0)));
       if (req.method === 'GET' && (url === '/api/state' || url === '/api/logs')) return json(manager.snapshot(url === '/api/logs'));
       if (req.method === 'POST' && url === '/api/logout') {
         access.logout(token);

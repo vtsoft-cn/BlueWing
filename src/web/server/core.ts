@@ -1,9 +1,11 @@
 import { spawn, execFile, type ChildProcess } from 'node:child_process';
 import { createConnection, createServer } from 'node:net';
+import { createInterface } from 'node:readline';
+import { Readable } from 'node:stream';
 import { setTimeout as delay } from 'node:timers/promises';
 import { stripVTControlCharacters } from 'node:util';
 import { RequestError } from './storage';
-import type { Event } from '../contract';
+import type { Event, TrafficBatch, TrafficSample } from '../contract';
 
 const env = () => ({
   HOME: process.env.HOME, PATH: '/usr/bin:/bin', LANG: 'C.UTF-8',
@@ -36,9 +38,14 @@ type Logger = (message: string, level?: Event['level']) => void;
 export class ProxyCore {
   private process?: ChildProcess;
   private closed?: Promise<void>;
+  private samples: TrafficSample[] = [];
   startedAt: number | null = null;
 
   constructor(private binary: string, private cwd: string, private log: Logger) {}
+
+  traffic(since: number): TrafficBatch {
+    return { startedAt: this.startedAt, samples: this.startedAt ? this.samples.filter(([time]) => time > since) : [] };
+  }
 
   // The core consumes the configuration from a pipe, never a public file or argv.
   async check(config: string) {
@@ -58,8 +65,26 @@ export class ProxyCore {
   async start(config: string, port: number) {
     await freePort(port);
     const child = spawn('/usr/bin/setpriv', ['--pdeathsig', 'TERM', '--', this.binary, 'run', '-c', 'stdin'],
-      { cwd: this.cwd, env: env(), stdio: ['pipe', 'pipe', 'pipe'] });
+      { cwd: this.cwd, env: { ...env(), BLUEWING_TRAFFIC_FD: '3' }, stdio: ['pipe', 'pipe', 'pipe', 'pipe'] });
     this.process = child;
+    this.samples = [];
+    const origin = Date.now();
+    // A separate pipe keeps core log lines out of the chart. The child reports
+    // monotonic time and byte totals, including transfers between browser polls.
+    const counters = child.stdio[3];
+    if (counters instanceof Readable) {
+      const lines = createInterface({ input: counters, crlfDelay: Infinity });
+      lines.on('error', () => { lines.close(); this.log('流量统计管道已关闭', 'warn'); });
+      lines.on('line', line => {
+        if (this.process !== child) return;
+        const match = /^\[(\d{1,15}),(\d{1,16}),(\d{1,16})\]$/.exec(line);
+        if (!match) return;
+        const [elapsed, up, down] = match.slice(1).map(Number);
+        if (![elapsed, up, down].every(Number.isSafeInteger)) return;
+        this.samples.push([origin + elapsed, up, down]);
+        if (this.samples.length > 302) this.samples.shift();
+      });
+    }
     child.stdin.on('error', () => {}).end(config);
     this.closed = new Promise<void>(resolve => {
       child.once('error', () => this.log('无法启动核心，请检查 util-linux 和文件权限。', 'error'));
@@ -67,6 +92,7 @@ export class ProxyCore {
         if (this.process === child) {
           this.process = undefined;
           this.startedAt = null;
+          this.samples = [];
           this.log('代理进程已退出（' + (signal || code) + '）', 'error');
         }
         resolve();
@@ -101,6 +127,7 @@ export class ProxyCore {
     if (!child) return;
     this.process = undefined;
     this.startedAt = null;
+    this.samples = [];
     const force = setTimeout(() => child.kill('SIGKILL'), 3500);
     child.kill('SIGTERM');
     await this.closed;
