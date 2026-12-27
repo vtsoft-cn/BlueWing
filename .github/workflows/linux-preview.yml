@@ -59,10 +59,14 @@ jobs:
           GOWORK=off CGO_ENABLED=0 go -C native/vpn test -mod=readonly -c -o "$RUNNER_TEMP/softether-test" ./client/softether
           BLUEWING_WEB_GATEWAY="$RUNNER_TEMP/softether-test" BLUEWING_WEB_ROOT="$RUNNER_TEMP/bluewing-web" npm run test:web
       - name: Install desktop package and isolated test dependencies
+        timeout-minutes: 10
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends ./release/linux/*.deb xvfb xauth gnome-keyring dbus-x11 python3-gi gsettings-desktop-schemas fonts-noto-cjk
-          /usr/bin/python3 -I scripts/linux/test-gnome.py
+          opts=(-o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30)
+          sudo apt-get "${opts[@]}" update
+          sudo env DEBIAN_FRONTEND=noninteractive apt-get "${opts[@]}" install -y --no-install-recommends ./release/linux/*.deb xvfb xauth gnome-keyring dbus-x11 python3-gi gsettings-desktop-schemas fonts-noto-cjk
+      - name: Check GNOME proxy restore and crash recovery
+        timeout-minutes: 2
+        run: /usr/bin/python3 -I scripts/linux/test-gnome.py
       - name: Test installed application without changing the host desktop
         env:
           QAAPP: /opt/bluewing-connect/bluewing-connect

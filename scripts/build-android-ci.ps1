@@ -36,4 +36,11 @@ $env:BLUEWING_ANDROID_CHECK = '1'
 $env:BLUEWING_NATIVE_ONLY = '1'
 & "$PSScriptRoot/../android/build.ps1"
 node "$PSScriptRoot/android-notices.cjs" --verify-sources
-& $gradle -p "$PSScriptRoot/../android" --no-daemon --max-workers=3 :app:assembleRelease :app:lintRelease
+# Zipflinger compresses the two JNI libraries in memory. Keep the full lint
+# analysis out of the packaging process and retain the cause of worker failures.
+$gradleArgs = @(
+    '-p', "$PSScriptRoot/../android", '--no-daemon', '--stacktrace', '--max-workers=2',
+    '-Dorg.gradle.jvmargs=-Xmx2048m -XX:MaxMetaspaceSize=512m -Dfile.encoding=UTF-8'
+)
+& $gradle @gradleArgs ':app:assembleRelease'
+& $gradle @gradleArgs ':app:lintRelease'
