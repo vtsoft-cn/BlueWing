@@ -41,7 +41,7 @@ async function run() {
       await frame();
       await frame();
     })()`);
-    const overflow = await evaluate(`[...document.querySelectorAll('html,main,.web-page,.bw-card,nav,.bw-home-grid,.bw-gateway-tools')]
+    const overflow = await evaluate(`[...document.querySelectorAll('html,main,.web-page,.bw-card,nav,.bw-home-grid,.bw-gateway-tools,.node-list,.record')]
       .filter(el=>el.scrollWidth>el.clientWidth+2).map(el=>el.className || el.tagName)`);
     assert.deepEqual(overflow, []);
     fs.writeFileSync(path.join(folder,'web-' + name + '.png'), (await web.capturePage()).toPNG());

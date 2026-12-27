@@ -147,7 +147,11 @@ async function proxyGet(port, target) {
 if (process.env.BLUEWING_TEST_BROWSER) test('Linux web UI on wide and compact screens', {timeout:60000}, async t => {
   const c = await client(t);
   await c.login();
-  await c.send({op:'import', links:'http://127.0.0.1:17805#Tokyo\nsocks5://127.0.0.1:17806#Singapore'});
+  await c.send({op:'import', links:[
+    'http://127.0.0.1:17805#Tokyo',
+    'socks5://127.0.0.1:17806#Singapore',
+    'socks5://127.0.0.1:17807#Hong-Kong-' + 'A'.repeat(90),
+  ].join('\n')});
   const viewer = spawn(process.env.BLUEWING_TEST_BROWSER, [
     path.join(__dirname,'web-ui-smoke.cjs'), String(c.port)
   ], { env:{ ...process.env, XDG_CONFIG_HOME:path.join(c.dir,'browser') }, stdio:['pipe','inherit','inherit'] });
