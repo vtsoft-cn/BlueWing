@@ -9,7 +9,7 @@ process.chdir(path.resolve(__dirname, '../..'));
 const { arch } = process;
 assert(process.platform === 'linux' && ['x64','arm64'].includes(arch));
 const debArch = arch === 'x64' ? 'amd64' : 'arm64';
-const version = '1.2.0-alpha.2';
+const version = '1.2.0-alpha.3';
 const out = path.resolve('release/linux');
 const stage = path.resolve('work/linux-package');
 const app = 'bluewing-connect';
@@ -46,6 +46,12 @@ function common(root) {
   assert.match(commit,/^[a-f0-9]{40}$/);
   file(path.join(root,'SOURCE.txt'), 'https://github.com/vtsoft-cn/BlueWing/tree/' + commit + '\n');
   binary('work/linux-cores/sing-box', path.join(root,'bin/sing-box'));
+  const vpn = path.join(root,'bin/bluewing-vpn-core');
+  binary('work/linux-cores/bluewing-vpn-core',vpn);
+  file(path.join(root,'bin/vpn-core-manifest.json'), JSON.stringify({
+    schemaVersion:1, controlProtocol:1, platform:'linux', arch, sha256:sha(vpn),
+    upstream:{commit:'5d7f5b11fcf231f72a0ec0d888bf0f2eadcce1da'},
+  }));
   for (const tag of ['geosite-cn','geoip-cn','geoip-private','geosite-category-ads-all']) {
     const rule = 'bin/rules/' + tag + '.srs';
     copy(rule, path.join(root,rule));
@@ -69,7 +75,7 @@ function tar(directory, name, artifact) {
   files.push(dest);
 }
 
-// Server build contains no GUI, Electron runtime, extra control port or corporate tunnel.
+// The server controls both native cores through pipes. No Electron or desktop helpers.
 common(web);
 for (const dir of ['server','public']) fs.cpSync('dist-web/' + dir,path.join(web,dir),{recursive:true});
 file(path.join(web,'version.txt'),version + '\n');
@@ -95,12 +101,6 @@ for (const dir of ['main','preload','utils','types','renderer']) {
 for (const name of ['bluewing','on','off']) {
   copy('src/images/png/' + name + '.png',path.join(resources,'images/png',name + '.png'));
 }
-const vpn = path.join(resources,'bin/bluewing-vpn-core');
-binary('work/linux-cores/bluewing-vpn-core',vpn);
-file(path.join(resources,'bin/vpn-core-manifest.json'), JSON.stringify({
-  schemaVersion:1, controlProtocol:1, platform:'linux', arch, sha256:sha(vpn),
-  upstream:{commit:'5d7f5b11fcf231f72a0ec0d888bf0f2eadcce1da'},
-}));
 copy('scripts/linux/gnome-proxy.py',path.join(resources,'bin/gnome-proxy.py'));
 for (const name of [app,'chrome_crashpad_handler','chrome-sandbox']) fs.chmodSync(path.join(installed,name),0o755);
 tar(path.dirname(installed),app,prefix + 'Desktop-' + arch);

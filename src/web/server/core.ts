@@ -13,7 +13,7 @@ const env = () => ({
   ENABLE_DEPRECATED_MISSING_DOMAIN_RESOLVER: 'true',
 });
 
-async function freePort(port: number) {
+export async function freePort(port: number) {
   await new Promise<void>((resolve, reject) => {
     const server = createServer();
     server.once('error', () => reject(new RequestError('本机端口 ' + port + ' 无法绑定，请检查端口占用。', 409)));
@@ -37,11 +37,14 @@ type Logger = (message: string, level?: Event['level']) => void;
 
 export class ProxyCore {
   private process?: ChildProcess;
+  private readonly ruleCounts = new Map<string,number>();
   private closed?: Promise<void>;
   private samples: TrafficSample[] = [];
   startedAt: number | null = null;
 
-  constructor(private binary: string, private cwd: string, private log: Logger) {}
+  constructor(private binary: string, private cwd: string, private log: Logger, private unexpectedStop: () => void) {}
+
+  get pid() { return this.process?.pid; }
 
   traffic(since: number): TrafficBatch {
     return { startedAt: this.startedAt, samples: this.startedAt ? this.samples.filter(([time]) => time > since) : [] };
@@ -65,8 +68,20 @@ export class ProxyCore {
   async start(config: string, port: number) {
     await freePort(port);
     const child = spawn('/usr/bin/setpriv', ['--pdeathsig', 'TERM', '--', this.binary, 'run', '-c', 'stdin'],
-      { cwd: this.cwd, env: { ...env(), BLUEWING_TRAFFIC_FD: '3' }, stdio: ['pipe', 'pipe', 'pipe', 'pipe'] });
+      { cwd: this.cwd, env: { ...env(), BLUEWING_TRAFFIC_FD: '3', BLUEWING_POLICY_FD: '4' },
+        stdio: ['pipe', 'pipe', 'pipe', 'pipe', 'pipe'] });
     this.process = child;
+    this.ruleCounts.clear();
+    const policies = child.stdio[4];
+    if (policies instanceof Readable) {
+      const updates = createInterface({ input:policies, crlfDelay:Infinity });
+      updates.on('error', () => { updates.close(); this.log('企业分流状态通道已关闭', 'warn'); });
+      updates.on('line', line => {
+        if (this.process !== child) return;
+        const match = /^(corp-(?:route|guard|dns)-[a-f0-9-]{36}) (\d+)$/.exec(line);
+        if (match) this.ruleCounts.set(match[1],Number(match[2]));
+      });
+    }
     this.samples = [];
     const origin = Date.now();
     // A separate pipe keeps core log lines out of the chart. The child reports
@@ -94,6 +109,7 @@ export class ProxyCore {
           this.startedAt = null;
           this.samples = [];
           this.log('代理进程已退出（' + (signal || code) + '）', 'error');
+          this.unexpectedStop();
         }
         resolve();
       });
@@ -120,6 +136,16 @@ export class ProxyCore {
     }
     await this.stop();
     throw new RequestError('代理核心未正常启动，请查看运行日志。', 409);
+  }
+
+  async released(id: string) {
+    const tags = ['route','guard','dns'].map(kind=>'corp-'+kind+'-'+id);
+    const deadline = performance.now() + 2500;
+    while (this.process && tags.some(tag=>this.ruleCounts.get(tag) !== 0)) {
+      if (performance.now() >= deadline) return false;
+      await delay(25);
+    }
+    return true;
   }
 
   async stop() {

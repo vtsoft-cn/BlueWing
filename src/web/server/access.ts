@@ -15,7 +15,7 @@ export function generatePassword(file: string, reset: boolean): string {
   return password;
 }
 
-type Session = { since: number; last: number };
+type Session = { since: number; last: number; owner: symbol };
 
 export class Access {
   private sessions = new Map<string, Session>();
@@ -58,7 +58,7 @@ export class Access {
     this.attempts.delete(ip);
     const token = randomBytes(32).toString('base64url');
     if (this.sessions.size >= 16) this.sessions.delete(this.sessions.keys().next().value!);
-    this.sessions.set(token, { since: now, last: now });
+    this.sessions.set(token, { since: now, last: now, owner: Symbol() });
     return token;
   }
 
@@ -73,7 +73,7 @@ export class Access {
     }
     // Polling status in a forgotten tab must not keep a session alive forever.
     if (interactive) session.last = now;
-    return token;
+    return { token, owner: session.owner };
   }
 
   logout(token: string) { this.sessions.delete(token); }

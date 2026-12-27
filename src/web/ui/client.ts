@@ -1,4 +1,5 @@
 import type { Snapshot, Command, TrafficBatch } from '../contract';
+import type { VpnResources } from '../../types/corporateVpn';
 
 const key = 'bluewing.session';
 export function signedIn() { return !!sessionStorage.getItem(key); }
@@ -35,4 +36,5 @@ export async function login(password: string) {
 export const logout = () => request('logout', {});
 export const refresh = (logs: boolean) => request<Snapshot>(logs ? 'logs' : 'state');
 export const readTraffic = (since: number) => request<TrafficBatch>('traffic?since=' + since);
+export const readResources = (id:string, generation:number) => request<VpnResources>('vpn/resources/' + id + '/' + generation);
 export const execute = (command: Command, revision: string) => request<Snapshot>('command', {command, revision});

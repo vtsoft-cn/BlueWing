@@ -131,6 +131,7 @@ export interface VpnRuntimeProfile {
 }
 export interface VpnPacketLink { privateKey: string; publicKey: string; port?: number; serverPublicKey?: string; loopbackInterface?: string }
 export interface VpnRuntime {
+  companyResourcesOnly?: boolean;
   profiles: VpnRuntimeProfile[];
   coreProcessName: string;
   privateProxy?: { port: number; user: string; password: string; rulePath: string };

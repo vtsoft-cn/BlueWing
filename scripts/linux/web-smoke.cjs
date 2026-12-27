@@ -96,6 +96,8 @@ async function client(t, secure = false) {
   return { raw, cli, login, password, state, send, dir, port, launch, stop, ca: () => ca };
 }
 
+require('./web-vpn-smoke.cjs')({client, fixture, unused, proxyGet, publicProxy});
+
 test('HTTPS login, host + origin checks, logout, password rotation and rate limiting', {timeout:35000}, async t => {
   const c = await client(t,true);
   const page = await c.raw('/');
@@ -161,13 +163,18 @@ if (process.env.BLUEWING_TEST_BROWSER) test('Linux web UI on wide and compact sc
   assert.equal((await closed)[0], 0);
 });
 
-test('real Linux core, route changes, persistence, collision recovery and stop', {timeout:55000}, async t => {
+function publicProxy(t, onConnect = () => {}) {
   const upstream = http.createServer();
   upstream.on('connect', (req,socket) => {
+    onConnect(req.url);
     socket.write('HTTP/1.1 200 Connection established\r\n\r\n');
     socket.once('data', () => socket.end('HTTP/1.1 200 OK\r\nContent-Length: 6\r\nConnection: close\r\n\r\nrouted'));
   });
-  const upstreamPort = await fixture(upstream,t);
+  return fixture(upstream,t);
+}
+
+test('real Linux core, route changes, persistence, collision recovery and stop', {timeout:55000}, async t => {
+  const upstreamPort = await publicProxy(t);
   const occupied = await fixture(http.createServer((req,res) => res.end('local')),t);
   const c = await client(t);
   const initial = await c.login();

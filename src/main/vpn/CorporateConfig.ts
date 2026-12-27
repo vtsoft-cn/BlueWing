@@ -166,7 +166,7 @@ export function applyCorporateConfig(
       server: `corp-dns-${id}`,
       disable_cache: true,
     });
-    if (r.internetPath) {
+    if (r.internetPath && !runtime.companyResourcesOnly) {
       const policy = vpnRouting(r.profile, !!proxyEnabled);
       const active = (condition?: any) => ({ type: 'logical', mode: 'and', rules: [
         { rule_set: [`corp-internet-${id}`] }, ...(condition ? [condition] : []),
@@ -241,6 +241,21 @@ export function applyCorporateConfig(
         dns(policy.foreign);
       }
     }
+  }
+  // Headless mixed-in has no TUN or system proxy. Overlay only company
+  // destinations, DNS and readiness probes, leaving the user's rule ordering
+  // (including direct and global modes) intact for all other destinations.
+  if (runtime.companyResourcesOnly) {
+    const rules = config.route.rules;
+    config.route.rules = [
+      ...rules.filter((r: any) => r.action === 'sniff'),
+      ...probes, { domain_suffix: ['bluewing.invalid'], action: 'reject' },
+      ...companyDNS, ...rules.filter((r: any) => r.action === 'hijack-dns'),
+      ...managedRules, ...rules.filter((r: any) => !['sniff','hijack-dns'].includes(r.action)),
+      ...adaptivePublic,
+    ];
+    config.dns.rules.unshift(...dnsRules);
+    return;
   }
   const setup: any[] = [],
     blocked: any[] = [],

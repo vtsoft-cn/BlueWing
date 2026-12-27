@@ -50,7 +50,8 @@ jobs:
         run: |
           (cd release/linux && sha256sum -c SHA256SUMS-*.txt)
           tar -C "$RUNNER_TEMP" -xzf release/linux/*-Web-*.tar.gz
-          BLUEWING_WEB_ROOT="$RUNNER_TEMP/bluewing-web" npm run test:web
+          GOWORK=off CGO_ENABLED=0 go -C native/vpn test -mod=readonly -c -o "$RUNNER_TEMP/softether-test" ./client/softether
+          BLUEWING_WEB_GATEWAY="$RUNNER_TEMP/softether-test" BLUEWING_WEB_ROOT="$RUNNER_TEMP/bluewing-web" npm run test:web
       - name: Install desktop package and isolated test dependencies
         run: |
           sudo apt-get update -qq

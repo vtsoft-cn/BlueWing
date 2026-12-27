@@ -35,6 +35,8 @@ function readHealth(value: unknown): ATrustHealth | undefined {
 }
 
 export interface PublicCore {
+  /** A mixed-only service keeps its own public rules and never discovers private destinations. */
+  companyResourcesOnly?: boolean;
   running(): boolean;
   pid(): number | undefined;
   applyRouting?(isCurrent: () => boolean): Promise<boolean>;

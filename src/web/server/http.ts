@@ -68,10 +68,12 @@ export function handler(manager: Manager, access: Access, hosts: string[], schem
         return json({ token: await access.login(req.socket.remoteAddress || '', input.password) });
       }
       const auth = req.headers.authorization;
-      const token = access.require(auth);
+      const { token, owner } = access.require(auth);
       const traffic = /^\/api\/traffic(?:\?since=(\d{1,16}))?$/.exec(url);
       if (req.method === 'GET' && traffic) return json(manager.traffic(Number(traffic[1] || 0)));
-      if (req.method === 'GET' && (url === '/api/state' || url === '/api/logs')) return json(manager.snapshot(url === '/api/logs'));
+      const resources = /^\/api\/vpn\/resources\/([a-f0-9-]{36})\/(\d{1,16})$/.exec(url);
+      if (req.method === 'GET' && resources) return json(manager.resources(resources[1], Number(resources[2])));
+      if (req.method === 'GET' && (url === '/api/state' || url === '/api/logs')) return json(manager.snapshot(url === '/api/logs', owner));
       if (req.method === 'POST' && url === '/api/logout') {
         access.logout(token);
         return json({ ok: true });
@@ -79,8 +81,10 @@ export function handler(manager: Manager, access: Access, hosts: string[], schem
       if (req.method === 'POST' && url === '/api/command') {
         const { command, revision } = await body(req, 160 * 1024);
         access.require(auth, true);
-        await manager.execute(command, revision);
-        return json(manager.snapshot(false));
+        if (command?.op === 'vpn.discover') res.setTimeout(41000);
+        await manager.execute(command, revision, owner);
+        access.require(auth);
+        return json(manager.snapshot(false, owner));
       }
       throw new RequestError('接口不存在。', 404);
     } catch (err) {

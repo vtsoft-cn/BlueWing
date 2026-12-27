@@ -10,10 +10,10 @@
 
 ## 没有桌面的服务器
 
-使用普通 Linux 用户。包内有 Node.js 运行时、网页、路由核心和规则，不需要图形环境、Electron 或 npm。需要 glibc、libstdc++、util-linux 提供的 `flock` 和 `setpriv`。自动创建 HTTPS 证书需要 OpenSSL。建议先用 Ubuntu 24.04。
+使用普通 Linux 用户。包内有 Node.js 运行时、网页、路由核心、企业 VPN 核心和规则，不需要图形环境、Electron 或 npm。需要 glibc、libstdc++、util-linux 提供的 `flock` 和 `setpriv`。自动创建 HTTPS 证书需要 OpenSSL。建议先用 Ubuntu 24.04。
 
 ```sh
-tar -xzf BlueWing-1.2.0-alpha.2-Linux-Web-x64.tar.gz
+tar -xzf BlueWing-1.2.0-alpha.3-Linux-Web-x64.tar.gz
 cd bluewing-web
 ./bluewing-web init
 ```
@@ -46,11 +46,31 @@ cd bluewing-web
 ssh -N -L 127.0.0.1:8787:127.0.0.1:8787 user@linux-host
 ```
 
-### 从网页配置代理
+### 从网页连接企业 VPN
+
+在首页点「添加 VPN 接入」，也可以从侧栏「VPN 接入」或手机底部的「企业」进入。只访问公司资源时，可以跳过公网节点配置。
+
+1. 选择公司使用的客户端，填写接入名称、网关地址、端口和登录账号，保存接入。网关端口以管理员提供的为准。
+2. EasyConnect 支持账号密码及后续验证。aTrust 可点「获取认证入口」选择登录域和认证方式。SoftEther 需要填写 Virtual HUB 名称，支持账号密码或 RADIUS。网关要求的终端检查、专有认证和授权策略会影响实际兼容性。
+3. 网关默认使用系统证书验证。公司使用私有证书时，向管理员核对后在「网关证书与高级设置」填写公司 CA 证书或 SHA-256 指纹。不要上传私钥。
+4. 点「连接」，按提示填写企业密码或完成验证。有多个网页管理会话时，请在发起连接的页面完成验证。连接建立在 Linux 主机上，退出网页不会断开已经建立的企业隧道。
+5. 在 Linux 主机上将应用的 HTTP 或 SOCKS5 代理设为 `127.0.0.1:2080`。如修改过端口，请使用页面显示的值。访问公司域名时可用 `socks5h` 让代理处理域名。下面的示例需要换成真实的公司网站。
+
+```sh
+curl --proxy socks5h://127.0.0.1:2080 https://office.example.com/
+```
+
+在「企业资源」中点「查看清单」，可以搜索网关下发的域名、IP、网段、端口和 DNS。缺少的域名、IP 或网段可以在断开后编辑接入并补充。多条接入覆盖同一目标时，优先使用优先级数字较小的接入。点击「断开」只关闭选中的一条。
+
+公司资源优先走对应企业隧道。其他流量在公网代理开启时沿用原有分流模式，关闭时直连。关闭公网代理会保留企业接入。添加新线路、改变路由配置或重启公网代理可能会短暂中断已有应用连接。只有企业接入时，断开最后一条会关闭临时代理端口。
+
+**请在公司允许、仅受信任用户可使用的主机上连接。** 网页管理密码只保护管理操作。本机代理端口没有独立登录验证，同一主机的其他用户也能用它访问已授权的公司资源。不要将这个端口开放到公网。
+
+### 从网页配置公网代理
 
 1. 在「节点」中导入节点分享链接，每行一个。支持 VLESS、VMess、Trojan、Shadowsocks、Hysteria 2、SOCKS5 等。此版网页不自动拉取订阅网址。
 2. 在「首页」点击节点名称选择出口，再点连接卡片右侧的电源按钮启动或停止代理。默认主题的开关位于耳机上。「管理端在线」表示可以操作网页，「已连接」表示 Linux 本机的代理端口已就绪。目标网站是否可达还取决于所选节点和网络。
-3. 「分流」可切换规则分流、全局代理或直连。规则分流下，局域网优先直连，自定义规则从上到下生效，再匹配内置规则。可为域名、IP 或网段指定代理、直连或拦截。
+3. 「分流」可切换规则分流、全局代理或直连。企业资源优先匹配。其他流量在规则分流下，局域网优先直连，自定义规则从上到下生效，再匹配内置规则。可为域名、IP 或网段指定代理、直连或拦截。
 4. 「设置」可修改 HTTP / SOCKS5 共用端口、DNS 和广告拦截。勾选自动启动代理后，下次启动管理程序时会一并启动代理。更换正在使用的线路或端口会短暂重启代理。
 5. 「日志」显示内存中最近的 250 条事件，可能包含访问目标与 IP。退出登录不会停止代理。结束管理进程会同时停止代理。
 
@@ -84,6 +104,8 @@ ssh -N -L 127.0.0.1:12080:127.0.0.1:2080 user@linux-host
 
 数据默认位于 `~/.local/state/bluewing-web`，也遵循 `XDG_STATE_HOME`。可用 `BLUEWING_WEB_HOME` 指定独立的绝对目录，初始化、运行、重置时应保持一致。目录权限为 700，配置文件权限为 600。`profile.json` 中的节点凭据和本机生成的证书私钥均为敏感明文，请勿上传或分享。管理密码不会加密这些文件。
 
+企业接入的名称、账号、网关、证书和资源规则等数据位于同一数据目录的 `enterprise/` 中。企业密码和验证码仅用于当前连接，管理密码不能代替企业账号登录。「自动启动代理」只控制公网代理，重新启动管理进程后请手动连接企业 VPN。
+
 ### 后台运行（可选）
 
 若已将程序解压到 `~/bluewing-web` 且已完成 `init`，可创建 `~/.config/systemd/user/bluewing-web.service`。以下示例默认只允许本机访问。需要直接用 IP 登录时，给 `ExecStart` 加上前面说明的 `--public` 参数。
@@ -116,13 +138,13 @@ systemctl --user status bluewing-web
 ## Linux 桌面
 
 ```sh
-sudo apt install ./BlueWing-1.2.0-alpha.2-Linux-Desktop-x64.deb
+sudo apt install ./BlueWing-1.2.0-alpha.3-Linux-Desktop-x64.deb
 bluewing-connect
 ```
 
 其他桌面可解压便携包，进入 `bluewing-connect` 目录运行 `./bluewing-connect`。以普通用户启动。若系统限制非特权用户命名空间，优先使用 deb 安装版。请保留 Chromium 沙箱。
 
-桌面版沿用原有窗口、主题、节点、订阅、网站和应用分流、企业 VPN 接入、诊断与日志。使用 GNOME 时可接管系统代理并在退出后还原，其他桌面可在应用中手动填写本机 HTTP 或 SOCKS5 地址。存储凭据需要 Secret Service，例如已解锁的 GNOME 密钥环。预览版不提供 Linux TUN 和 Windows 安装器更新。网页端不包含企业 VPN 登录和桌面系统代理控制。
+桌面版沿用原有窗口、主题、节点、订阅、网站和应用分流、企业 VPN 接入、诊断与日志。使用 GNOME 时可接管系统代理并在退出后还原，其他桌面可在应用中手动填写本机 HTTP 或 SOCKS5 地址。存储凭据需要 Secret Service，例如已解锁的 GNOME 密钥环。预览版不提供 Linux TUN 和 Windows 安装器更新。网页端只管理 Linux 本机的代理和企业接入，不会接管桌面系统代理。
 
 两种版本的配置彼此独立。如果同时运行，请为两者分配不同的代理端口，并避开桌面端用于测速的相邻端口。
 
@@ -137,7 +159,8 @@ npm run build
 npm run build:web
 sh scripts/linux/build-cores.sh
 node scripts/linux/package.cjs
-BLUEWING_WEB_ROOT=work/linux-package/web/bluewing-web npm run test:web
+GOWORK=off CGO_ENABLED=0 go -C native/vpn test -mod=readonly -c -o "$PWD/work/softether-test" ./client/softether
+BLUEWING_WEB_GATEWAY="$PWD/work/softether-test" BLUEWING_WEB_ROOT=work/linux-package/web/bluewing-web npm run test:web
 ```
 
 产物位于 `release/linux/`。原生桌面、GNOME 代理和无桌面测试依赖见 Linux 预览工作流。

@@ -25,6 +25,10 @@ import (
 
 var _ adapter.RuleSet = (*LocalRuleSet)(nil)
 
+// The headless Linux launcher can request acknowledgements for company policy
+// updates. This is nil in desktop, mobile and ordinary sing-box processes.
+var reportLocalRuleCount func(tag string, count int)
+
 type LocalRuleSet struct {
 	ctx        context.Context
 	logger     logger.Logger
@@ -147,6 +151,9 @@ func (s *LocalRuleSet) reloadRules(headlessRules []option.HeadlessRule) error {
 	s.metadata = metadata
 	callbacks := s.callbacks.Array()
 	s.access.Unlock()
+	if reportLocalRuleCount != nil {
+		reportLocalRuleCount(s.tag, len(rules))
+	}
 	for _, callback := range callbacks {
 		callback(s)
 	}

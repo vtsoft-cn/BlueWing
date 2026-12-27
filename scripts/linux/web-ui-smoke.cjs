@@ -41,7 +41,7 @@ async function run() {
       await frame();
       await frame();
     })()`);
-    const overflow = await evaluate(`[...document.querySelectorAll('html,main,.web-page,.bw-card,nav,.bw-home-grid,.bw-gateway-tools,.node-list,.record')]
+    const overflow = await evaluate(`[...document.querySelectorAll('html,main,.web-page,.bw-card,nav,.bw-home-grid,.bw-gateway-tools,.node-list,.record,.vpn-list,.vpn-split,.vpn-fields,.vpn-buttons,dialog')]
       .filter(el=>el.scrollWidth>el.clientWidth+2).map(el=>el.className || el.tagName)`);
     assert.deepEqual(overflow, []);
     fs.writeFileSync(path.join(folder,'web-' + name + '.png'), (await web.capturePage()).toPNG());
@@ -59,6 +59,34 @@ async function run() {
   await until('.bw-nav-marker');
   await until('.bw-gateway [data-headset] .bw-power');
   await capture('overview');
+
+  // Configure a gateway through the real form, without connecting to it.
+  await click('.bw-vpn-summary .bw-link');
+  await until('.vpn-providers');
+  assert.equal(await evaluate("document.querySelectorAll('.vpn-providers button').length"),3);
+  await click('.vpn-providers button:has([data-protocol=softether])');
+  await until('dialog[open] .vpn-fields');
+  assert.equal(await evaluate("document.querySelector('.vpn-fields [type=number]').value"),'5555');
+  const fill = async (selector, value) => {
+    await evaluate(query(selector) + '.focus()');
+    await web.insertText(value);
+  };
+  await fill('.vpn-fields label:first-child input','总部办公');
+  await fill('.vpn-fields .address-row input','vpn.example.invalid:443');
+  await fill('.vpn-fields > label:not(.full-field) input','tester');
+  await click('.vpn-edit button[type=submit]');
+  await until('.vpn-article .vpn-state');
+  assert.match(await evaluate("document.querySelector('.vpn-main').innerText"),/vpn\.example\.invalid:443/);
+  await wait(300);
+  await capture('vpn');
+  await click('.vpn-buttons .bw-primary');
+  await until('dialog[open] input[type=password]');
+  assert.equal(await evaluate('document.querySelector("dialog input").value'),'');
+  await click('dialog .buttons [type=button]');
+  await wait(300);
+  await click('[data-nav=dashboard]');
+  await until('.bw-vpn-summary .bw-access-row');
+  await wait(350);
 
   // Sample the actual CSS transitions before they finish, including the
   // independently animated paths of the active menu icon.
@@ -99,6 +127,16 @@ async function run() {
   await until('main[data-page=nodes]');
   await capture('nodes');
   assert.ok(await evaluate("parseFloat(getComputedStyle(document.querySelector('.dock-track'),'::before').left)>50"));
+  await click('[data-nav=vpn]');
+  await until('.vpn-list [aria-pressed=true]');
+  await capture('vpn-phone');
+  assert.ok((await area('.vpn-list')).bottom <= (await area('.vpn-article')).top);
+  await click('.vpn-bar .bw-primary');
+  await until('dialog[open] .vpn-fields');
+  win.setContentSize(320,640);
+  await capture('vpn-editor');
+  await click('dialog button[aria-label="关闭"]');
+  await wait(300);
   await click('[data-nav=dashboard]');
   win.setContentSize(853,393);
   await until('.bw-traffic');

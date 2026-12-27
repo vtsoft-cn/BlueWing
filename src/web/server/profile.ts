@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import type { ProxyNode, RouteRule } from '../../types';
+import type { VpnRuntime } from '../../types/corporateVpn';
 import { defaultSettings, defaultDns, defaultRules } from '../../main/core/Defaults';
 import { ConfigGenerator } from '../../main/core/ConfigGenerator';
 import { UniversalSubscriptionParser } from '../../main/net/UniversalSubscriptionParser';
@@ -132,7 +133,7 @@ export function editProfile(p: Profile, command: Command, webPort: number): stri
   }
 }
 
-export function coreConfig(p: Profile, checkAll = false) {
+export function coreConfig(p: Profile, checkAll = false, corporate?: VpnRuntime) {
   const settings = { ...defaultSettings(), mixedPort: p.prefs.port, routingMode: p.mode,
     systemProxyEnabled: false, clashApiEnabled: false };
   const dns = { ...defaultDns(), directDns: p.prefs.directDns, remoteDns: p.prefs.remoteDns };
@@ -147,7 +148,7 @@ export function coreConfig(p: Profile, checkAll = false) {
     rules.splice(1, 0, ...sites);
   }
   const nodes = checkAll ? p.nodes : p.nodes.filter(n => n.id === p.selected && p.mode !== 'direct');
-  const config = ConfigGenerator.generate(p.selected, nodes, rules, [], dns, settings, true);
+  const config = ConfigGenerator.generate(p.selected, nodes, rules, [], dns, settings, true, corporate);
   const tags = [...config.outbounds, ...(config.endpoints || [])].map(o => o.tag);
   requireValid(nodes.every(n => tags.includes('node-' + n.id)), '存在不受支持的节点配置。');
   // Headless runs a single loopback mixed listener, without desktop speed test or control ports.

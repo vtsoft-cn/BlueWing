@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AlertCircle, CheckCircle2, ChevronRight, GitFork, House, LogOut, Palette, Plus, RefreshCw,
+import { AlertCircle, CheckCircle2, ChevronRight, GitFork, House, LogOut, Network, Palette, Plus, RefreshCw,
   Server, Settings as Gear, Terminal, X } from 'lucide-react';
 import { DEFAULT_SCENE } from '../../types/appearance';
 import { RailArt } from '../../renderer/appearance/RailArt';
@@ -9,11 +9,14 @@ import { Segment } from '../../renderer/components/Segment';
 import { AppearanceCard, Brand, ThemeEditor, useMedia, type Theme } from './Appearance';
 import { Editor, Logs, Nodes, Rules, Settings, type DialogState, type Run } from './Panels';
 import { Dashboard } from './Dashboard';
+import { EnterprisePage } from './Enterprise';
+import { CompanySheet, type CompanyDialog } from './CompanySheet';
 import type { Command, Snapshot } from '../contract';
 
 const navigation = [
   {id:'dashboard', label:'首页', title:'网络概览', Icon:House},
   {id:'nodes', label:'节点', title:'节点管理', Icon:Server},
+  {id:'vpn', label:'企业', title:'VPN 接入', Icon:Network},
   {id:'routing', label:'分流', title:'网站分流', Icon:GitFork},
   {id:'logs', label:'日志', title:'运行日志', Icon:Terminal},
   {id:'settings', label:'设置', title:'设置', Icon:Gear},
@@ -21,11 +24,14 @@ const navigation = [
 export type Page = typeof navigation[number]['id'];
 export type Navigate = (page: Page) => void;
 const groups = [
-  ['连接', navigation.slice(0,2)], ['分流', [navigation[2]]],
-  ['工具', [navigation[3]]], ['偏好', [navigation[4]]],
+  ['连接', navigation.slice(0,3)], ['分流', [navigation[3]]],
+  ['工具', [navigation[4]]], ['偏好', [navigation[5]]],
 ] as const;
 
 const commandTitles: Record<Command['op'], string> = {
+  'vpn.save':'已保存企业接入', 'vpn.remove':'已删除企业接入', 'vpn.discover':'已获取认证入口',
+  'vpn.connect':'正在连接企业 VPN', 'vpn.disconnect':'已断开企业接入',
+  'vpn.respond':'已提交验证', 'vpn.reprobe':'已开始复测',
   start:'代理已启动', stop:'代理已停止', restart:'代理已重启', select:'已选择节点', rename:'已修改节点名称',
   import:'导入成功', remove:'已删除节点', mode:'已切换路由模式', rule:'已保存规则', deleteRule:'已删除规则', save:'设置已保存',
 };
@@ -35,7 +41,7 @@ function Navigation({page, navigate, wide}: {page: Page; navigate: Navigate; wid
   if (!wide) return <nav aria-label="主导航" className="dock">
     <Segment className="dock-track" value={page} aria-label="切换页面">
       {navigation.map(({id, label, Icon}) =>
-        <button key={id} data-nav={id} onClick={() => navigate(id)} aria-current={page === id ? 'page' : undefined}>
+        <button key={id} data-nav={id} aria-label={id==='vpn'?'企业 VPN':undefined} onClick={() => navigate(id)} aria-current={page === id ? 'page' : undefined}>
           <Icon size={20} strokeWidth={1.8}/>{label}
         </button>)}
     </Segment>
@@ -49,7 +55,7 @@ function Navigation({page, navigate, wide}: {page: Page; navigate: Navigate; wid
           <h2>{group}</h2>
           {items.map(({id, label, title, Icon}) =>
             <button type="button" key={id} data-nav={id} aria-current={page === id ? 'page' : undefined}
-              onClick={() => navigate(id)}><Icon size={17} strokeWidth={1.8}/>{id === 'routing' ? title : label}</button>)}
+              onClick={() => navigate(id)}><Icon size={17} strokeWidth={1.8}/>{id === 'routing' || id === 'vpn' ? title : label}</button>)}
         </section>)}
       </div>
     </nav>
@@ -62,6 +68,9 @@ export function Console({ data, busy, run, sync, signOut, error, showLogs, theme
 }) {
   const [{page, direction}, go] = useState<{page: Page; direction: 'forward' | 'back'}>({page:'dashboard', direction:'forward'});
   const [dialog, open] = useState<DialogState>();
+  const [company, prompt] = useState<CompanyDialog>();
+  const [focusId, focusCompany] = useState('');
+  const shown = useRef(new Map<string,string>());
   const [note, notify] = useState<{text: string; failed: boolean}>();
   const [loading, spin] = useState(false);
   const [operation, track] = useState<Command['op']>();
@@ -73,9 +82,20 @@ export function Console({ data, busy, run, sync, signOut, error, showLogs, theme
     timeout.current = window.setTimeout(() => notify(undefined), failed ? 7000 : 3000);
   }, []);
   useEffect(() => () => clearTimeout(timeout.current), []);
+  useEffect(() => {
+    // Only the initiating tab receives the challenge. A dismissed prompt can
+    // be reopened from the row, and the next round opens automatically.
+    if (company || dialog || busy) return;
+    const item = data.companies.find(({profile,status}) => status.challenge &&
+      shown.current.get(profile.id) !== status.challenge.id);
+    if (item) {
+      shown.current.set(item.profile.id, item.status.challenge!.id);
+      prompt({action:'verify',item});
+    }
+  }, [data.companies,company,dialog,busy]);
   const submit: Run = async cmd => {
     track(cmd.op);
-    try { await run(cmd); info(commandTitles[cmd.op]); }
+    try { const next = await run(cmd); info(commandTitles[cmd.op]); return next; }
     finally { track(undefined); }
   };
   const act = (cmd: Command) => void submit(cmd).catch(e => info(e.message, true));
@@ -86,6 +106,7 @@ export function Console({ data, busy, run, sync, signOut, error, showLogs, theme
     go({page:target, direction:navigation.findIndex(item => item.id === target) > index ? 'forward' : 'back'});
   };
   const common = { data, act, busy, open };
+  const showCompany = (id = '') => { focusCompany(id); navigate('vpn'); };
   const scene = theme.value.scene ?? DEFAULT_SCENE;
   const editLook = () => open({type:'appearance'});
   const home = page === 'dashboard';
@@ -123,9 +144,11 @@ export function Console({ data, busy, run, sync, signOut, error, showLogs, theme
                 <button className="bw-button" onClick={() => open({type:'import'})}><Plus size={16}/>导入节点</button>
               </div>}
             </div>}
-            {home && <Dashboard {...common} navigate={navigate} info={info}
+            {home && <Dashboard {...common} navigate={navigate} info={info} showCompany={showCompany} prompt={prompt}
               operation={operation} theme={theme}/>}
             {page === 'nodes' && <Nodes {...common}/>}
+            {page === 'vpn' && <EnterprisePage data={data} busy={busy} prompt={prompt} selected={focusId}
+              select={focusCompany} act={act} logs={() => navigate('logs')}/>}
             {page === 'routing' && <Rules {...common}/>}
             {page === 'logs' && <Logs events={data.events}/>}
             {page === 'settings' && <div className="settings-grid">
@@ -147,6 +170,8 @@ export function Console({ data, busy, run, sync, signOut, error, showLogs, theme
     {note && <div className={'bw-card toast' + (note.failed ? ' bad' : '')} role="status">
       {note.failed ? <AlertCircle size={18}/> : <CheckCircle2 size={18}/>}{note.text}
       <button aria-label="关闭提示" className="icon" onClick={() => notify(undefined)}><X/></button></div>}
+    {company && <CompanySheet dialog={company} data={data} run={submit} busy={busy}
+      close={() => prompt(undefined)} select={focusCompany}/>}
     {dialog && (dialog.type === 'appearance' ? <ThemeEditor theme={theme} close={() => open(undefined)}/> :
       <Editor dialog={dialog} data={data} run={submit} busy={busy} close={() => open(undefined)}/>)}
   </div>;

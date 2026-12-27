@@ -25,6 +25,12 @@ import (
 
 func testGateway(t *testing.T, stall bool, lifetime ...uint32) Config {
 	t.Helper()
+	cfg, _ := testGatewayCertificate(t, stall, 4*time.Second, lifetime...)
+	return cfg
+}
+
+func testGatewayCertificate(t *testing.T, stall bool, timeout time.Duration, lifetime ...uint32) (Config, []byte) {
+	t.Helper()
 	key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	template := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "vpn.test"}, DNSNames: []string{"vpn.test"}, NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour), KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}
 	der, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
@@ -48,7 +54,7 @@ func testGateway(t *testing.T, stall bool, lifetime ...uint32) Config {
 			return
 		}
 		defer conn.Close()
-		_ = conn.SetDeadline(time.Now().Add(4 * time.Second))
+		_ = conn.SetDeadline(time.Now().Add(timeout))
 		r := bufio.NewReader(conn)
 		if protocol.ReadSignatureRequest(r) != nil {
 			return
@@ -123,6 +129,11 @@ func testGateway(t *testing.T, stall bool, lifetime ...uint32) Config {
 					continue
 				}
 				if payload, ok := protocol.UnwrapIP(frame); ok && len(payload) >= 20 {
+					// Echo actual UDP payloads back to the original source port.
+					// Swapping the two ports leaves the UDP checksum unchanged.
+					if len(payload) >= 28 && payload[0] == 0x45 && payload[9] == 17 {
+						payload[20], payload[21], payload[22], payload[23] = payload[22], payload[23], payload[20], payload[21]
+					}
 					copy(payload[12:16], serverIP.AsSlice())
 					copy(payload[16:20], ip.AsSlice())
 					var remote [6]byte
@@ -136,7 +147,7 @@ func testGateway(t *testing.T, stall bool, lifetime ...uint32) Config {
 	}()
 	host, port, _ := net.SplitHostPort(listener.Addr().String())
 	n, _ := strconv.Atoi(port)
-	return Config{Server: host, Port: n, Hub: "VPN", Username: "tester", Password: "test-password", TLS: &tls.Config{RootCAs: roots, ServerName: "vpn.test"}}
+	return Config{Server: host, Port: n, Hub: "VPN", Username: "tester", Password: "test-password", TLS: &tls.Config{RootCAs: roots, ServerName: "vpn.test"}}, der
 }
 
 func TestNativePasswordDHCPARPAndL3(t *testing.T) {

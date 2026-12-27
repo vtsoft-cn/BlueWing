@@ -21,6 +21,7 @@ import '../../renderer/appearance/icons.css';
 import '../../renderer/appearance/desktop.css';
 import '../../renderer/appearance/classic.css';
 import './style.css';
+import './enterprise.css';
 
 function App() {
   const theme = useAppearance();
@@ -56,19 +57,21 @@ function App() {
       if (gen === generation.current) { show(next); alert(''); }
     } catch (e) { if (gen === generation.current) fail(e); }
   }
+  const confirming = data?.companies.some(({status:{state}}) =>
+    !['idle','failed','connected'].includes(state));
   useEffect(() => {
     if (!session) return;
     let disposed = false;
     let timer: number;
     const tick = async () => {
       if (!document.hidden) await sync();
-      if (!disposed) timer = window.setTimeout(tick, logs ? 2500 : 5000);
+      if (!disposed) timer = window.setTimeout(tick, confirming ? 850 : logs ? 2500 : 5000);
     };
     const focus = () => { if (!document.hidden) void sync(); };
     void tick();
     document.addEventListener('visibilitychange', focus);
     return () => { disposed = true; clearTimeout(timer); document.removeEventListener('visibilitychange', focus); };
-  }, [session, logs]);
+  }, [session, logs, confirming]);
 
   async function run(command: Command) {
     if (pending.current || !data) throw Error('正在执行其他操作。');
@@ -78,6 +81,7 @@ function App() {
     try {
       const next = await execute(command, data.revision);
       if (gen === generation.current) { show(next); alert(''); }
+      return next;
     } catch (e) {
       if (e instanceof ApiError && e.status === 401) exit(e.message);
       throw e;

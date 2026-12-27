@@ -6,6 +6,8 @@ import { ModePicker, Nodes, modes, type Open } from './Panels';
 import type { Command, Snapshot } from '../contract';
 import type { Theme } from './Appearance';
 import type { Navigate } from './Console';
+import { CompanySummary } from './Enterprise';
+import type { Prompt } from './CompanySheet';
 
 // The browser's wall clock may differ from the remote server's.
 function Elapsed({duration}: {duration: number}) {
@@ -26,16 +28,18 @@ const shortcuts = [
   ['settings', Settings, '服务设置', '管理端口、DNS 与启动'],
 ] as const;
 
-export function Dashboard({data, act, operation, busy, open, navigate, info, theme}: {
+export function Dashboard({data, act, operation, busy, open, navigate, info, theme, prompt, showCompany}: {
   data: Snapshot; act: (cmd: Command) => void; operation?: Command['op']; busy: boolean; open: Open;
   navigate: Navigate; info: (text:string) => void; theme: Theme;
+  prompt:Prompt; showCompany:(id?:string)=>void;
 }) {
   const active = data.nodes.find(n => n.id === data.selected);
   const direct = data.mode === 'direct';
-  const running = !!data.startedAt;
+  const running = !!data.startedAt && !data.vpnOnly;
   const empty = !active && !direct;
   const address = '127.0.0.1:' + data.prefs.port;
-  const status = busy ? (operation === 'stop' ? '正在断开' : operation === 'start' ? '正在连接' : '正在切换')
+  const changing = busy && !operation?.startsWith('vpn.');
+  const status = changing ? (operation === 'stop' ? '正在断开' : operation === 'start' ? '正在连接' : '正在切换')
     : running ? '已连接' : '未连接';
   const traffic = useTraffic(data.startedAt);
   const latest = traffic.history.at(-1)?.stats;
@@ -49,7 +53,7 @@ export function Dashboard({data, act, operation, busy, open, navigate, info, the
         direct={direct} status={status} action={empty ? '导入节点' : running ? '停止代理' : '启动代理'}
         name={direct ? '本机直连' : active?.name || '添加节点'}
         protocol={direct ? 'DIRECT' : active?.type.toUpperCase() ?? '导入节点分享链接'}
-        elapsed={data.startedAt ? <Elapsed duration={data.serverTime - data.startedAt}/> : null}
+        elapsed={running && data.startedAt ? <Elapsed duration={data.serverTime - data.startedAt}/> : null}
         down={latest?.downloadSpeed} up={latest?.uploadSpeed}
         choose={() => open({type:empty ? 'import' : 'outlet'})}
         toggle={() => empty ? open({type:'import'}) : act({op:running ? 'stop' : 'start'})}>
@@ -57,25 +61,19 @@ export function Dashboard({data, act, operation, busy, open, navigate, info, the
           {address}<Copy size={14}/>
         </button>
         {running && <button type="button" disabled={busy} onClick={() => act({op:'restart'})}><RotateCw size={15}/>重启</button>}
+        {data.vpnOnly && <button className="bw-link" onClick={() => showCompany()}>仅企业接入</button>}
         <button type="button" className="bw-link" onClick={() => navigate('routing')}>
           {modes[data.mode]}<ChevronRight size={14}/>
         </button>
       </Gateway>
-      <Nodes data={data} act={act} open={open} busy={busy} more={() => navigate('nodes')}/>
-      <TrafficChart {...traffic} running={running}/>
-      <section className="bw-card panel quick">
-        <div className="bw-line">
-          <h3>流量出口</h3>
-          <button onClick={() => navigate('routing')} className="bw-link">配置规则<ChevronRight size={14}/></button>
+      <CompanySummary companies={data.companies} busy={busy} prompt={prompt} show={showCompany}/>
+      <TrafficChart {...traffic} running={!!data.startedAt}/>
+      <Nodes data={data} act={act} open={open} busy={busy} more={() => navigate('nodes')}>
+        <div className="quick">
+          <ModePicker mode={data.mode} busy={busy} set={mode => act({op:'mode',mode})}/>
+          {data.vpnOnly && <p>公网代理未启动，公司资源以外的流量直连。</p>}
         </div>
-        <ModePicker mode={data.mode} busy={busy} set={mode => act({op:'mode',mode})}/>
-        <p>{{rule:'局域网和国内地址默认直连，其他流量走所选节点。',global:'局域网直连，其他流量走所选节点。',direct:'所有流量都使用服务器本机网络。'}[data.mode]}</p>
-        <dl>
-          <div><dt>自定义规则</dt><dd>{data.rules.length} 条</dd></div>
-          <div><dt>广告拦截</dt><dd>{data.prefs.blockAds ? '已开启' : '已关闭'}</dd></div>
-          <div><dt>自动启动代理</dt><dd>{data.prefs.autoStart ? '已开启' : '已关闭'}</dd></div>
-        </dl>
-      </section>
+      </Nodes>
     </div>
     <div className="bw-quick-actions">
       {shortcuts.map(([target, Icon, label, detail]) =>

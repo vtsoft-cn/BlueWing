@@ -6,14 +6,14 @@ import { useListMotion } from '../../renderer/hooks/motion';
 import { Sheet, Switch } from './Controls';
 import type { Command, Event, Mode, Preferences, PublicNode, Site, Snapshot } from '../contract';
 
-export type Run = (command: Command) => Promise<void>;
+export type Run = (command: Command) => Promise<Snapshot>;
 export type Open = (dialog: DialogState) => void;
 type Edit = { type: 'import' | 'rule' } | { type: 'rename' | 'remove'; node: PublicNode };
 export type DialogState = Edit | { type: 'appearance' } | { type: 'outlet' };
 export const modes = { rule: '规则分流', global: '全局代理', direct: '直连' };
 const actions = { proxy: '代理', direct: '直连', block: '拦截' };
 const when = (date: number) => new Date(date).toLocaleTimeString('zh-CN', { hour12: false });
-export const endpoint = (node: PublicNode) => (node.server.includes(':') ? '[' + node.server + ']' : node.server) + ':' + node.port;
+export const endpoint = (node: Pick<PublicNode,'server'|'port'>) => (node.server.includes(':') ? '[' + node.server + ']' : node.server) + ':' + node.port;
 
 export function ModePicker({ mode, set, busy }: { mode: Mode; set: (value: Mode) => void; busy: boolean }) {
   return <Segment aria-label="路由模式" className="options" value={mode}>
@@ -32,8 +32,8 @@ function NodeSearch({term, filter}: { term:string; filter:(text:string)=>void })
     aria-label="搜索节点" value={term} onChange={e => filter(e.target.value)} /></label>;
 }
 
-export function Nodes({ data, open, act, busy, more }: {
-  data: Snapshot; open: Open; act: (cmd: Command) => void; busy: boolean; more?: () => void;
+export function Nodes({ data, open, act, busy, more, children }: {
+  data: Snapshot; open: Open; act: (cmd: Command) => void; busy: boolean; more?: () => void; children?: React.ReactNode;
 }) {
   const [term, filter] = useState('');
   const matching = search(data.nodes, term);
@@ -60,6 +60,7 @@ export function Nodes({ data, open, act, busy, more }: {
       </div>}
     </div>)}
     </div>
+    {children}
   </section>;
 }
 
@@ -70,9 +71,10 @@ export function Rules({ data, open, act, busy }: {data: Snapshot; open: Open; ac
         <ModePicker mode={data.mode} busy={busy} set={mode => act({op:'mode', mode})}/></div>
       <p>{{
         rule: '局域网优先直连，再按下方规则从上到下匹配。国内域名和 IP 默认直连，其余走代理。',
-        direct: '流量经服务器本机直连。自定义规则已暂停。',
+        direct: '公网流量经服务器本机直连。自定义规则已暂停。',
         global: '除局域网外，流量默认经所选节点转发。自定义规则已暂停。',
       }[data.mode]}{data.prefs.blockAds && ' 已启用内置广告拦截规则。'}</p>
+      {data.companies.length > 0 && <p>企业接入的资源优先走对应 VPN。{data.vpnOnly && '当前仅启用企业接入，启动公网代理后才会应用以上模式。'}</p>}
     </section>
     <section className="bw-card panel">
       <div className="bw-line"><h3>自定义规则 <small>{data.rules.length}</small></h3>
@@ -105,7 +107,7 @@ export function Settings({ data, run, busy }: { data: Snapshot; run: Run; busy: 
     <h3>代理服务</h3>
     <label className="record"><div className="grow"><b>HTTP / SOCKS5 端口</b><p>只在服务器的 127.0.0.1 上监听。</p></div>
       <input type="number" required disabled={busy} min="1024" max="65535" value={value.port || ''} onChange={e => edit({port:Number(e.target.value)})}/></label>
-    <Switch title="自动启动代理" description="下次启动网页管理端时自动运行代理。" checked={value.autoStart}
+    <Switch title="自动启动代理" description="下次启动管理端时自动运行公网代理，企业 VPN 需手动连接。" checked={value.autoStart}
       disabled={busy} change={autoStart => edit({autoStart})}/>
     <Switch title="拦截广告与恶意域名" description="使用 BlueWing 随包提供的域名规则。" checked={value.blockAds}
       disabled={busy} change={blockAds => edit({blockAds})}/>

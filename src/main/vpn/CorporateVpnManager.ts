@@ -98,7 +98,7 @@ export class CorporateVpnManager extends EventEmitter {
   async prepareRuntime(): Promise<VpnRuntime> {
     if (this.disposing) throw new Error('VPN_MANAGER_STOPPING');
     const runtime = this.policy.prepare(this.profiles.list());
-    if (runtime.profiles.length) {
+    if (runtime.profiles.length && !this.publicCore.companyResourcesOnly) {
       const endpoint = await this.privateProxy.start();
       this.policy.setPrivateProxy({ ...endpoint, rulePath: path.join(this.profiles.dir, 'vpn-runtime', 'private-discovery-active.json') }, this.profiles.list());
     }
