@@ -1,55 +1,72 @@
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import { ArrowDownToLine, ArrowRight, Check, ChevronRight, ClipboardList, Globe2, ListFilter,
   Pencil, Plus, RotateCcw, Search, Server, Trash2, X } from 'lucide-react';
+import { Segment } from '../../renderer/components/Segment';
+import { useListMotion } from '../../renderer/hooks/motion';
+import { Sheet, Switch } from './Controls';
 import type { Command, Event, Mode, Preferences, PublicNode, Site, Snapshot } from '../contract';
 
 export type Run = (command: Command) => Promise<void>;
 export type Open = (dialog: DialogState) => void;
-export type DialogState = { type: 'import' | 'rule' } | { type: 'rename' | 'remove'; node: PublicNode };
+type Edit = { type: 'import' | 'rule' } | { type: 'rename' | 'remove'; node: PublicNode };
+export type DialogState = Edit | { type: 'appearance' } | { type: 'outlet' };
 export const modes = { rule: '规则分流', global: '全局代理', direct: '直连' };
 const actions = { proxy: '代理', direct: '直连', block: '拦截' };
 const when = (date: number) => new Date(date).toLocaleTimeString('zh-CN', { hour12: false });
 export const endpoint = (node: PublicNode) => (node.server.includes(':') ? '[' + node.server + ']' : node.server) + ':' + node.port;
 
 export function ModePicker({ mode, set, busy }: { mode: Mode; set: (value: Mode) => void; busy: boolean }) {
-  return <div role="group" aria-label="路由模式" className="segments" data-selected={mode}>
+  return <Segment aria-label="路由模式" className="options" value={mode}>
     {(Object.keys(modes) as Mode[]).map(value =>
       <button key={value} disabled={busy} aria-pressed={mode === value} onClick={() => { if (mode !== value) set(value); }}>{modes[value]}</button>)}
-  </div>;
+  </Segment>;
+}
+
+function search(nodes: PublicNode[], term: string) {
+  const query = term.toLowerCase().trim();
+  return nodes.filter(node => [node.name, node.server, node.type].some(field => field.toLowerCase().includes(query)));
+}
+
+function NodeSearch({term, filter}: { term:string; filter:(text:string)=>void }) {
+  return <label className="field"><Search size={17}/><input type="search" placeholder="搜索名称、服务器或协议"
+    aria-label="搜索节点" value={term} onChange={e => filter(e.target.value)} /></label>;
 }
 
 export function Nodes({ data, open, act, busy, more }: {
   data: Snapshot; open: Open; act: (cmd: Command) => void; busy: boolean; more?: () => void;
 }) {
   const [term, filter] = useState('');
-  const matching = data.nodes.filter(node => (node.name + ' ' + node.server + ' ' + node.type).toLowerCase().includes(term.toLowerCase().trim()));
-  const nodes = more ? matching.sort((a,b) => Number(b.id === data.selected) - Number(a.id === data.selected)).slice(0,4) : matching;
-  return <section className="panel">
-    <div className="row"><h2>代理节点 <small>{data.nodes.length}</small></h2>
-      {more ? <button className="link" onClick={more}>管理节点<ChevronRight /></button> :
-        <button className="primary" onClick={() => open({ type: 'import' })}><Plus />导入节点</button>}</div>
-    {!more && data.nodes.length > 0 && <label className="field"><Search /><input type="search" placeholder="搜索名称、服务器或协议"
-      aria-label="搜索节点" value={term} onChange={e => filter(e.target.value)} /></label>}
+  const matching = search(data.nodes, term);
+  const nodes = more ? matching.sort((a,b) => Number(b.id === data.selected) - Number(a.id === data.selected)).slice(0,3) : matching;
+  const rows = useListMotion<HTMLDivElement>(nodes.map(node => node.id).join(','));
+  return <section className="bw-card panel node-panel">
+    <div className="bw-line"><h3>代理节点 <small>{data.nodes.length}</small></h3>
+      {more ? <button className="bw-link" onClick={more}>管理节点<ChevronRight size={14}/></button> :
+        <button className="bw-primary" onClick={() => open({ type: 'import' })}><Plus size={16}/>导入节点</button>}</div>
+    {!more && data.nodes.length > 0 && <NodeSearch term={term} filter={filter}/>}
+    {data.mode === 'direct' && !more && <p>目前为直连模式。切换到规则分流或全局代理后，将使用已选节点。</p>}
     {!nodes.length && <div className="empty"><Server /><strong>{data.nodes.length ? '没有匹配的节点' : '还没有代理节点'}</strong>
-      {data.nodes.length ? <button className="link" onClick={() => filter('')}>清除搜索</button> :
-        <button className="link" onClick={() => open({ type: 'import' })}><ArrowDownToLine />粘贴分享链接导入</button>}</div>}
+      {data.nodes.length ? <button className="bw-link" onClick={() => filter('')}>清除搜索</button> :
+        <button className="bw-link" onClick={() => open({ type: 'import' })}><ArrowDownToLine size={16}/>粘贴分享链接导入</button>}</div>}
+    <div className="node-list" ref={rows}>
     {nodes.map(n => <div className="record" key={n.id}>
-      <span className="glyph"><Server /></span>
-      <div className="grow"><b>{n.name}</b><p>{n.type.toUpperCase()} · {endpoint(n)}</p></div>
-      {n.id === data.selected ? <span className="chosen"><Check />已选</span> :
-        <button className="light" disabled={busy} onClick={() => act({ op:'select', id:n.id })}>选择</button>}
+      <span className="bw-tool-tile"><Server size={18}/></span>
+      <div className="grow"><b title={n.name}>{n.name}</b><p title={endpoint(n)}>{n.type.toUpperCase()} · {endpoint(n)}</p></div>
+      {n.id === data.selected ? <span className="chosen"><Check size={14}/>已选</span> :
+        <button className="bw-primary choose" disabled={busy} onClick={() => act({ op:'select', id:n.id })}>选择</button>}
       {!more && <div className="tools">
         <button className="icon" aria-label={'重命名 ' + n.name} onClick={() => open({type:'rename',node:n})}><Pencil /></button>
         <button className="icon delete" aria-label={'删除 ' + n.name} onClick={() => open({type:'remove',node:n})}><Trash2 /></button>
       </div>}
     </div>)}
+    </div>
   </section>;
 }
 
 export function Rules({ data, open, act, busy }: {data: Snapshot; open: Open; act: (cmd: Command) => void; busy: boolean}) {
   return <>
-    <section className="panel modes">
-      <div className="row"><h2>路由模式</h2>
+    <section className="bw-card panel modes">
+      <div className="row"><h3>路由模式</h3>
         <ModePicker mode={data.mode} busy={busy} set={mode => act({op:'mode', mode})}/></div>
       <p>{{
         rule: '局域网优先直连，再按下方规则从上到下匹配。国内域名和 IP 默认直连，其余走代理。',
@@ -57,12 +74,12 @@ export function Rules({ data, open, act, busy }: {data: Snapshot; open: Open; ac
         global: '除局域网外，流量默认经所选节点转发。自定义规则已暂停。',
       }[data.mode]}{data.prefs.blockAds && ' 已启用内置广告拦截规则。'}</p>
     </section>
-    <section className="panel">
-      <div className="row"><h2>自定义规则 <small>{data.rules.length}</small></h2>
-        <button className="primary" onClick={() => open({type:'rule'})}><Plus />添加规则</button></div>
+    <section className="bw-card panel">
+      <div className="bw-line"><h3>自定义规则 <small>{data.rules.length}</small></h3>
+        <button className="bw-primary" onClick={() => open({type:'rule'})}><Plus size={16}/>添加规则</button></div>
       {!data.rules.length && <div className="empty"><ListFilter /><strong>尚未添加规则</strong><p>可单独指定某个域名或网段的出口。</p></div>}
       {data.rules.map(rule => <div key={rule.id} className="record">
-        <Globe2 /><b className="grow">{rule.pattern}</b><span data-action={rule.action}>{actions[rule.action]}</span>
+        <span className="bw-tool-tile"><Globe2 size={18}/></span><b className="grow">{rule.pattern}</b><span data-action={rule.action}>{actions[rule.action]}</span>
         <button className="icon delete" aria-label={'删除规则 ' + rule.pattern} disabled={busy}
           onClick={() => act({op:'deleteRule',id:rule.id})}><Trash2 /></button>
       </div>)}
@@ -80,27 +97,27 @@ export function Settings({ data, run, busy }: { data: Snapshot; run: Run; busy: 
     change({ ...value, ...fields });
     report('');
   };
-  return <form className="panel settings" onSubmit={async e => {
+  return <form className="bw-card panel settings" onSubmit={async e => {
     e.preventDefault();
     if (baseline !== JSON.stringify(data.prefs)) return report('设置已在其他页面更改，请点还原并重新编辑。');
     try { await run({op:'save',prefs:value}); change(undefined); } catch (e) { report((e as Error).message); }
   }}>
-    <h2>代理服务</h2>
+    <h3>代理服务</h3>
     <label className="record"><div className="grow"><b>HTTP / SOCKS5 端口</b><p>只在服务器的 127.0.0.1 上监听。</p></div>
-      <input type="number" required min="1024" max="65535" value={value.port || ''} onChange={e => edit({port:Number(e.target.value)})}/></label>
-    <label className="record"><div className="grow"><b>自动启动代理</b><p>下次启动网页管理端时自动运行代理。</p></div>
-      <input type="checkbox" role="switch" checked={value.autoStart} onChange={e => edit({autoStart:e.target.checked})}/></label>
-    <label className="record"><div className="grow"><b>拦截广告与恶意域名</b><p>使用 BlueWing 随包提供的域名规则。</p></div>
-      <input type="checkbox" role="switch" checked={value.blockAds} onChange={e => edit({blockAds:e.target.checked})}/></label>
+      <input type="number" required disabled={busy} min="1024" max="65535" value={value.port || ''} onChange={e => edit({port:Number(e.target.value)})}/></label>
+    <Switch title="自动启动代理" description="下次启动网页管理端时自动运行代理。" checked={value.autoStart}
+      disabled={busy} change={autoStart => edit({autoStart})}/>
+    <Switch title="拦截广告与恶意域名" description="使用 BlueWing 随包提供的域名规则。" checked={value.blockAds}
+      disabled={busy} change={blockAds => edit({blockAds})}/>
     <div className="dns">
-      <label>直连 DNS<input type="text" required maxLength={300} value={value.directDns} onChange={e => edit({directDns:e.target.value})}/></label>
-      <label>代理 DNS<input type="text" required maxLength={300} value={value.remoteDns} onChange={e => edit({remoteDns:e.target.value})}/></label>
+      <label>直连 DNS<input type="text" required disabled={busy} maxLength={300} value={value.directDns} onChange={e => edit({directDns:e.target.value})}/></label>
+      <label>代理 DNS<input type="text" required disabled={busy} maxLength={300} value={value.remoteDns} onChange={e => edit({remoteDns:e.target.value})}/></label>
     </div>
     <p>端口、规则或 DNS 变化时，正在运行的代理会短暂重启。管理入口和密码只能从服务器终端调整。</p>
     {error && <p role="alert">{error}</p>}
     <div className="buttons">
-      <button type="button" disabled={!pending || busy} onClick={() => {change(undefined); report('');}}><RotateCcw />还原</button>
-      <button disabled={!pending || busy} className="primary">保存设置</button>
+      <button type="button" className="bw-button" disabled={!pending || busy} onClick={() => {change(undefined); report('');}}><RotateCcw size={16}/>还原</button>
+      <button disabled={!pending || busy} className="bw-primary">保存设置</button>
     </div>
   </form>;
 }
@@ -108,10 +125,12 @@ export function Settings({ data, run, busy }: { data: Snapshot; run: Run; busy: 
 export function Logs({ events }: {events: Event[]}) {
   const [filter, setFilter] = useState(false);
   const items = filter ? events.filter(e => e.level !== 'info') : events;
-  return <section className="panel logs">
-    <div className="row"><h2>最近 250 条事件</h2>
-      <button className={'light ' + (filter ? 'on' : '')} aria-pressed={filter} onClick={() => setFilter(!filter)}>
-        <ListFilter />仅异常</button></div>
+  return <section className="bw-card panel logs">
+    <div className="bw-line"><h3>最近 250 条事件</h3>
+      <Segment value={filter} aria-label="日志筛选">
+        <button aria-pressed={!filter} onClick={() => setFilter(false)}>全部</button>
+        <button aria-pressed={filter} onClick={() => setFilter(true)}>仅异常</button>
+      </Segment></div>
     {!items.length && <div className="empty"><ClipboardList />{filter ? '暂无异常' : '暂无记录'}</div>}
     {items.map((e,i) => <div className="event" key={e.at + '-' + i}>
       <time>{when(e.at)}</time><span data-level={e.level}>{{info:'信息',warn:'警告',error:'错误'}[e.level]}</span>
@@ -119,11 +138,44 @@ export function Logs({ events }: {events: Event[]}) {
   </section>;
 }
 
-export function Editor({ dialog, close, run, busy }: { dialog: DialogState; close: () => void; run: Run; busy: boolean }) {
-  const ref = useRef<HTMLDialogElement>(null);
+type EditorProps = {dialog: Edit | {type:'outlet'}; data: Snapshot; close: () => void; run: Run; busy: boolean};
+
+export function Editor({dialog, data, close, run, busy}: EditorProps) {
+  return <Sheet close={close} busy={busy}>
+    {dismiss => dialog.type === 'outlet' ? <Outlet data={data} run={run} busy={busy} close={dismiss}/> :
+      <EditForm dialog={dialog} run={run} busy={busy} close={dismiss}/>}
+  </Sheet>;
+}
+
+function Outlet({data, run, close, busy}: Omit<EditorProps, 'dialog'>) {
+  const [term, filter] = useState('');
   const [error, report] = useState('');
-  useEffect(() => { ref.current?.showModal(); }, []);
-  return <dialog ref={ref} aria-labelledby="dialog-title" onCancel={e => { e.preventDefault(); if (!busy) close(); }}>
+  const nodes = search(data.nodes, term);
+  async function choose(command: Command) {
+    try { await run(command); close(); } catch (e) { report((e as Error).message); }
+  }
+  return <>
+    <div className="row"><h2 id="dialog-title">选择网络出口</h2>
+      <button className="icon" aria-label="关闭" disabled={busy} onClick={close}><X/></button></div>
+    {data.nodes.length > 5 && <NodeSearch term={term} filter={filter}/>}
+    <ModePicker mode={data.mode} busy={busy} set={mode => void choose({op:'mode',mode})}/>
+    {data.mode === 'direct' && <p>当前使用服务器本机网络。要使用已选节点，请切换至规则分流或全局代理。</p>}
+    {error && <p role="alert">{error}</p>}
+    <div className="bw-outlet-list">
+      {nodes.map(n => <button key={n.id} type="button" disabled={busy} aria-pressed={n.id === data.selected}
+        onClick={() => n.id === data.selected ? close() : void choose({op:'select',id:n.id})}>
+        <span className="bw-tool-tile"><Server size={18}/></span>
+        <span><strong>{n.name}</strong><small>{n.type.toUpperCase()} · {endpoint(n)}</small></span>
+        {n.id === data.selected && <Check size={18}/>}
+      </button>)}
+      {!nodes.length && <p>{term ? '没有匹配的节点' : '可在节点页导入节点分享链接。'}</p>}
+    </div>
+  </>;
+}
+
+function EditForm({dialog, close, run, busy}: Omit<EditorProps,'data'> & {dialog: Edit}) {
+  const [error, report] = useState('');
+  return <>
     <div className="row"><h2 id="dialog-title">{{import:'导入节点',rename:'重命名节点',remove:'删除节点',rule:'添加规则'}[dialog.type]}</h2>
       <button className="icon" aria-label="关闭" disabled={busy} onClick={close}><X /></button></div>
     <form onSubmit={async e => {
@@ -150,9 +202,9 @@ export function Editor({ dialog, close, run, busy }: { dialog: DialogState; clos
         <label>匹配后<select name="action">{Object.entries(actions).map(([k,v]) => <option key={k} value={k}>{v}</option>)}</select></label>
         <p>保存后置于自定义规则首位，相同地址的旧规则会被替换。</p></>}
       {error && <p role="alert">{error}</p>}
-      <div className="buttons"><button type="button" disabled={busy} onClick={close}>取消</button>
-        <button className={dialog.type === 'remove' ? 'danger' : 'primary'} disabled={busy}>
-          {{import:'确认导入',rename:'保存名称',remove:'删除',rule:'保存规则'}[dialog.type]}<ArrowRight /></button></div>
+      <div className="buttons"><button type="button" className="bw-button" disabled={busy} onClick={close}>取消</button>
+        <button className={dialog.type === 'remove' ? 'bw-primary danger' : 'bw-primary'} disabled={busy}>
+          {{import:'确认导入',rename:'保存名称',remove:'删除',rule:'保存规则'}[dialog.type]}<ArrowRight size={16}/></button></div>
     </form>
-  </dialog>;
+  </>;
 }

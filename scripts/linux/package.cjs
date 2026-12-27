@@ -9,7 +9,7 @@ process.chdir(path.resolve(__dirname, '../..'));
 const { arch } = process;
 assert(process.platform === 'linux' && ['x64','arm64'].includes(arch));
 const debArch = arch === 'x64' ? 'amd64' : 'arm64';
-const version = '1.2.0-alpha.1';
+const version = '1.2.0-alpha.2';
 const out = path.resolve('release/linux');
 const stage = path.resolve('work/linux-package');
 const app = 'bluewing-connect';
