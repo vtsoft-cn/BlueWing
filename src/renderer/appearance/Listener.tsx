@@ -1,4 +1,3 @@
-import React from 'react';
 import artwork from './desktop-art/listener.png';
 
 type Props = { active: boolean; miniature?: boolean };

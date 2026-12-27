@@ -1,3 +1,5 @@
+import { formatBytes, formatSpeed } from '../overview/format';
+export { formatBytes, formatSpeed } from '../overview/format';
 import { useListMotion } from '../hooks/motion';
 import { Segment } from './Segment';
 import { AppMark, useAppDirectory } from './AppIdentity';
@@ -12,15 +14,6 @@ type Metric = Direction | 'total';
 type Period = 'live' | 'recent' | 'session';
 const periods = { live: '实时速度', recent: '近 1 分钟', session: '本次连接' } as const;
 const metrics = { download: '下行', upload: '上行', total: '合计' } as const;
-
-export function formatBytes(bytes: number) {
-  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
-  const units = ['B', 'KB', 'MB', 'GB', 'TB', 'PB'];
-  const index = Math.min(units.length - 1, Math.floor(Math.log(bytes) / Math.log(1024)));
-  return `${(bytes / 1024 ** index).toFixed(1)} ${units[index]}`;
-}
-
-export const formatSpeed = (value: number) => formatBytes(value) + '/s';
 
 function periodTraffic(app: ApplicationTraffic, period: Period) {
   const [download, upload] = period === 'live' ? [app.downloadSpeed, app.uploadSpeed]

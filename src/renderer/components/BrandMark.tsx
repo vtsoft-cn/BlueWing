@@ -1,4 +1,4 @@
-import React, { useId, useLayoutEffect, useRef } from 'react';
+import { useId, useLayoutEffect, useRef } from 'react';
 import artwork from '../../images/compact.svg?raw';
 import { reduceMotion } from '../hooks/motion';
 

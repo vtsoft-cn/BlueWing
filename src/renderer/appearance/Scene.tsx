@@ -1,4 +1,4 @@
-import React, { memo, useLayoutEffect, useRef } from 'react';
+import { memo, useLayoutEffect, useRef } from 'react';
 import { createMatrix, type CoreState } from './matrix';
 import { createGalleryScene, procedural } from './gallery';
 import { paintGlobe } from './globe';

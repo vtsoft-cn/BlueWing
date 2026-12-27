@@ -6,10 +6,8 @@ import { ModalCloseX, ModalShell } from '../components/ModalShell';
 import { canPairUdp, supportsTcpPrimary } from '../../utils/routingPools';
 import { TransportOverview, useRouteHealth } from './ProtocolRouting';
 import { Portal } from '../components/Portal';
-import { ControlMount } from '../appearance/ControlMount';
-import { ConnectEmblem } from '../appearance/ConnectEmblem';
-import { Scene } from '../appearance/Scene';
-import { getScene, normalizeAppearance } from '../../utils/appearance';
+import { normalizeAppearance } from '../../utils/appearance';
+import { Gateway, formatUptime } from '../overview/Gateway';
 import { TrafficBoard } from '../overview/TrafficBoard';
 import { useVpnSnapshot } from '../vpn/useVpnSnapshot';
 import { AccessCard } from '../overview/AccessCard';
@@ -17,7 +15,7 @@ import type { NavTab } from '../components/Sidebar';
 import type { Appearance } from '../../types/appearance';
 import type { TrafficPoint } from '../overview/history';
 import {
-  Activity, AlertTriangle, History, ChevronDown, ChevronRight, Clock3, Check, Gauge,
+  Activity, AlertTriangle, History, ChevronRight, Check, Gauge,
   GitFork, LayoutGrid, Rss, Server, ShieldCheck, Signal, Search,
 } from 'lucide-react';
 import type { ProxyNode, TrafficStats, SubscriptionView, AppSettings } from '../../types';
@@ -94,29 +92,12 @@ export const Dashboard: React.FC<DashboardProps> = ({
     return () => opener?.focus({ preventScroll: true });
   }, [showNodeSelector]);
 
-  const formatUptime = (sec: number): string => {
-    const h = Math.floor(sec / 3600);
-    const m = Math.floor((sec % 3600) / 60);
-    const s = sec % 60;
-    return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
-  };
-
-  const scene = getScene(appearance.scene, dark);
   const label = coreState === 'starting' ? '正在连接' : coreState === 'stopping' ? '正在断开'
     : switching ? '正在切换' : isConnected ? '已连接' : '未连接';
   const callToAction = isConnecting ? label : isConnected ? (directOnly ? '停止分流' : '断开代理')
     : directOnly ? '启动直连分流' : '连接代理';
-  const animate = appearance.ambient && !appearance.reducedMotion && appearance.intensity>0;
-  const phase = isConnecting ? 'pending' : isConnected ? 'online' : 'offline';
-  const power = (
-    <button type="button" className="bw-power" data-online={phase==='online'} data-state={phase}
-      aria-busy={isConnecting} disabled={isConnecting}
-      onClick={onToggleConnect} title={callToAction} aria-label={callToAction}>
-      <ConnectEmblem value={appearance} dark={dark} phase={phase}/>
-    </button>
-  );
   const latency = !directOnly && (onUdp ? secondary?.ping : activeNode.ping);
-  const activeName = directOnly ? '本机直连' : onUdp ? secondary?.name : activeNode.name;
+  const activeName = directOnly ? '本机直连' : onUdp && secondary ? secondary.name : activeNode.name;
   const subscriptionStatus = subscriptions.some(s => s.status === 'updating') ? '正在更新订阅'
     : subscriptions.some(s => s.review) ? '订阅更新待确认'
     : subscriptions.some(s => s.status === 'error' || s.credentialsUnavailable) ? '订阅需检查'
@@ -132,29 +113,14 @@ export const Dashboard: React.FC<DashboardProps> = ({
         </div>
       </div>
       <div className="bw-home-grid">
-        <section className="bw-card bw-gateway" aria-label="公网出口" data-mode={directOnly ? 'direct' : 'proxy'}>
-          <div className="bw-gateway-main">
-            {appearance.intensity > 0 && <Scene key={scene.id} id={scene.id} active={animate}
-              speed={appearance.details?.speed} signal={{ state: coreState==='stopping' ? 'disconnecting' : isConnecting ? 'connecting' : isConnected ? 'online' : 'offline',
-                daylight: !dark, down:traffic.downloadSpeed, up:traffic.uploadSpeed }} />}
-            <div className="bw-outlet-details">
-              <div className="bw-kind"><ShieldCheck size={17}/>{directOnly ? '直连分流' + (isConnected && !isConnecting ? '已启动' : '') : '公网代理'}
-                {!(directOnly && isConnected && !isConnecting) && <span data-online={isConnected} role="status">{label}</span>}
-              </div>
-              <button className="bw-select-outlet" aria-label="选择网络出口" aria-haspopup="dialog" disabled={isConnecting}
-                title={directOnly ? '本机直连，无需代理节点' : activeName} onClick={() => setShowNodeSelector(true)}>
-                <span key={activeName}>{activeName}</span><ChevronDown size={17}/>
-              </button>
-              <div className="bw-connection-details">
-                <span>{directOnly ? 'DIRECT' : onUdp ? 'Hysteria 2' : activeNode.type.toUpperCase() + (activeNode.reality ? ' · Reality' : activeNode.tls ? ' · TLS' : '')}</span>
-                {latency && latency > 0 ? <span title="上次测得的节点延迟"><Signal size={14}/>{latency} ms</span> : null}
-                <span><Clock3 size={14}/>{isConnected ? formatUptime(traffic.uptime) : '00:00:00'}</span>
-              </div>
-              {!directOnly && secondary && <small>{onUdp ? 'UDP 备用中 · 自动回切' : '双协议 · TCP 优先'}</small>}
-            </div>
-            <ControlMount value={appearance} active={animate}>{power}</ControlMount>
-          </div>
-          <div className="bw-gateway-tools">
+        <Gateway appearance={appearance} dark={dark} running={isConnected} busy={isConnecting}
+          stopping={coreState === 'stopping'} direct={directOnly} status={label} action={callToAction}
+          name={activeName}
+          protocol={directOnly ? 'DIRECT' : onUdp ? 'Hysteria 2' : activeNode.type.toUpperCase() + (activeNode.reality ? ' · Reality' : activeNode.tls ? ' · TLS' : '')}
+          latency={latency && latency > 0 ? <span title="上次测得的节点延迟"><Signal size={14}/>{latency} ms</span> : null}
+          elapsed={formatUptime(traffic.uptime)} down={traffic.downloadSpeed} up={traffic.uploadSpeed}
+          hint={!directOnly && secondary && (onUdp ? 'UDP 备用中 · 自动回切' : '双协议 · TCP 优先')}
+          choose={() => setShowNodeSelector(true)} toggle={onToggleConnect}>
             {proxyAvailable && <button type="button" role="switch" aria-checked={settings.systemProxyEnabled} disabled={isConnecting}
               onClick={() => onUpdateSettings({systemProxyEnabled: !settings.systemProxyEnabled})}>系统代理<i className="bw-switch"/></button>}
             {linux ? <button type="button" className="bw-link" title="复制 HTTP / SOCKS5 代理地址" onClick={async () => {
@@ -167,8 +133,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
             <button type="button" className="bw-link" onClick={() => onNavigate('routing')}>
               {{rule: '规则分流', global: '全局代理', direct: '直连模式'}[settings.routingMode]} <ChevronRight size={14}/>
             </button>
-          </div>
-        </section>
+        </Gateway>
         <AccessCard vpn={vpn} onOpen={onAccess} onAdd={onAddAccess ?? (() => onAccess())}
           traffic={traffic} onPaths={() => onPaths(undefined, true)} />
         {isConnected && !settings.systemProxyEnabled && !settings.tunEnabled && (

@@ -1,4 +1,4 @@
-import React, { memo } from 'react';
+import { memo } from 'react';
 
 // A fixed strip under the entire menu. The navigation lens reveals a little
 // more of the same drawing as it moves. These contours never track the marker.

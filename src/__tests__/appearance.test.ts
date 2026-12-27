@@ -1,6 +1,7 @@
 import { connectionLook, photoOptions } from '../utils/windowPhoto';
 import { ambientTime, createDrive, platterAngle, tonearm, tonearmPose, type LinkState } from '../renderer/appearance/linkMotion';
 import { controlCenter, controlX } from '../renderer/appearance/mounts';
+import { formatSpeed } from '../renderer/overview/format';
 import { firstCopy, viewport } from '../renderer/appearance/scenes/drawing';
 import { Database } from '../main/db/Database';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -12,6 +13,12 @@ import {
   buttonPaint, contrast, createPalette, emblemFor, getScene, hasEarpiece, mix, normalizeAppearance,
   presetIcons, saveScene, scenes, themeVariables,
 } from '../utils/appearance';
+
+test('Traffic rates remain readable for fractional bytes per second between samples', () => {
+  assert.equal(formatSpeed(0), '0 B/s');
+  assert.equal(formatSpeed(0.75), '0.8 B/s');
+  assert.equal(formatSpeed(1024), '1.0 KB/s');
+});
 
 test('Each preset has its own button and valid light and dark artwork settings', () => {
   const unique = new Set<string>();

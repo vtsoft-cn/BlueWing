@@ -36,7 +36,6 @@ function arch(c:Pen,shape:Path2D,scale:number,day:boolean,hero:boolean) {
 
 export const warp:Illustration=(c,t,day,small,signal)=>{
   const idle=signal.state==='offline', charging=signal.state==='connecting';
-  const flow=Math.min(1,Math.log10(1+(signal.down||0)+(signal.up||0))/7);
   const power=signal.drive.position;
   const archPath=new Path2D('M-87 42 Q-100 42 -93 31 L-6 -99 Q0 -108 6 -99 L93 31 Q100 42 87 42 Z');
   backdrop(c,...(day?['#c6d4ff','#f3ebff','#8c8bf6']:['#080728','#261252','#070921']));
