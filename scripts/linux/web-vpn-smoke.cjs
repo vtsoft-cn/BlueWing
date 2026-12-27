@@ -22,16 +22,17 @@ const company = {
 async function gateway(t) {
   const child = spawn(process.env.BLUEWING_WEB_GATEWAY,['-test.run=^TestWebGateway$','-test.timeout=90s'],
     {env:{...process.env,BLUEWING_WEB_FIXTURE:'1'},stdio:['pipe','pipe','inherit']});
-  t.after(async () => {
-    if (child.exitCode !== null) return;
+  async function stop() {
+    if (child.exitCode !== null || child.signalCode) return;
     const done = once(child, 'exit');
     child.stdin.end();
     await done;
-  });
+  }
+  t.after(stop);
   const [header] = await once(createInterface({input:child.stdout}),'line');
   const {pin,port} = JSON.parse(header);
   assert.match(pin,/^[a-f0-9]{64}$/);
-  return {...company,protocol:'softether',loginDomain:'VPN',gateway:{host:'127.0.0.1',port},tls:{pinSha256:pin}};
+  return {stop,profile:{...company,protocol:'softether',loginDomain:'VPN',gateway:{host:'127.0.0.1',port},tls:{pinSha256:pin}}};
 }
 
 async function phase(c, id, wanted) {
@@ -220,7 +221,7 @@ module.exports = ({client,fixture,unused,proxyGet,publicProxy})=>{
       const started=await c.send({op:'start'});
       const ids=[];
       for (const priority of [1,2]){
-        const profile={...await gateway(t),name:'Office '+priority,routingPriority:priority};
+        const profile={...(await gateway(t)).profile,name:'Office '+priority,routingPriority:priority};
         const {companies}=await c.send({op:'vpn.save',profile});
         if (!ids.length) {
           const updated=await c.send({op:'save',prefs:{...prefs,port,autoStart:true}});
@@ -248,13 +249,48 @@ module.exports = ({client,fixture,unused,proxyGet,publicProxy})=>{
       }
       await c.send({op:'stop'});
     });
+  test('Enterprise keeps a failed tunnel guarded until explicitly released',
+    {timeout:40000},async t=>{
+      const c=await client(t);
+      const {prefs}=await c.login();
+      const port=await unused(t);
+      await c.send({op:'save',prefs:{...prefs,port}});
+      const destinations=[];
+      const proxy=await publicProxy(t,host=>destinations.push(host));
+      await c.send({op:'import',links:'http://127.0.0.1:'+proxy+'#Public'});
+      await c.send({op:'mode',mode:'global'});
+      await c.send({op:'start'});
+      const {profile,stop}=await gateway(t);
+      const {companies}=await c.send({op:'vpn.save',profile});
+      const id=companies[0].profile.id;
+      await c.send({op:'vpn.connect',id,password:'test-password'});
+      const connected=await phase(c,id,'connected');
+      await companyEcho(port);
+      const {startedAt}=await c.state();
+      await stop();
+      const failed=await phase(c,id,'failed');
+      assert.equal(failed.status.trafficProtected,true);
+      const companyUrl='http://hr.example.invalid/';
+      // A blocked request may close the socket or produce a local HTTP error.
+      // The public exit must not receive this destination in either case.
+      assert.notEqual(await proxyGet(port,companyUrl).catch(()=>null),'routed');
+      assert.equal(await proxyGet(port,'http://public.example.invalid/'),'routed');
+      assert.deepEqual(destinations,['public.example.invalid:80']);
+      await c.send({op:'vpn.disconnect',id,generation:connected.status.generation},400);
+      const after=await c.send({op:'vpn.disconnect',id,generation:failed.status.generation});
+      assert.equal(after.companies[0].status.trafficProtected,false);
+      assert.equal(after.companies[0].status.state,'idle');
+      assert.equal(await proxyGet(port,companyUrl),'routed');
+      assert.equal(after.startedAt,startedAt);
+      await c.send({op:'stop'});
+    });
   test('Enterprise rejects an untrusted certificate and releases a temporary listener',
     {timeout:33000},async t=>{
       const c=await client(t);
       const {prefs}=await c.login();
       const port=await unused(t);
       await c.send({op:'save',prefs:{...prefs,port}});
-      const profile=await gateway(t);
+      const {profile}=await gateway(t);
       profile.tls.pinSha256='0'.repeat(64);
       const {companies}=await c.send({op:'vpn.save',profile});
       const id=companies[0].profile.id;
@@ -273,7 +309,7 @@ module.exports = ({client,fixture,unused,proxyGet,publicProxy})=>{
       const publicTargets = [];
       const proxy = await publicProxy(t, target => publicTargets.push(target));
       const normal = 'http://public.example.invalid/';
-      const profile = await gateway(t);
+      const {profile} = await gateway(t);
       const {companies} = await c.send({op:'vpn.save',profile});
       const id = companies[0].profile.id;
       const start = await c.send({op:'vpn.connect',id,password:'test-password'});

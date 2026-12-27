@@ -11,12 +11,12 @@ import { endpoint, type Run } from './Panels';
 
 export type CompanyDialog =
   | {action:'create'; protocol:VpnProtocol}
-  | {action:'edit'|'connect'|'disconnect'|'remove'|'verify'|'resources'; item:Company};
+  | {action:'edit'|'connect'|'disconnect'|'release'|'remove'|'verify'|'resources'; item:Company};
 export type Prompt = (dialog: CompanyDialog)=>void;
 type Send = (command: VpnCommand)=>Promise<void>;
 
 const titles = {create:'新增企业接入',edit:'编辑企业接入',connect:'连接企业 VPN',disconnect:'断开企业接入',
-  remove:'删除企业接入',verify:'完成身份验证',resources:'企业资源清单'};
+  remove:'删除企业接入',verify:'完成身份验证',resources:'企业资源清单',release:'恢复普通分流'};
 const initial = (protocol:VpnProtocol):CompanyProfile => ({
   id:'',name:'',protocol,username:'',gateway:{host:'',port:protocol==='softether'?5555:10443},
   loginDomain:protocol==='softether'?'VPN':'',authMethod:'auth/psw',routingPriority:100,targets:[],tls:{},
@@ -220,7 +220,8 @@ function Form({dialog,data,run,busy,close,select}:Props) {
   const live = item && data.companies.find(c=>c.profile.id===item.profile.id);
   const stale = item && (!live || live.status.generation!==item.status.generation ||
     JSON.stringify(live.profile)!==JSON.stringify(item.profile) ||
-    (dialog.action==='verify' && live.status.challenge?.id!==item.status.challenge?.id));
+    (dialog.action==='release' && (live.status.state!=='failed' || !live.status.trafficProtected)) ||
+    (dialog.action==='verify' && (!item.status.challenge || live.status.challenge?.id!==item.status.challenge.id)));
   const send:Send = async command=>{
     if (busy || stale || sending) return;
     setSending(true);
@@ -234,9 +235,11 @@ function Form({dialog,data,run,busy,close,select}:Props) {
     } catch (err) { setSending(false); report((err as Error).message); }
   };
   const p = item?.profile;
+  const cancel = dialog.action==='disconnect' && item?.status.state!=='connected';
+  const confirmLabel = {remove:'确认删除',connect:'连接',release:'确认恢复',disconnect:cancel?'确认取消连接':'确认断开'};
   return <>
     <div className="row">
-      <h2 id="dialog-title">{dialog.action==='disconnect' && item?.status.state!=='connected'?'取消连接':titles[dialog.action]}</h2>
+      <h2 id="dialog-title">{cancel?'取消连接':titles[dialog.action]}</h2>
       <button type="button" className="icon" aria-label="关闭" onClick={close} disabled={busy}><X/></button>
     </div>
     {stale && !sending ? <p role="alert">这条接入的状态已变化，请关闭后重新查看。</p> :
@@ -247,8 +250,8 @@ function Form({dialog,data,run,busy,close,select}:Props) {
             <span className="bw-tool-tile"><ShieldCheck size={20}/></span>
             <div className="grow"><strong>{p.name}</strong><p>{vpnProviders[p.protocol].name} · {p.username} · {endpoint({server:p.gateway.host,port:p.gateway.port})}</p></div>
           </div>
-          {dialog.action==='resources' ? <Resources item={item}/> : dialog.action==='verify' && item.status.challenge ?
-            <Verification challenge={item.status.challenge} now={data.serverTime} send={send} busy={busy} close={close}/> :
+          {dialog.action==='resources' ? <Resources item={item}/> : dialog.action==='verify' ?
+            item.status.challenge && <Verification challenge={item.status.challenge} now={data.serverTime} send={send} busy={busy} close={close}/> :
             <form onSubmit={e=>{
               e.preventDefault();
               if (dialog.action==='connect') {
@@ -256,7 +259,8 @@ function Form({dialog,data,run,busy,close,select}:Props) {
                 if (secret.current) secret.current.value='';
                 void send({op:'vpn.connect',id:p.id,password});
               } else if (dialog.action==='remove') void send({op:'vpn.remove',id:p.id});
-              else if (dialog.action==='disconnect') void send({op:'vpn.disconnect',id:p.id,generation:item.status.generation});
+              else if (dialog.action==='disconnect' || dialog.action==='release')
+                void send({op:'vpn.disconnect',id:p.id,generation:item.status.generation});
             }}>
               {dialog.action==='connect' ? <>
                 {p.authMethod!=='auth/smsCheckCode' && <label>企业 VPN 密码
@@ -269,12 +273,13 @@ function Form({dialog,data,run,busy,close,select}:Props) {
                 </label>}
                 <p>连接建立在 {data.host}，可通过这台 Linux 主机的本地代理端口访问公司资源。请只在可信的专用主机上使用。</p>
                 <p>{!data.startedAt || data.vpnOnly ? '公网代理未开启，其他流量保持直连。':'其他流量继续使用当前公网出口。'}</p>
-              </> : <p>{dialog.action==='remove'?'将删除这条接入和手动添加的公司资源。此操作不可撤销。':
+              </> : dialog.action==='release' ? <p>将解除这条接入的资源保护。访问这些资源的请求可能会直连、走公网代理或其他企业接入。若要继续保护，请返回并重新连接。</p>
+              : <p>{dialog.action==='remove'?'将删除这条接入和手动添加的公司资源。此操作不可撤销。':
                 '只关闭这条企业接入，其他企业连接和公网代理保持不变。'}</p>}
               <div className="buttons">
                 <button type="button" className="bw-button" disabled={busy} onClick={close}>返回</button>
-                <button type="submit" disabled={busy} className={dialog.action==='remove'?'bw-button danger':'bw-primary'}>
-                  {dialog.action==='remove'?'确认删除':dialog.action==='connect'?'连接':item.status.state==='connected'?'确认断开':'确认取消连接'}
+                <button type="submit" disabled={busy} className={dialog.action==='remove'||dialog.action==='release'?'bw-button danger':'bw-primary'}>
+                  {confirmLabel[dialog.action]}
                 </button>
               </div>
             </form>}

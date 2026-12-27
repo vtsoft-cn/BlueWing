@@ -99,7 +99,10 @@ function Details({item, data, busy, prompt, logs, act}:Props & {item:Company}) {
         <span>{pending(item)?<LoaderCircle className="spin"/>:s.state==='failed'?<CircleAlert/>:<ShieldCheck/>}
           <b>{labels[s.state]}</b></span>
         <p>{info}{s.state==='failed' && s.error && <code> {s.error}</code>}</p>
-        {!connected && s.trafficProtected && <p>已保护已知公司资源，避免流量转入公网。</p>}
+        {!connected && s.trafficProtected && <p>已保护已知公司资源，避免流量转入公网。
+          {s.state==='failed' && <button className="bw-link" disabled={busy}
+            onClick={()=>prompt({action:'release',item})}>恢复普通分流</button>}
+        </p>}
       </div>
       {health && connected && <div className="row vpn-health">
         <span>{warning || '线路正常'} · {health.groups-health.failedGroups}/{health.groups} 组可达</span>

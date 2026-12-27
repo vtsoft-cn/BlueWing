@@ -95,7 +95,11 @@ export function Console({ data, busy, run, sync, signOut, error, showLogs, theme
   }, [data.companies,company,dialog,busy]);
   const submit: Run = async cmd => {
     track(cmd.op);
-    try { const next = await run(cmd); info(commandTitles[cmd.op]); return next; }
+    try {
+      const next = await run(cmd);
+      info(cmd.op==='vpn.disconnect' && company?.action==='release' ? '已恢复普通分流' : commandTitles[cmd.op]);
+      return next;
+    }
     finally { track(undefined); }
   };
   const act = (cmd: Command) => void submit(cmd).catch(e => info(e.message, true));
