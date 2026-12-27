@@ -8,7 +8,7 @@ const files = execFileSync('git',['ls-files','--cached','--others','--exclude-st
 const androidInputs = new Set(execFileSync('git', ['ls-files', '-z', '--', 'android'], {cwd:root,encoding:'utf8'})
   .split('\0').filter(name=>/^android\/(?:(?:native|app\/src)\/.+\.(?:go|java|xml|json|png|webp|txt)|app\/build\.gradle|build\.ps1|settings\.gradle|README\.md|signing-certificate\.sha256|\.gitignore)$/.test(name)));
 const allowedRoot = /^(src|native|scripts|build|docs|LICENSES|\.github)\//;
-const allowedFile = /^(README\.md|CHANGELOG\.md|LICENSE|COPYRIGHT\.md|THIRD_PARTY_NOTICES\.md|PRIVACY\.md|SECURITY\.md|package(?:-lock)?\.json|tsconfig[^/]*\.json|vite\.config\.ts|postcss\.config\.[cm]?js|tailwind\.config\.js|\.gitignore)$/;
+const allowedFile = /^(README\.md|CHANGELOG\.md|LICENSE|COPYRIGHT\.md|THIRD_PARTY_NOTICES\.md|PRIVACY\.md|SECURITY\.md|package(?:-lock)?\.json|tsconfig[^/]*\.json|vite(?:\.web)?\.config\.ts|postcss\.config\.[cm]?js|tailwind\.config\.js|\.gitignore|\.gitattributes)$/;
 const excluded = /(^|\/)(\.git|node_modules|\.cache|data|logs|snapshots|\.env[^/]*)(\/|$)|\.(exe|dll|zip|srs|pfx|p12|jks|keystore|dpapi|apk|aar|idsig|key|log|bluewingbackup)$/i;
 const staging = fs.mkdtempSync(path.join(os.tmpdir(),'bluewing-public-source-'));
 try {

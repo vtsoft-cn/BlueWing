@@ -1,4 +1,4 @@
-# BlueWing for Linux 预览版
+# BlueWing for Linux
 
 | 使用场景 | 选择文件 |
 | --- | --- |
@@ -6,14 +6,14 @@
 | Ubuntu 或 Debian 桌面，从应用菜单启动 | `Linux-Desktop-*.deb` |
 | 其他支持 Electron 的 Linux 桌面 | `Linux-Desktop-*.tar.gz` |
 
-运行 `uname -m`，`x86_64` 选 x64，`aarch64` 选 arm64。预览包由[测试分支的 Linux 构建](https://github.com/vtsoft-cn/BlueWing/actions/workflows/linux-preview.yml)生成。下载对应架构的 Artifacts 并解压外层 ZIP。用 `sha256sum -c SHA256SUMS-x64.txt` 核对同一架构的完整文件组。以下命令以 x64 为例。
+运行 `uname -m`，`x86_64` 选 x64，`aarch64` 选 arm64。从[最新版本](https://github.com/vtsoft-cn/BlueWing/releases/latest)下载对应文件和 `SHA256SUMS.txt`。在下载目录运行 `sha256sum --ignore-missing -c SHA256SUMS.txt`，确认所选文件显示 `OK`。以下命令以 v1.2.0 的 x64 包为例。
 
 ## 没有桌面的服务器
 
 使用普通 Linux 用户。包内有 Node.js 运行时、网页、路由核心、企业 VPN 核心和规则，不需要图形环境、Electron 或 npm。需要 glibc、libstdc++、util-linux 提供的 `flock` 和 `setpriv`。自动创建 HTTPS 证书需要 OpenSSL。建议先用 Ubuntu 24.04。
 
 ```sh
-tar -xzf BlueWing-1.2.0-alpha.3-Linux-Web-x64.tar.gz
+tar -xzf BlueWing-1.2.0-Linux-Web-x64.tar.gz
 cd bluewing-web
 ./bluewing-web init
 ```
@@ -154,13 +154,13 @@ systemctl --user status bluewing-web
 ## Linux 桌面
 
 ```sh
-sudo apt install ./BlueWing-1.2.0-alpha.3-Linux-Desktop-x64.deb
+sudo apt install ./BlueWing-1.2.0-Linux-Desktop-x64.deb
 bluewing-connect
 ```
 
 其他桌面可解压便携包，进入 `bluewing-connect` 目录运行 `./bluewing-connect`。以普通用户启动。若系统限制非特权用户命名空间，优先使用 deb 安装版。请保留 Chromium 沙箱。
 
-桌面版沿用原有窗口、主题、节点、订阅、网站和应用分流、企业 VPN 接入、诊断与日志。使用 GNOME 时可接管系统代理并在退出后还原，其他桌面可在应用中手动填写本机 HTTP 或 SOCKS5 地址。存储凭据需要 Secret Service，例如已解锁的 GNOME 密钥环。预览版不提供 Linux TUN 和 Windows 安装器更新。网页端只管理 Linux 本机的代理和企业接入，不会接管桌面系统代理。
+桌面版沿用原有窗口、主题、节点、订阅、网站和应用分流、企业 VPN 接入、诊断与日志。使用 GNOME 时可接管系统代理并在退出后还原，其他桌面可在应用中手动填写本机 HTTP 或 SOCKS5 地址。存储凭据需要 Secret Service，例如已解锁的 GNOME 密钥环。Linux 版暂不提供 TUN，请从发布页下载更新。网页端只管理 Linux 本机的代理和企业接入，不会接管桌面系统代理。
 
 两种版本的配置彼此独立。如果同时运行，请为两者分配不同的代理端口，并避开桌面端用于测速的相邻端口。
 
@@ -179,4 +179,4 @@ GOWORK=off CGO_ENABLED=0 go -C native/vpn test -mod=readonly -c -o "$PWD/work/so
 BLUEWING_WEB_GATEWAY="$PWD/work/softether-test" BLUEWING_WEB_ROOT=work/linux-package/web/bluewing-web npm run test:web
 ```
 
-产物位于 `release/linux/`。原生桌面、GNOME 代理和无桌面测试依赖见 Linux 预览工作流。
+产物位于 `release/linux/`。原生桌面、GNOME 代理和无桌面测试依赖见 [Linux 构建工作流](../.github/workflows/linux-preview.yml)。

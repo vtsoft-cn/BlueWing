@@ -7,12 +7,12 @@
 <p align="center">
   <b>一个客户端，统一管理深信服 EasyConnect、aTrust、SoftEther 和代理订阅。</b><br>
   Windows 上可以同时连接公司和客户的 VPN，访问公网时照常直连或走代理。<br>
-  <sub>Open-source VPN client for Windows and Android. Manage corporate VPNs and proxy subscriptions in one app.</sub>
+  <sub>Open-source VPN client for Windows, Android and Linux. Manage corporate VPNs and proxy subscriptions in one app.</sub>
 </p>
 
 <p align="center">
-  <a href="https://github.com/vtsoft-cn/BlueWing/releases/latest"><b>下载 Windows 安装包和 Android APK</b></a>
-  · <a href="docs/linux.md">Linux 桌面版与网页管理端（预览）</a>
+  <a href="https://github.com/vtsoft-cn/BlueWing/releases/latest"><b>下载 Windows、Android 和 Linux 安装包</b></a>
+  · <a href="docs/linux.md">Linux 桌面版与网页管理端</a>
   · <a href="#开始使用">快速开始</a>
   · <a href="docs/README.md">使用文档</a>
   · <a href="CHANGELOG.md">更新日志</a>
@@ -49,7 +49,7 @@
 
 ## 平台与功能
 
-当前开发分支支持[分流预览与撤销、换机检查、按应用排查、按用途选线和换网恢复](docs/guide/connections.md#公网分流和选线)。Linux 桌面和无桌面服务器的使用方式见 [Linux 预览版说明](docs/linux.md)。已发布版本的功能以对应版本说明为准。
+可在设备间[扫码同步节点、订阅和主备配对](docs/guide/backup.md#扫码同步)，也可[预览与撤销分流改动、按应用排查、按用途选线和检查换网恢复](docs/guide/connections.md#公网分流和选线)。下表对比 Windows 与 Android，Linux 桌面和无桌面服务器的功能见 [Linux 使用指南](docs/linux.md)。
 
 | 功能 | Windows x64 | Android 8.0+ |
 | --- | --- | --- |
@@ -85,7 +85,9 @@
 | 设备 | 下载文件 | 安装后 |
 | --- | --- | --- |
 | Windows x64 | `BlueWing-版本-Setup.exe` | 从「VPN 接入」添加公司网络，或从「订阅」导入代理节点 |
-| Android 8.0 及以上 | `BlueWing-版本-Android.apk` | 在「企业」添加公司 VPN，在「节点 → 订阅管理」添加订阅。支持 ARM64 和 x86_64 |
+| Android 8.0 及以上 | `BlueWing-版本-Android.apk` | 手机和平板共用，支持 ARM64 和 x86_64。在「企业」添加公司 VPN，在「节点 → 订阅管理」添加订阅 |
+| Linux 桌面 | `BlueWing-版本-Linux-Desktop-架构.deb` 或 `.tar.gz` | Ubuntu 和 Debian 优先选 `.deb`，按处理器选择 x64 或 arm64 |
+| Linux 无桌面服务器 | `BlueWing-版本-Linux-Web-架构.tar.gz` | [在本机生成管理密码](docs/linux.md)，通过浏览器管理服务器上的代理和企业接入 |
 
 **更新应用**　发现新版本时，Windows 左下角会出现下载图标，Android 的「设置」会亮起提示点。在「设置 → 关于」查看更新内容，选择下载和安装时间。
 
@@ -151,7 +153,7 @@ npx electron dist/main/index.js
 
 修改 Go 代码时，使用 Go 1.26.12，按需运行 `npm run build:routing-core` 或 `npm run build:vpn-core` 重建对应内核。更多测试命令见[开发指南](docs/development/README.md)。
 
-本地打包不会上传文件。推送新版本标签后，GitHub Actions 会构建 Windows 安装包、签署 Android APK，完成校验后统一发布。详见[发版指南](docs/publishing/README.md)。
+本地打包不会上传文件。推送新版本标签后，GitHub Actions 会构建 Windows 安装包、签署 Android APK 并打包两种架构的 Linux 桌面版与网页管理端，完成校验后统一发布。详见[发版指南](docs/publishing/README.md)。
 
 ## 项目结构
 

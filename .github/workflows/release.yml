@@ -1,4 +1,4 @@
-name: Release Windows and Android
+name: Release Windows, Android and Linux
 run-name: Release BlueWing ${{ github.ref_name }}
 
 on:
@@ -11,11 +11,19 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  linux:
+    if: github.event.created && !github.event.deleted && !github.event.forced
+    permissions:
+      actions: read
+      contents: read
+    uses: ./.github/workflows/linux-preview.yml
   windows:
+    needs: linux
     if: github.event.created && !github.event.deleted && !github.event.forced
     runs-on: windows-latest
     timeout-minutes: 90
     permissions:
+      actions: read
       contents: write
       id-token: write
       attestations: write
@@ -33,6 +41,7 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           npm version $version --no-git-tag-version --allow-same-version --ignore-scripts
       - uses: ./.github/actions/verify-windows
+      - uses: ./.github/actions/collect-linux
       - name: Verify upstream packages and rebuild both cores offline
         run: npm run release:materials
       - name: Verify release inputs and report outstanding evidence
@@ -64,7 +73,7 @@ jobs:
       - name: Enforce public distribution check when ready
         if: steps.checks.outputs.ready == 'true'
         run: npm run release:check -- --public
-      # No Actions artifact upload. A pending installer belongs only in the draft.
+      # Windows and Android installers only go to the checked release draft.
       - name: Upload to a draft, then publish only if approved
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:

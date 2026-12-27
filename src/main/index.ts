@@ -1876,7 +1876,7 @@ ipcMain.handle('settings:save', (_, s: Partial<AppSettings>, choice?: ApplyChoic
 });
 async function saveSettings(s: Partial<AppSettings>) {
   if (linux && (s.tunEnabled || s.startOnBoot || s.closeToTray || s.startMinimized))
-    throw new Error('Linux 预览版暂不支持这项系统设置');
+    throw new Error('Linux 暂不支持这项系统设置');
   if (linux && s.systemProxyEnabled && !systemProxyAvailable())
     throw new Error('当前桌面不支持自动设置代理，请使用首页显示的本机代理地址');
   const db = Database.getInstance();

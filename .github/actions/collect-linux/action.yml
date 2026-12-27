@@ -1,0 +1,13 @@
+name: Collect tested Linux packages
+description: Verify both Linux architectures from this workflow run before distribution.
+runs:
+  using: composite
+  steps:
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        pattern: BlueWing-Linux-*
+        path: release-linux
+        merge-multiple: true
+    - name: Verify Linux package names, versions and checksums
+      shell: bash
+      run: node scripts/github-release.cjs verify-linux

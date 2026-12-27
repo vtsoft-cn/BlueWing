@@ -28,12 +28,42 @@ function sourceFiles(version) {
   };
 }
 
-function filesFor(version) {
+const linuxArchs = ['x64', 'arm64'];
+function linuxNames(version, arch) {
+  const base = 'BlueWing-' + version + '-Linux-';
+  return [base+'Web-'+arch+'.tar.gz', base+'Desktop-'+arch+'.tar.gz', base+'Desktop-'+arch+'.deb'];
+}
+
+// The Linux matrix writes one manifest per architecture. Do not trust
+// filenames in the download or use them as paths to the release directory.
+function verifyLinux(version, dir='release-linux') {
+  versionFromTag('v' + version);
+  const expected = [];
+  for (const arch of linuxArchs) {
+    const files = linuxNames(version,arch);
+    const manifest = 'SHA256SUMS-' + arch + '.txt';
+    for (const name of [...files,manifest]) {
+      const info=fs.lstatSync(path.join(dir,name));
+      assert.ok(info.isFile() && info.size>0,'Invalid Linux release input: '+name);
+      expected.push(name);
+    }
+    assert.equal(fs.readFileSync(path.join(dir,manifest),'utf8'),checksums(dir,files),
+      'Linux package digest mismatch: '+arch);
+  }
+  assert.deepEqual(fs.readdirSync(dir).sort(),expected.sort(),'Unexpected Linux release files');
+}
+
+function binaryFiles(version) {
   return {
     [`BlueWing-${version}-Setup.exe`]: 'release-ci/BlueWingConnect-Setup.exe',
     [`BlueWing-${version}-Android.apk`]: 'release-ci/BlueWing-Android.apk',
-    ...sourceFiles(version),
+    ...Object.fromEntries(linuxArchs.flatMap(arch=>linuxNames(version,arch))
+      .map(name=>[name,'release-linux/'+name])),
   };
+}
+
+function filesFor(version) {
+  return {...binaryFiles(version),...sourceFiles(version)};
 }
 
 function checksums(dir, names) {
@@ -44,6 +74,7 @@ function prepare(tag, sha) {
   const version = versionFromTag(tag);
   assert.match(sha, /^[a-f0-9]{40}$/);
   assert.equal(require('../package.json').version, version);
+  verifyLinux(version);
   fs.mkdirSync('release-assets');
   const files = filesFor(version);
   for (const [name, from] of Object.entries(files)) {
@@ -55,16 +86,17 @@ function prepare(tag, sha) {
 }
 
 // Keep the exact subjects covered by the attestation, including their original names.
-// Publish both installers, combined sources and an outer checksum list.
+// Publish the installers and archives, combined sources and an outer checksum list.
 function compactAssets(tag, dir, out, installer) {
   const version = versionFromTag(tag);
   installer ??= `BlueWing-${version}-Setup.exe`;
   assert.match(installer, /^[A-Za-z0-9][A-Za-z0-9_.-]*-Setup\.exe$/);
-  const android = `BlueWing-${version}-Android.apk`;
+  const binaries = Object.keys(binaryFiles(version));
+  binaries[0] = installer;
   const sources = Object.keys(sourceFiles(version));
   const manifest = 'SHA256SUMS.txt';
   const proof = 'provenance.jsonl';
-  assert.equal(fs.readFileSync(path.join(dir, manifest), 'utf8'), checksums(dir, [installer, android, ...sources]),
+  assert.equal(fs.readFileSync(path.join(dir, manifest), 'utf8'), checksums(dir, [...binaries, ...sources]),
     'Attested release files changed');
   assert.ok(fs.statSync(path.join(dir, proof)).size > 0, 'Missing GitHub build provenance');
   fs.mkdirSync(out);
@@ -74,8 +106,8 @@ function compactAssets(tag, dir, out, installer) {
   execFileSync('tar.exe', ['-a', '-cf', zip, '-C', dir, ...members], {windowsHide: true});
   const entries = execFileSync('tar.exe', ['-tf', zip], {windowsHide: true, encoding: 'utf8'});
   assert.deepEqual(entries.trim().split(/\r?\n/).sort(), members.sort(), 'Incomplete source archive');
-  for (const file of [installer, android]) fs.copyFileSync(path.join(dir, file), path.join(out, file));
-  const downloads = [installer, android, archive];
+  for (const file of binaries) fs.copyFileSync(path.join(dir, file), path.join(out, file));
+  const downloads = [...binaries, archive];
   fs.writeFileSync(path.join(out, manifest), checksums(out, downloads));
   return [...downloads, manifest];
 }
@@ -202,8 +234,13 @@ async function upload({ github, context, core }) {
 if (require.main === module) {
   const tag = process.env.GITHUB_REF_NAME;
   if (process.argv[2] === 'version') console.log(versionFromTag(tag));
+  else if (process.argv[2] === 'verify-linux') {
+    const version = process.env.GITHUB_REF_TYPE === 'tag' ? versionFromTag(tag) : require('../package.json').version;
+    verifyLinux(version);
+    console.log('Verified Linux x64 and arm64 packages for '+version);
+  }
   else if (process.argv[2] === 'prepare') prepare(tag, process.env.GITHUB_SHA);
-  else throw new Error('Use version or prepare');
+  else throw new Error('Use version, verify-linux or prepare');
 }
 
-module.exports = { versionFromTag, filesFor, compactAssets, releaseBody, versionNotes, notesFromCommits, createRelease, upload };
+module.exports = { versionFromTag, filesFor, verifyLinux, compactAssets, releaseBody, versionNotes, notesFromCommits, createRelease, upload };

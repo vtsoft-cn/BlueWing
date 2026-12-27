@@ -9,7 +9,8 @@ process.chdir(path.resolve(__dirname, '../..'));
 const { arch } = process;
 assert(process.platform === 'linux' && ['x64','arm64'].includes(arch));
 const debArch = arch === 'x64' ? 'amd64' : 'arm64';
-const version = '1.2.0-alpha.3';
+const version = require('../../package.json').version;
+require('../github-release.cjs').versionFromTag('v' + version);
 const out = path.resolve('release/linux');
 const stage = path.resolve('work/linux-package');
 const app = 'bluewing-connect';
@@ -118,7 +119,7 @@ file(path.join(desktop,'DEBIAN/control'),[
   'Priority: optional', 'Maintainer: BlueWing <noreply@github.com>',
   'Depends: libc6 (>= 2.31), libgtk-3-0 | libgtk-3-0t64, libnss3, libxss1, libxtst6, libasound2 | libasound2t64, libgbm1, libnotify4, libdrm2, libsecret-1-0, libxkbcommon0, libxrandr2, libatk-bridge2.0-0 | libatk-bridge2.0-0t64, libxcomposite1, libxdamage1, libxfixes3, libcups2 | libcups2t64, libx11-6, libxcb1, libxext6, libdbus-1-3, ca-certificates, curl, util-linux',
   'Recommends: gnome-keyring, python3-gi, gsettings-desktop-schemas, fonts-noto-cjk',
-  'Homepage: https://github.com/vtsoft-cn/BlueWing','Description: BlueWing Connect Linux desktop preview',
+  'Homepage: https://github.com/vtsoft-cn/BlueWing','Description: BlueWing Connect Linux desktop',
   ' Manage proxy nodes, split routing and corporate network access.','',
 ].join('\n'));
 // Only the distro-installed, root-owned sandbox has setuid. Never disable Chromium's sandbox.

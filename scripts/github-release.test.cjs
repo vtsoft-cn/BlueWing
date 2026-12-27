@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { createHash } = require('node:crypto');
-const { createRelease, filesFor, versionFromTag, releaseBody, compactAssets, versionNotes, notesFromCommits } = require('./github-release.cjs');
+const { createRelease, filesFor, verifyLinux, versionFromTag, releaseBody, compactAssets, versionNotes, notesFromCommits } = require('./github-release.cjs');
 const { pendingMaterials } = require('./release-materials.cjs');
 const { checkRuntime, verifyWintun } = require('./release-components.cjs');
 const { moduleKey } = require('./release-go-sources.cjs');
@@ -205,6 +205,31 @@ test('conventional changes provide a concise fallback without commit links or bu
   assert.doesNotMatch(release.body, /<!--|待审核|https?:/);
 });
 
+test('Linux downloads require both architectures, correct versions, exact files and digests', () => {
+  const fs = require('node:fs'), path = require('node:path');
+  const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'bluewing-linux-'));
+  try {
+    for (const arch of ['x64','arm64']) {
+      const names = Object.keys(filesFor('1.2.3')).filter(n => n.includes('-Linux-') && n.includes('-' + arch + '.'));
+      assert.equal(names.length, 3);
+      for (const name of names) fs.writeFileSync(path.join(dir,name),name);
+      fs.writeFileSync(path.join(dir, 'SHA256SUMS-' + arch + '.txt'),
+        names.map(name => digest(name).slice(7) + '  ' + name + '\n').join(''));
+    }
+    verifyLinux('1.2.3',dir);
+    assert.throws(() => verifyLinux('1.2.4',dir), /ENOENT/);
+    const extra = path.join(dir,'preview.png');
+    fs.writeFileSync(extra,'preview');
+    assert.throws(() => verifyLinux('1.2.3',dir), /Unexpected Linux/);
+    fs.unlinkSync(extra);
+    const deb = path.join(dir,'BlueWing-1.2.3-Linux-Desktop-arm64.deb');
+    fs.writeFileSync(deb,'changed');
+    assert.throws(() => verifyLinux('1.2.3',dir), /digest mismatch/);
+    fs.unlinkSync(deb);
+    assert.throws(() => verifyLinux('1.2.3',dir), /ENOENT/);
+  } finally { fs.rmSync(dir, {recursive:true, force:true}); }
+});
+
 test('compact downloads preserve every attested file and reject changed inputs', {skip: process.platform !== 'win32'}, () => {
   const fs = require('node:fs'), path = require('node:path'), {execFileSync} = require('node:child_process');
   const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'bluewing-compact-'));
@@ -215,16 +240,22 @@ test('compact downloads preserve every attested file and reject changed inputs',
     fs.writeFileSync(path.join(dir,'SHA256SUMS.txt'), sums(inputs));
     const out = path.join(dir, 'public');
     const files = compactAssets('v1.2.3',dir,out);
-    assert.deepEqual(files, ['BlueWing-1.2.3-Setup.exe','BlueWing-1.2.3-Android.apk','BlueWing-1.2.3-Sources.zip','SHA256SUMS.txt']);
-    const [installer, android, archive, manifest] = files;
-    assert.equal(fs.readFileSync(path.join(out,android), 'utf8'), android);
+    assert.deepEqual(files, [
+      'BlueWing-1.2.3-Setup.exe','BlueWing-1.2.3-Android.apk',
+      'BlueWing-1.2.3-Linux-Web-x64.tar.gz','BlueWing-1.2.3-Linux-Desktop-x64.tar.gz','BlueWing-1.2.3-Linux-Desktop-x64.deb',
+      'BlueWing-1.2.3-Linux-Web-arm64.tar.gz','BlueWing-1.2.3-Linux-Desktop-arm64.tar.gz','BlueWing-1.2.3-Linux-Desktop-arm64.deb',
+      'BlueWing-1.2.3-Sources.zip','SHA256SUMS.txt'
+    ]);
+    const binaries = files.slice(0,-2), android = binaries[1];
+    const [archive, manifest] = files.slice(-2);
+    for (const name of binaries) assert.equal(fs.readFileSync(path.join(out,name), 'utf8'), name);
     const zip = path.join(out, archive);
     assert.equal(fs.readFileSync(path.join(out,manifest), 'utf8'),
-      sums([installer, android]) + digest(fs.readFileSync(zip)).slice(7) + '  ' + archive + '\n');
+      sums(binaries) + digest(fs.readFileSync(zip)).slice(7) + '  ' + archive + '\n');
     const unpacked = path.join(dir, 'unpacked');
     fs.mkdirSync(unpacked);
     execFileSync('tar.exe', ['-xf',zip,'-C',unpacked]);
-    const expected = [...inputs.slice(2), 'SHA256SUMS.txt', 'provenance.jsonl'];
+    const expected = [...inputs.slice(binaries.length), 'SHA256SUMS.txt', 'provenance.jsonl'];
     assert.deepEqual(fs.readdirSync(unpacked).sort(), expected.sort());
     for (const name of expected) assert.deepEqual(fs.readFileSync(path.join(unpacked,name)), fs.readFileSync(path.join(dir,name)));
     fs.unlinkSync(path.join(dir, android));
