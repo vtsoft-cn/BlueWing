@@ -101,6 +101,11 @@ test('HTTPS login, host + origin checks, logout, password rotation and rate limi
   const page = await c.raw('/');
   assert.equal(page.status,200);
   assert.match(page.headers['content-security-policy'], /frame-ancestors 'none'/);
+  assert.equal(page.headers['cache-control'], 'no-store');
+  const asset = page.body.match(/src="(\/assets\/[^"]+\.js)"/)?.[1];
+  assert.ok(asset);
+  assert.match((await c.raw(asset)).headers['cache-control'], /immutable/);
+  assert.equal((await c.raw('/api/traffic')).status,401);
   assert.equal((await c.raw('/api/state')).status,401);
   assert.equal((await c.raw('/api/command',{op:'start'})).status,401);
   assert.equal((await c.raw('/api/login',{password:c.password},{Host:'unrelated.example'})).status,403);
@@ -137,6 +142,21 @@ async function proxyGet(port, target) {
   });
 }
 
+// This optional check runs in Xvfb in the preview workflow. The headless
+// service and its API tests don't require Electron on the target host.
+if (process.env.BLUEWING_TEST_BROWSER) test('Linux web UI on wide and compact screens', {timeout:60000}, async t => {
+  const c = await client(t);
+  await c.login();
+  await c.send({op:'import', links:'http://127.0.0.1:17805#Tokyo\nsocks5://127.0.0.1:17806#Singapore'});
+  const viewer = spawn(process.env.BLUEWING_TEST_BROWSER, [
+    path.join(__dirname,'web-ui-smoke.cjs'), String(c.port)
+  ], { env:{ ...process.env, XDG_CONFIG_HOME:path.join(c.dir,'browser') }, stdio:['pipe','inherit','inherit'] });
+  t.after(() => { if (viewer.exitCode === null) viewer.kill(); });
+  const closed = once(viewer, 'exit');
+  viewer.stdin.on('error', () => {}).end(c.password);
+  assert.equal((await closed)[0], 0);
+});
+
 test('real Linux core, route changes, persistence, collision recovery and stop', {timeout:55000}, async t => {
   const upstream = http.createServer();
   upstream.on('connect', (req,socket) => {
@@ -163,10 +183,29 @@ test('real Linux core, route changes, persistence, collision recovery and stop',
   assert.equal((await c.raw('/api/command',{command:{op:'stop'},revision: initial.revision})).status,409);
   const active = await c.send({op:'start'});
   assert.ok(active.startedAt);
+  assert.ok(active.serverTime >= active.startedAt);
   const local = 'http://127.0.0.1:' + occupied + '/status';
   const target = 'http://fixture.invalid/';
   assert.equal(await proxyGet(port,local),'local');
   assert.equal(await proxyGet(port,target),'routed');
+  const readTraffic = async (suffix = '') => {
+    const result = await c.raw('/api/traffic' + suffix);
+    assert.equal(result.status,200);
+    assert.equal(result.headers['cache-control'], 'no-store');
+    return JSON.parse(result.body);
+  };
+  let traffic = await readTraffic();
+  for (let i=0; i<40 && !traffic.samples.at(-1)?.[2]; i++) {
+    await delay(100);
+    traffic = await readTraffic();
+  }
+  assert.equal(traffic.startedAt, active.startedAt);
+  assert.ok(traffic.samples.length >= 2, 'Missing core samples');
+  assert.ok(traffic.samples.every(sample => sample.length === 3 && sample.every(Number.isSafeInteger)));
+  const [last, up, down] = traffic.samples.at(-1);
+  assert.ok(up > 0 && down >= 11, 'Should include short transfers between polls');
+  assert.ok((await readTraffic('?since=' + last)).samples.every(([time]) => time > last));
+  assert.equal((await c.raw('/api/traffic?since=invalid')).status,404);
   await c.send({op:'remove',id:data.selected},400);
   await c.send({op:'rule',pattern:'*.example.org',action:'proxy'});
   const rules = await c.send({op:'rule',pattern:'fixture.invalid',action:'block'});
@@ -189,5 +228,6 @@ test('real Linux core, route changes, persistence, collision recovery and stop',
   for (let i=0;i<60 && !(await c.state()).startedAt;i++) await delay(100);
   assert.equal(await proxyGet(port,local),'local');
   await c.send({op:'stop'});
+  assert.deepEqual(await readTraffic(),{startedAt:null,samples:[]});
   await assert.rejects(proxyGet(port,local));
 });

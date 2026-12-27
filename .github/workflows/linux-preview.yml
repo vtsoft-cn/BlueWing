@@ -67,6 +67,10 @@ jobs:
           xvfb-run -a -s '-screen 0 1460x960x24 -nolisten tcp' dbus-run-session -- bash -ec '
             eval "$(printf "ephemeral-test" | gnome-keyring-daemon --unlock --components=secrets)"
             node scripts/linux/desktop-smoke.cjs
+            BLUEWING_WEB_ROOT="$RUNNER_TEMP/bluewing-web" \
+              BLUEWING_TEST_BROWSER="$PWD/node_modules/electron/dist/electron" \
+              CHROME_DEVEL_SANDBOX=/opt/bluewing-connect/chrome-sandbox \
+              node --test --test-name-pattern="Linux web UI" scripts/linux/web-smoke.cjs
           '
       - name: Save tested preview files
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

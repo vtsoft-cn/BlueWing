@@ -1,0 +1,115 @@
+// A disposable browser for the local, packaged Linux server. No desktop preload,
+// Node integration, external sites, saved credentials or real proxy profiles.
+const { app, BrowserWindow, nativeTheme } = require('electron');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const { setTimeout: wait } = require('node:timers/promises');
+
+app.disableHardwareAcceleration();
+const port = process.argv.at(-1);
+assert.match(port, /^\d+$/);
+const origin = 'http://127.0.0.1:' + port;
+const folder = process.env.QA_OUTPUT || path.resolve('work/linux-smoke');
+
+async function run() {
+  // Render into Xvfb. A hidden window can return the previous compositor
+  // frame after navigation, even when the DOM has finished its transition.
+  const win = new BrowserWindow({ width:1350, height:854, frame:false,
+    webPreferences:{ sandbox:true, nodeIntegration:false, contextIsolation:true, backgroundThrottling:false } });
+  const web = win.webContents;
+  web.setWindowOpenHandler(() => ({action:'deny'}));
+  web.on('will-navigate', event => event.preventDefault());
+  const evaluate = source => web.executeJavaScript(source);
+  const query = selector => 'document.querySelector(' + JSON.stringify(selector) + ')';
+  const click = selector => evaluate(query(selector) + '.click()');
+  async function until(selector) {
+    for (let i=0; i<120; i++) {
+      if (await evaluate('Boolean(' + query(selector) + ')')) return;
+      await wait(50);
+    }
+    throw Error('Missing ' + selector);
+  }
+  async function capture(name) {
+    await evaluate(`(async()=>{
+      await document.fonts.ready;
+      const frame = () => new Promise(requestAnimationFrame);
+      await frame();
+      await Promise.allSettled(document.getAnimations()
+        .filter(a=>a.playState==='running' && a.effect.getComputedTiming().endTime<900)
+        .map(a=>a.finished));
+      await frame();
+      await frame();
+    })()`);
+    const overflow = await evaluate(`[...document.querySelectorAll('html,main,.web-page,.bw-card,nav,.bw-home-grid,.bw-gateway-tools')]
+      .filter(el=>el.scrollWidth>el.clientWidth+2).map(el=>el.className || el.tagName)`);
+    assert.deepEqual(overflow, []);
+    fs.writeFileSync(path.join(folder,'web-' + name + '.png'), (await web.capturePage()).toPNG());
+  }
+  fs.mkdirSync(folder, { recursive:true });
+  nativeTheme.themeSource = 'light';
+  await win.loadURL(origin);
+  await until('#password');
+  await capture('login');
+  await evaluate('document.querySelector("#password").focus()');
+  let password = '';
+  for await (const chunk of process.stdin) password += chunk;
+  await web.insertText(password);
+  await click('.login .wide');
+  await until('.bw-nav-marker');
+  await until('.bw-gateway [data-headset] .bw-power');
+  await capture('overview');
+
+  // Sample the actual CSS transitions before they finish, including the
+  // independently animated paths of the active menu icon.
+  const motion = await evaluate(`(async()=>{
+    const marker = document.querySelector('.bw-nav-marker');
+    const target = document.querySelector('[data-nav=settings]');
+    const start = marker.getBoundingClientRect().top;
+    target.click();
+    await new Promise(requestAnimationFrame);
+    await new Promise(requestAnimationFrame);
+    return {start, end:target.getBoundingClientRect().top,
+      slides:marker.getAnimations().some(a=>a.transitionProperty==='transform'),
+      glyphs:target.querySelector('svg').getAnimations({subtree:true}).length};
+  })()`);
+  assert.ok(motion.start < motion.end && motion.slides && motion.glyphs, JSON.stringify(motion));
+  await capture('settings');
+  assert.ok(await evaluate(`Math.abs(document.querySelector('.bw-nav-marker').getBoundingClientRect().top -
+    document.querySelector('[data-nav=settings]').getBoundingClientRect().top)<1`));
+  await click('.look-open');
+  await until('dialog[open]');
+  assert.equal(await evaluate("document.querySelectorAll('[data-preset]').length"), 12);
+  assert.equal(await evaluate("document.querySelectorAll('.bw-icon-samples button').length"), 4);
+  await click('dialog [data-preset=matrix]');
+  await until('html[data-scene=matrix]');
+  await click('dialog .row .bw-link');
+  await until('html[data-scene=letter]');
+  await click('dialog .row .icon');
+  await wait(300);
+  await click('[data-nav=dashboard]');
+  nativeTheme.themeSource = 'dark';
+  await until('html.dark');
+  win.setContentSize(390,844);
+  await until('.dock');
+  await capture('phone');
+  const area = selector => evaluate(query(selector) + '.getBoundingClientRect().toJSON()');
+  assert.ok((await area('.bw-gateway')).bottom <= (await area('.bw-traffic')).top);
+  await click('[data-nav=nodes]');
+  await until('main[data-page=nodes]');
+  await capture('nodes');
+  assert.ok(await evaluate("parseFloat(getComputedStyle(document.querySelector('.dock-track'),'::before').left)>50"));
+  await click('[data-nav=dashboard]');
+  win.setContentSize(853,393);
+  await until('.bw-traffic');
+  await capture('landscape');
+  assert.ok((await area('.bw-gateway')).right <= (await area('.bw-traffic')).left);
+  assert.ok((await area('.bw-traffic')).bottom <= (await area('.dock')).top);
+  await click('.logout');
+  await until('#password');
+}
+
+app.whenReady().then(run).then(() => app.exit(0), error => {
+  console.error(error);
+  app.exit(1);
+});
