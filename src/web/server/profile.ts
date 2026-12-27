@@ -6,14 +6,28 @@ import { defaultSettings, defaultDns, defaultRules } from '../../main/core/Defau
 import { ConfigGenerator } from '../../main/core/ConfigGenerator';
 import { UniversalSubscriptionParser } from '../../main/net/UniversalSubscriptionParser';
 import { nodeKey, validNode, visible } from '../../main/net/Profiles';
+import { webNode, webTransferLimit } from '../../main/net/Transfer';
+import { PROFILE_TRANSFER_FORMAT } from '../../utils/backupFormat';
 import { parseDnsAddress } from '../../utils/dnsAddress';
 import { sitePattern } from '../../utils/sitePatterns';
 import type { Command, Mode, Preferences, Site } from '../contract';
 import { readPrivate, RequestError } from './storage';
+import { validSavedSync } from './sync';
 
 export type Profile = {
+  savedSync?: import('./sync').SavedSync;
   nodes: ProxyNode[]; selected: string; mode: Mode; rules: Site[]; prefs: Preferences;
 };
+
+export function routeFields(p:Profile) {
+  const {remoteDns,directDns,blockAds}=p.prefs;
+  return {mode:p.mode,rules:p.rules,remoteDns,directDns,blockAds};
+}
+
+export function routePolicy(p:Profile):import('../../types/publicPolicy').PublicPolicy {
+  const {rules,dns}=publicRouting(p);
+  return {mode:p.mode,apps:[],adaptive:false,sites:rules,dns};
+}
 
 function requireValid(value: unknown, message = '输入格式不正确。'): asserts value {
   if (!value) throw new RequestError(message);
@@ -49,15 +63,48 @@ export function loadProfile(file: string, webPort: number): Profile {
     profile.nodes.every(n => validNode(n) && !n.rawOutbound && visible(n.name) && visible(n.id)) &&
     (profile.nodes.length ? profile.nodes.some(n => n.id === profile.selected) : profile.selected === '') &&
     ['rule','direct','global'].includes(profile.mode) && Array.isArray(profile.rules) &&
-    profile.rules.length <= 200 && profile.rules.every(r => visible(r.id) && validateSite(r)));
+    profile.rules.length <= 200 && profile.rules.every(r => visible(r.id) && validateSite(r)) && validSavedSync(profile));
   profile.prefs = validatePrefs(profile.prefs, webPort);
   return profile;
+}
+
+// Portable files use the same additive policy as individual links. The
+// subscription URLs and pair references never enter the web profile.
+export function inspectTransfer(p: Profile, text: string) {
+  requireValid(visibleLines(text) && Buffer.byteLength(text) <= webTransferLimit, '请选择 128 KiB 以内的 BlueWing 配置。');
+  let file;
+  try { file = JSON.parse(text); } catch { throw new RequestError('配置文件格式错误。'); }
+  requireValid(file?.format === PROFILE_TRANSFER_FORMAT && Array.isArray(file.nodes) &&
+    file.nodes.length <= 200, '请选择「传到其他设备」导出的文件，最多 200 个节点。');
+  const existing = new Set(p.nodes.map(nodeKey));
+  const nodes: ProxyNode[] = [];
+  let duplicate = 0, unsupported = 0, pairs = 0;
+  for (const row of file.nodes) {
+    if (row?.protocolFallbackId) pairs++;
+    const next = webNode(row);
+    if (!next) { unsupported++; continue; }
+    const key = nodeKey(next);
+    if (existing.has(key)) { duplicate++; continue; }
+    next.id = randomUUID();
+    existing.add(key);
+    nodes.push(next);
+  }
+  requireValid(p.nodes.length + nodes.length <= 200, '最多保存 200 个节点，请分批整理后再导入。');
+  return { nodes, summary: { added:nodes.length, duplicate, unsupported, pairs,
+    subscriptions:Array.isArray(file.subscriptions) ? file.subscriptions.length : 0 } };
 }
 
 // Only parse explicit share links. Never pass arbitrary raw core JSON, file paths,
 // a shell command or an arbitrary subscription fetch URL to a privileged process.
 function importLinks(p: Profile, text: string) {
   requireValid(visibleLines(text), '请粘贴节点链接，每行一个。');
+  if (text.trimStart().startsWith('{')) {
+    const {nodes} = inspectTransfer(p, text);
+    requireValid(nodes.length, '没有可新增的节点。');
+    p.nodes.push(...nodes);
+    p.selected ||= nodes[0].id;
+    return '已导入 ' + nodes.length + ' 个节点';
+  }
   const lines = text.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
   requireValid(lines.length <= 200 && lines.every(s => s.length <= 8192), '一次最多导入 200 个节点。');
   const existing = new Set(p.nodes.map(nodeKey));
@@ -106,9 +153,20 @@ export function editProfile(p: Profile, command: Command, webPort: number): stri
         return '已修改节点名称';
       }
       p.nodes = p.nodes.filter(n => n.id !== node.id);
+      if (p.savedSync) {
+        p.savedSync.pairs = p.savedSync.pairs.filter(pair => !pair.includes(node.id));
+        if(!p.savedSync.groups.length && !p.savedSync.pairs.length) delete p.savedSync;
+      }
       if (node.id === p.selected) p.selected = p.nodes[0]?.id || '';
       if (!p.selected && p.mode !== 'direct') p.prefs.autoStart = false;
       return '已删除 ' + node.name;
+    }
+    case 'forgetSync': {
+      requireValid(p.savedSync, '没有保留的订阅或主备配对。');
+      const ids = new Set(p.savedSync.groups.map(s => s.id));
+      p.nodes = p.nodes.map(n => ids.has(n.groupId) ? {...n,groupId:'default'} : n);
+      delete p.savedSync;
+      return '已清除扫码保留的订阅与主备关系，节点未删除';
     }
     case 'mode':
       requireValid(['rule','global','direct'].includes(command.mode));
@@ -133,20 +191,25 @@ export function editProfile(p: Profile, command: Command, webPort: number): stri
   }
 }
 
-export function coreConfig(p: Profile, checkAll = false, corporate?: VpnRuntime) {
+export function publicRouting(p: Profile) {
   const settings = { ...defaultSettings(), mixedPort: p.prefs.port, routingMode: p.mode,
     systemProxyEnabled: false, clashApiEnabled: false };
   const dns = { ...defaultDns(), directDns: p.prefs.directDns, remoteDns: p.prefs.remoteDns };
   const rules = defaultRules();
   for (const rule of rules) if (rule.id === 'rule-adblock') rule.enabled = p.prefs.blockAds;
-  if (p.mode === 'rule') {
-    const sites = p.rules.map(({id, pattern, action}): RouteRule => {
-      const site = sitePattern(pattern);
-      const ip = site.kind === 'ip' || site.kind === 'network';
-      return { id, name: pattern, enabled: true, outbound: action, ...(ip ? { ip: [pattern] } : { domains: [pattern] }) };
-    });
-    rules.splice(1, 0, ...sites);
-  }
+  // Keep explicit exceptions ahead of region lists. ConfigGenerator owns
+  // mode semantics (including blocks in direct mode) on both desktops and web.
+  const sites = p.rules.map(({id, pattern, action}): RouteRule => {
+    const site = sitePattern(pattern);
+    const ip = site.kind === 'ip' || site.kind === 'network';
+    return { id, name: pattern, enabled: true, outbound: action, ...(ip ? { ip: [pattern] } : { domains: [pattern] }) };
+  });
+  rules.splice(1, 0, ...sites);
+  return { settings, dns, rules };
+}
+
+export function coreConfig(p: Profile, checkAll = false, corporate?: VpnRuntime) {
+  const { settings, dns, rules } = publicRouting(p);
   const nodes = checkAll ? p.nodes : p.nodes.filter(n => n.id === p.selected && p.mode !== 'direct');
   const config = ConfigGenerator.generate(p.selected, nodes, rules, [], dns, settings, true, corporate);
   const tags = [...config.outbounds, ...(config.endpoints || [])].map(o => o.tag);

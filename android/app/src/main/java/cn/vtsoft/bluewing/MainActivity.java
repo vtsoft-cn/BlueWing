@@ -25,6 +25,13 @@ import org.json.JSONObject;
 public final class MainActivity extends Activity {
     static final int HOME=0,NODE=1,COMPANY=2,SETTINGS=3,THEMES=4,LOGS=5,APPS=6,FILES=7;
     static final int PICK=12,SAVE=13,PERMIT=14,NOTIFY=15,PHOTO=16;
+    static final int SYNC_CAMERA=17,SYNC_IMAGE=18;
+    SyncPanel syncPanel;
+    void openSync(){
+        if(syncPanel!=null)return;
+        syncPanel=new SyncPanel(this);
+        syncPanel.show();
+    }
     private SystemFrame root;
     private FrameLayout stage;
     private BottomBar nav;
@@ -63,7 +70,8 @@ public final class MainActivity extends Activity {
     final Map<String,Long> timings=new HashMap<>();
     final Set<String> testing=new HashSet<>();
     private String requestedList="",requestedId="";
-    private boolean savingLocal,foreground;
+    private boolean savingLocal,savingWeb,foreground;
+    private String savingRevision;
     private boolean confirmingStop;
     private CompanyVpnService.Challenge shown;
     private Verification auth;
@@ -143,7 +151,8 @@ public final class MainActivity extends Activity {
             restorePositions(state.getIntArray("scrolls"),positions);
             restorePositions(state.getIntArray("themeScrolls"),themeOffsets);
             requestedList=state.getString("requestKind","");requestedId=state.getString("requestId","");
-            savingLocal=state.getBoolean("local");
+            savingLocal=state.getBoolean("local");savingWeb=state.getBoolean("web");
+            savingRevision=state.getString("exportRevision");
             int[] stack=state.getIntArray("trail");
             if(stack!=null)for(int id:stack)trail.add(id);
         }
@@ -471,6 +480,14 @@ public final class MainActivity extends Activity {
             screen.ask("切换连接","将断开「"+title+"」，再连接「"+str(config,"name")+"」。当前网络请求可能短暂中断。","切换",false,()->authorize(array,id));
         }else authorize(array,id);
     }
+    void confirmRecommendation(JSONObject node,java.util.function.BooleanSupplier valid){
+        String id=str(node,"id");
+        String detail=busy()?"将断开「"+title+"」。当前请求可能短暂中断。":"";
+        screen.ask("使用推荐节点",detail+"连接「"+str(node,"name")+"」？","确认切换",false,()->{
+            if(!valid.getAsBoolean()||busy()&&!NODES.equals(kind)){message("连接或节点已变化，请重新对比");return;}
+            if(!is(NODES,id))authorize(NODES,id);
+        });
+    }
     private void authorize(String array,String id){
         if(!requestedId.isEmpty()||find(array,id)==null)return;
         requestedList=array;requestedId=id;
@@ -549,14 +566,26 @@ public final class MainActivity extends Activity {
         catch(RuntimeException e){message("没有可用的文件选择器");}
     }
     void saveDocument(boolean local){
-        savingLocal=local;
+        saveDocument(local,false,null);
+    }
+    void saveDocument(boolean local,boolean web,String revision){
+        savingRevision=revision;
+        savingLocal=local;savingWeb=web;
         String file=local?"BlueWing-local.bw":"BlueWing-profiles.json";
         try{startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
             .setType(local?"application/octet-stream":"application/json").putExtra(Intent.EXTRA_TITLE,file),SAVE);}
         catch(RuntimeException e){message("无法打开文件选择器");}
     }
+    @Override public void onRequestPermissionsResult(int code,String[] permissions,int[] results){
+        super.onRequestPermissionsResult(code,permissions,results);
+        if(code==SYNC_CAMERA&&syncPanel!=null)syncPanel.permission();
+    }
     @Override protected void onActivityResult(int code,int result,Intent data){
         super.onActivityResult(code,result,data);
+        if(code==SYNC_IMAGE){
+            if(syncPanel!=null&&result==RESULT_OK&&data!=null)syncPanel.images(data);
+            return;
+        }
         if(code==PERMIT){
             if(result==RESULT_OK)startRequested();
             else cancelRequest("未获得系统 VPN 授权");
@@ -566,7 +595,7 @@ public final class MainActivity extends Activity {
         Uri location=data.getData();
         if(!"content".equals(location.getScheme())){message("请使用系统文件选择器");return;}
         if(code==PHOTO){changePhoto(location);return;}
-        if(code==PICK||code==SAVE)ExchangeFiles.transfer(this,location,code==SAVE,savingLocal);
+        if(code==PICK||code==SAVE)ExchangeFiles.transfer(this,location,code==SAVE,savingLocal,savingWeb,savingRevision);
     }
     @Override protected void onSaveInstanceState(Bundle out){
         super.onSaveInstanceState(out);
@@ -574,6 +603,7 @@ public final class MainActivity extends Activity {
         out.putIntArray("scrolls",positions);out.putIntArray("themeScrolls",themeOffsets);
         out.putInt("nodeLimit",nodeLimit);out.putBoolean("showHttp",showHttp);
         out.putInt("themeTab",themeTab);out.putInt("page",page);out.putBoolean("subscriptions",subscriptions);
+        out.putString("exportRevision",savingRevision);
         out.putString("filter",filter);out.putString("search",query);
         out.putString("companyDetail",inspectedCompany);
         out.putString("nodeDetail",inspectedNode);
@@ -581,7 +611,7 @@ public final class MainActivity extends Activity {
         out.putInt("settingsSection",settingsSection);
         out.putBoolean("settingsDetail",settingsDetail);
         out.putString("requestKind",requestedList);out.putString("requestId",requestedId);
-        out.putBoolean("local",savingLocal);out.putIntArray("trail",trail.stream().mapToInt(Integer::intValue).toArray());
+        out.putBoolean("local",savingLocal);out.putBoolean("web",savingWeb);out.putIntArray("trail",trail.stream().mapToInt(Integer::intValue).toArray());
     }
     @Override protected void onResume(){
         super.onResume();foreground=true;MAIN.removeCallbacks(clock);clock.run();
@@ -593,9 +623,11 @@ public final class MainActivity extends Activity {
         super.onWindowFocusChanged(focused);playhead.focus(focused);
     }
     @Override protected void onPause(){
+        if(syncPanel!=null)syncPanel.pause();
         foreground=false;MAIN.removeCallbacks(clock);updates.pause();super.onPause();
     }
     @Override protected void onDestroy(){
+        if(syncPanel!=null)syncPanel.dispose();
         root.removeCallbacks(resize);
         updates.pause();
         stopTabSlide();

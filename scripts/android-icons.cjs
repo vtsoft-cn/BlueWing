@@ -8,7 +8,7 @@ const main=path.join(root,'android/app/src/main');
 const names=`house server building-2 settings activity chevron-right chevron-down arrow-left
  arrow-up arrow-down x check plus clock-3 refresh-cw clipboard-paste folder-open rss
  lock-keyhole circle-alert ellipsis search pencil trash-2 star copy eye eye-off file-text
- file-down palette gauge layers app-window zap key-round info route`.trim().split(/\s+/);
+ file-down palette gauge layers app-window zap key-round info route qr-code scan-line camera images`.trim().split(/\s+/);
 const shapes={
   path:({d})=>d,
   line:({x1,y1,x2,y2})=>'M'+x1+' '+y1+'L'+x2+' '+y2,

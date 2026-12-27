@@ -96,6 +96,13 @@ module.exports = ({client,fixture,unused,proxyGet,publicProxy})=>{
     assert.equal(saved.companies.length,1);
     const {id} = saved.companies[0].profile;
     assert.ok(!saved.startedAt);
+    // A local route prediction must not offer to test a reserved destination
+    // over a public node or return the protected profile to the browser.
+    for(const host of ['pay.hr.example.invalid','10.42.0.8','127.0.0.1']){
+      const scope=await c.raw('/api/lookup',{host});
+      assert.equal(scope.status,200);
+      assert.deepEqual(JSON.parse(scope.body),{managed:true});
+    }
     assert.doesNotMatch(JSON.stringify(saved),/socksPort|dnsPort|routePath|not-stored|bindInterface|vpn-vault|rememberPassword/);
     const file = path.join(c.dir,'enterprise','vpn-profiles.json');
     assert.equal(fs.statSync(file).mode & 0o777,0o600);

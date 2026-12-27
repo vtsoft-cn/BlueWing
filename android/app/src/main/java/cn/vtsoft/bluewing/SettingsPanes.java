@@ -27,7 +27,7 @@ final class SettingsPanes extends Panel {
         entry(THEMES,R.drawable.ic_palette,"主题与动效",str(s.scene,"name"));
         menu.divider();
         entry(FEEDS,R.drawable.ic_rss,"订阅管理",app.getString(R.string.subscription_count,list(SUBS).size()));
-        entry(APPS,R.drawable.ic_app_window,"应用分流",appCount());
+        entry(APPS,R.drawable.ic_app_window,"应用分流",CompanyVpnService.routingSummary());
         entry(FILES,R.drawable.ic_folder_open,"导入与备份","节点、订阅和接入配置");
         menu.divider();
         entry(LOGS,R.drawable.ic_file_text,"连接日志","连接事件与 HTTP 报文");
@@ -37,10 +37,6 @@ final class SettingsPanes extends Panel {
         updateVersion();
         entries.getOrDefault(app.settingsSection,entries.get(THEMES)).select(false);
         return panes.root;
-    }
-    private String appCount(){
-        org.json.JSONArray bypass=current().optJSONArray("bypass");
-        return app.getString(R.string.excluded_app_count,bypass==null?0:bypass.length());
     }
     private void entry(int key,int icon,String title,String subtitle){
         entries.put(key,menu.new Entry(icon,s.icon,title,subtitle,"设置 · "+title,direction->{
@@ -72,7 +68,7 @@ final class SettingsPanes extends Panel {
     ScrollView activeScroll(){return app.findScroll(panes.detail);}
     @Override void dispose(){if(child!=null)child.dispose();}
     @Override void changed(){
-        entries.get(APPS).summary.setText(appCount());
+        entries.get(APPS).summary.setText(CompanyVpnService.routingSummary());
         entries.get(FEEDS).summary.setText(app.getString(R.string.subscription_count,list(SUBS).size()));
         if(child!=null)child.changed();
     }

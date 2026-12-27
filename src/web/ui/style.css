@@ -25,6 +25,9 @@ code { font: 12px/1.7 'Cascadia Code', Consolas, monospace; overflow-wrap: anywh
 .icon:is(:hover,:focus-visible) { color: var(--bw-accent); background: var(--bw-tint); }
 .icon.delete:is(:hover,:focus-visible) { color: var(--danger); background: color-mix(in srgb, currentColor 10%, transparent); }
 .spin { animation: web-spin .85s linear infinite; }
+.web-site-tabs { width:320px; max-width:100%; }
+.web-page > .web-site-tabs { width:100%; margin-bottom:var(--bw-gap); }
+.web-site-tabs button { flex:1; min-height:34px; }
 @keyframes web-spin { to { rotate: 1turn; } }
 @keyframes web-in { from { opacity: .35; translate: var(--from, 0) 0; } }
 @keyframes sheet-in { from { opacity: 0; scale: .97; translate: 0 9px; } }
@@ -106,6 +109,7 @@ code { font: 12px/1.7 'Cascadia Code', Consolas, monospace; overflow-wrap: anywh
 .node-list b, .node-list p { display: block; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
 .node-list .record:nth-child(even) .bw-tool-tile { color: var(--bw-highlight); }
 .node-panel .field { margin: 14px 0 4px; }
+.node-panel + .bw-quality { margin-top: 16px; }
 .chosen, .choose { min-width: 58px; padding: 7px 10px; justify-content: center; font-size: 12px; font-weight: 600; }
 .chosen { color: var(--bw-positive); gap: 4px; }
 .empty { display: grid; justify-items: center; place-content: center; gap: 8px; color: var(--bw-muted); min-height: 185px; flex: 1; }

@@ -33,7 +33,7 @@ const groups = [
   { name: '偏好', items: [['settings', '设置', Settings]] },
 ] as const;
 
-const tools = [['paths', '流量路径'], ['speedtest', '测速'], ['diagnostics', '连接诊断'], ['history', '故障回看']] as const;
+const tools = [['paths', '流量路径'], ['website', '网站实测'], ['speedtest', '测速'], ['diagnostics', '连接诊断'], ['history', '故障回看']] as const;
 const preferences = [
   ['settings', '常规'], ['appearance', '主题'], ['system-proxy', '系统代理'], ['tun', 'TUN'],
   ['advanced', '高级'], ['backup', '备份'], ['about', '关于'],

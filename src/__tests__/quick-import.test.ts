@@ -11,6 +11,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Database } from '../main/db/Database';
 import { BackupService } from '../main/db/backup/BackupService';
+import { ConfigGenerator } from '../main/core/ConfigGenerator';
+import { protocolPairs } from '../main/core/ProtocolPair';
 import { CredentialSecurity } from '../main/security/CredentialSecurity';
 import type { QuickImportResult, ProxyNode } from '../types';
 
@@ -29,6 +31,80 @@ function ok(result: QuickImportResult) {
   assert.equal(result.state, 'done', result.message);
   return result;
 }
+
+const pair: ProxyNode[] = [
+  {id:'tcp',name:'主节点',type:'vless',server:'edge.invalid',port:443,tls:true,
+    uuid:'d58a5332-7bbb-44d1-ad60-f4dd248d60b4',groupId:'default',protocolFallbackId:'udp'},
+  {id:'udp',name:'备用',type:'hysteria2',server:'edge.invalid',port:443,tls:true,password:'dummy-secret',groupId:'default'},
+];
+const file = (nodes:ProxyNode[]) => JSON.stringify({format:'bluewing-profiles-v1',nodes});
+const main = {...pair[0], id:'local', name:'我的线路', starred:true, protocolFallbackId:undefined};
+function review(content:string) {
+  const preview = BackupService.quickImport(content, undefined, 'review');
+  assert.equal(preview.state, 'preview', preview.message);
+  assert.doesNotMatch(JSON.stringify(preview), /dummy-secret|d58a5332/);
+  return preview;
+}
+
+test('same VLESS account from URI and portable file can repair a pair without merging distinct TLS choices', t => {
+  const db=reset(t);
+  const uri='vless://'+main.uuid+'@edge.invalid:443?security=tls&allowInsecure=0#Local';
+  ok(BackupService.quickImport(uri));
+  const existing=db.getNodes()[0];
+  const match=review(file(pair));
+  assert.equal(match.counts.nodes,1);
+  assert.equal(match.pairs[0].id,existing.id);
+  for(const different of [{fingerprint:'firefox'},{sni:'different.invalid'},{insecure:true},
+    {transport:'ws' as const},{uuid:'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee'}]){
+    const result=review(file([{...pair[0],...different},pair[1]]));
+    assert.equal(result.counts.nodes,2);
+    assert.equal(result.pairs.length,0);
+  }
+});
+
+test('pair repair is previewed, selective, stale-safe and persists with no active node or VPN change', t => {
+  const db = reset(t);
+  db.saveNodes([main]); db.setActiveNodeId(main.id);
+  const content = file(pair);
+  const initial = review(content);
+  assert.equal(initial.counts.nodes, 1);
+  assert.deepEqual(initial.pairs,[{id:main.id,primary:main.name,backup:pair[1].name}]);
+  assert.equal(db.getNodes().length, 1);
+  const decision = {revision:initial.revision, pairIds:[main.id]};
+  db.saveNodes([{...main,name:'改名'}]);
+  assert.equal(BackupService.quickImport(content, undefined, decision).state, 'preview');
+  assert.equal(db.getNodes().length, 1);
+  ok(BackupService.quickImport(content, undefined, {revision:review(content).revision, pairIds:[]}));
+  assert.equal(db.getNodes()[0].protocolFallbackId,undefined);
+  const again = review(content);
+  assert.equal(again.counts.nodes, 0);
+  assert.equal(ok(BackupService.quickImport(content, undefined, {...decision,revision:again.revision})).repaired,1);
+  db.flush(); db.reloadFromDisk();
+  const nodes = db.getNodes();
+  assert.equal(db.getActiveNodeId(),main.id);
+  assert.equal(nodes[0].name,'改名');
+  assert.equal(nodes[0].starred,true);
+  assert.equal(nodes[0].protocolFallbackId,nodes[1].id);
+  assert.notEqual(nodes[1].id,'udp');
+  const config=ConfigGenerator.generate(main.id,nodes,db.getRules(),db.getAppRules(),db.getDns(),db.getSettings(),true);
+  assert.equal(protocolPairs(config).length,1);
+  assert.equal(review(content).pairs.length,0);
+});
+
+test('fresh pairs resolve file-local references, conflicts, missing and ambiguous IDs never bind to a local node', t => {
+  const db=reset(t);
+  ok(BackupService.quickImport(file(pair)));
+  assert.equal(db.getNodes()[0].protocolFallbackId,db.getNodes()[1].id);
+  const other = {...pair[1],password:'alternative',name:'另一条'};
+  assert.match(review(file([pair[0],other])).notes.join(''),/保留本机/);
+  db.saveNodes([main,pair[1]]);
+  for(const nodes of [[pair[0]], [...pair,other], [pair[0],{...other,insecure:true}]]) {
+    const p=review(file(nodes));
+    assert.equal(p.pairs.length,0);
+    assert.match(p.notes.join(''),/跳过配对/);
+  }
+  assert.equal(db.getNodes()[0].protocolFallbackId,undefined);
+});
 
 test('paste, text, base64 and new cross-device files add once, with separate accounts at one address', t => {
   const db = reset(t);

@@ -41,7 +41,7 @@ async function run() {
       await frame();
       await frame();
     })()`);
-    const overflow = await evaluate(`[...document.querySelectorAll('html,main,.web-page,.bw-card,nav,.bw-home-grid,.bw-gateway-tools,.node-list,.record,.vpn-list,.vpn-split,.vpn-fields,.vpn-buttons,dialog')]
+    const overflow = await evaluate(`[...document.querySelectorAll('html,main,.web-page,.bw-card,nav,.bw-home-grid,.bw-gateway-tools,.node-list,.record,.vpn-list,.vpn-split,.vpn-fields,.vpn-buttons,dialog,.bw-webtest,.wt-options,.wt-input,.wt-route,.wt-insight,.wt-note,.bw-quality,.bw-report,.bw-route-preview,.bw-quality-sample')]
       .filter(el=>el.scrollWidth>el.clientWidth+2).map(el=>el.className || el.tagName)`);
     assert.deepEqual(overflow, []);
     fs.writeFileSync(path.join(folder,'web-' + name + '.png'), (await web.capturePage()).toPNG());
@@ -59,6 +59,53 @@ async function run() {
   await until('.bw-nav-marker');
   await until('.bw-gateway [data-headset] .bw-power');
   await capture('overview');
+
+  // The first node is a local SOCKS fixture with its own DNS responder.
+  await click('[data-nav=routing]');
+  await until('.web-site-tabs');
+  async function hasText(selector,text) {
+    for (let i=0;i<120;i++) {
+      if (await evaluate(query(selector)+'?.innerText.includes('+JSON.stringify(text)+')')) return;
+      await wait(50);
+    }
+    throw Error('Expected '+text+' in '+selector+' got '+await evaluate(query(selector)+'?.innerText'));
+  }
+  const globalMode='.modes .options button:nth-of-type(2)';
+  await click(globalMode);
+  await until('dialog[open] .bw-route-preview');
+  await click('dialog summary');
+  await click('.bw-route-targets button:last-child');
+  await hasText('.bw-route-preview [aria-live]','直连 → 当前代理');
+  await capture('preview');
+  await click('dialog .buttons .bw-button');
+  await wait(320);
+  assert.equal(await evaluate(query(globalMode)+'.getAttribute("aria-pressed")'),'false');
+  await click(globalMode);
+  await until('dialog[open] .buttons .bw-primary');
+  await click('dialog .buttons .bw-primary');
+  await until('.bw-policy-undo button:enabled');
+  await until(globalMode+'[aria-pressed=true]');
+  await click('.bw-policy-undo button');
+  await hasText('dialog .bw-route-preview','撤销后');
+  await click('dialog .buttons .bw-primary');
+  await until(globalMode+'[aria-pressed=false]:enabled');
+  await click('.web-site-tabs button:nth-of-type(2)');
+  await until('.bw-report-presets button:last-of-type');
+  await click('.bw-report-presets button:last-of-type');
+  await hasText('.bw-report-columns article:first-child','未观察到');
+  await hasText('.bw-report-columns article:nth-child(2)','直连');
+  await capture('report');
+  await click('.web-site-tabs button:last-of-type');
+  await until('.wt-input input');
+  await evaluate('document.querySelector(".wt-input input").select()');
+  await web.insertText('http://probe.example.org/screen?drop=1');
+  await click('.wt-input [type=submit]');
+  await until('.wt-insight');
+  assert.equal(await evaluate('document.querySelectorAll(".wt-status[data-ok=true]").length'),2);
+  assert.equal(await evaluate('document.querySelector(".wt-input input").value'),'http://probe.example.org/screen');
+  await capture('website');
+  await click('[data-nav=dashboard]');
+  await until('.bw-vpn-summary .bw-link');
 
   // Configure a gateway through the real form, without connecting to it.
   await click('.bw-vpn-summary .bw-link');
@@ -123,9 +170,83 @@ async function run() {
   await capture('phone');
   const area = selector => evaluate(query(selector) + '.getBoundingClientRect().toJSON()');
   assert.ok((await area('.bw-gateway')).bottom <= (await area('.bw-traffic')).top);
+  await click('[data-nav=routing]');
+  await until('.wt-insight');
+  await capture('website-phone');
+  await click('.wt-options .bw-segment button:last-of-type');
+  await until('.wt-options .bw-segment button:last-of-type[aria-pressed=true]');
+  await click('.wt-input [type=submit]');
+  async function bothIdle() {
+    for (const mode of ['rule','global']) {
+      const note = '.wt-path[data-path=' + mode + ']:has(.wt-status[data-ok=true]) .wt-note';
+      await until(note);
+      assert.match(await evaluate(query(note) + '.innerText'), /保持原连接/);
+    }
+  }
+  await bothIdle();
+  await win.loadURL(origin);
+  await until('[data-nav=routing]');
+  await click('[data-nav=routing]');
+  await bothIdle();
+  await click('.wt-stop');
+  await until('.wt-insight');
+  assert.match(await evaluate('document.querySelector(".wt-insight").innerText'),/已停止实测/);
   await click('[data-nav=nodes]');
   await until('main[data-page=nodes]');
   await capture('nodes');
+  await click('.node-panel .bw-sync-button');
+  await until('.bw-sync [data-sync-images]');
+  await capture('qr-receive');
+  await click('.bw-sync .bw-segment button:nth-child(2)');
+  await until('.bw-sync input[type=password]');
+  await capture('qr-scope');
+  await evaluate('document.querySelector(".bw-sync input[type=password]").focus()');
+  await web.insertText(password);
+  await click('.bw-sync form .bw-primary');
+  await until('canvas.bw-sync-code[width]');
+  await capture('qr-send');
+  const png=await evaluate('document.querySelector("canvas.bw-sync-code").toDataURL().split(",")[1]');
+  await click('.bw-sync .bw-segment button:first-child');
+  await until('[data-sync-images]');
+  await evaluate(`(()=>{
+    const transfer=new DataTransfer();
+    const blob=Uint8Array.from(atob("${png}"),c=>c.charCodeAt(0));
+    transfer.items.add(new File([blob],"fixture.png",{type:"image/png"}));
+    const input=document.querySelector("[data-sync-images]");
+    input.files=transfer.files;
+    input.dispatchEvent(new Event("change",{bubbles:true}));
+  })()`);
+  await hasText('.bw-sync','重复 3 项');
+  win.setContentSize(1350,854);
+  await wait(320);
+  await capture('qr-review');
+  await click('.bw-sync-close');
+  await wait(320);
+  win.setContentSize(390,844);
+  await wait(250);
+  assert.equal(await evaluate('document.querySelectorAll(".node-list .record").length'),3);
+  await click('.node-panel .bw-line .bw-primary');
+  await until('dialog textarea');
+  await evaluate('document.querySelector("dialog textarea").focus()');
+  await web.insertText(JSON.stringify({format:'bluewing-profiles-v1',nodes:[
+    {type:'socks',name:'Another',server:'127.0.0.1',port:18030},{type:'unknown'}
+  ],subscriptions:[]}));
+  await click('dialog .buttons .bw-primary');
+  await hasText('dialog .stack','可新增 1 个节点');
+  await capture('transfer');
+  await click('dialog .buttons .bw-button');
+  await wait(320);
+  assert.equal(await evaluate('document.querySelectorAll(".node-list .record").length'),3);
+  await click('[aria-label=测试用途] button:nth-of-type(2)');
+  await click('.bw-quality-controls [aria-expanded]');
+  await until('.bw-quality-pick input[type=checkbox]');
+  // Only run against our loopback SOCKS/DNS fixture. A failed TLS sample must not be ranked.
+  for (const index of [3,2]) await click('.bw-quality-pick label:nth-of-type('+index+') input');
+  assert.equal(await evaluate('document.querySelectorAll(".bw-quality-pick input:checked").length'),1);
+  await click('.bw-quality-controls .bw-primary');
+  await hasText('.bw-quality-result','样本不足');
+  await evaluate('document.querySelector(".bw-quality").scrollIntoView({block:"center"})');
+  await capture('quality');
   assert.ok(await evaluate("parseFloat(getComputedStyle(document.querySelector('.dock-track'),'::before').left)>50"));
   await click('[data-nav=vpn]');
   await until('.vpn-list [aria-pressed=true]');

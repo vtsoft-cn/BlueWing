@@ -4,12 +4,17 @@
  */
 
 import path from 'path';
+import { createHmac, randomBytes } from 'node:crypto';
 import fs from 'fs';
 import { Database } from '../Database';
 import { parseQuickInput, planQuickImport } from './QuickImport';
 import { backupProtection, MAX_BACKUP_FILE_BYTES, PROFILE_TRANSFER_FORMAT } from '../../../utils/backupFormat';
 import type { Operation } from '../../log/Operation';
-import type { QuickImportResult } from '../../../types';
+import type { ImportDecision, QuickImportResult, TransferTarget } from '../../../types';
+import { prepareTransfer } from '../../net/Transfer';
+import { generateSync, SyncError } from '../../net/SyncPacket';
+import { prepareSync } from '../../net/SyncPlan';
+import type { SyncChoice, SyncPacket, SyncScope } from '../../../utils/syncCode';
 import { BackupValidator } from './BackupValidator';
 import { WindowsBackupCodec } from './WindowsBackupCodec';
 import { BackupPreview, RawParsedBackupData } from './BackupPreview';
@@ -30,23 +35,48 @@ import {
 // before the transaction. It never receives credentials or backup text.
 export type BeforeRestore = (withCompany: boolean) => Promise<void>;
 
+const previewKey = randomBytes(32);
+
 export class BackupService {
   /** Explicit, portable export of connection profiles only. Never include
    * account settings, VPN secrets, cloud credentials or a diagnostic dump. */
-  static transferFile(): string {
+  private static transfer(target: TransferTarget) {
     const db = Database.getInstance();
-    const nodes = db.getNodes().filter(n => !n.credentialsUnavailable);
-    const subscriptions = db.getSubscriptions().filter(s => !s.credentialsUnavailable && s.url)
-      .map(({ id, name, url }) => ({ id, name, url }));
-    if (!nodes.length && !subscriptions.length) throw new Error('没有可导出的节点或订阅。');
-    const json = JSON.stringify({ format: PROFILE_TRANSFER_FORMAT, nodes, subscriptions });
-    if (Buffer.byteLength(json) > MAX_BACKUP_FILE_BYTES) throw new Error('配置过大。');
+    const {json,review} = prepareTransfer(target, db.getNodes(), db.getSubscriptions(), db.getAppRules().length);
+    if (Buffer.byteLength(json) > MAX_BACKUP_FILE_BYTES) review.problem = '配置过大。';
+    const revision = createHmac('sha256', previewKey).update(target).update(json).digest('hex');
+    return {json, review:{...review,revision}};
+  }
+  static reviewTransfer(target: TransferTarget) { return this.transfer(target).review; }
+  private static syncSource() {
+    const db = Database.getInstance();
+    if (db.credentialStatus().mode !== 'normal') throw new SyncError('请先解锁本机凭据存储，再同步配置。');
+    return {nodes:db.getNodes(), subscriptions:db.getSubscriptions(), selected:db.getActiveNodeId()};
+  }
+
+  static generateCode(scope: SyncScope) {
+    return generateSync(this.syncSource(),scope);
+  }
+
+  static receiveCode(packet: SyncPacket, choice?: SyncChoice) {
+    const {review,next} = prepareSync(this.syncSource(),packet,choice);
+    if (next) {
+      const db = Database.getInstance();
+      db.replaceForImport({nodes:next.nodes, subscriptions:next.subscriptions, activeNodeId:next.selected,
+        rules:db.getRules(), appRules:db.getAppRules(), dns:db.getDns(), settings:db.getSettings()});
+    }
+    return review;
+  }
+  static transferFile(target: TransferTarget = 'desktop', revision?: string): string {
+    const {json,review} = this.transfer(target);
+    if (review.problem) throw new Error(review.problem);
+    if (revision !== undefined && revision !== review.revision) throw new Error('配置已变化，请重新检查。');
     return json;
   }
 
   /** This path is additive from start to finish. Do not run the disruptive
    * restore lifecycle or let the file choose the active exit, DNS or proxy. */
-  static quickImport(raw: string, trace?: Operation): QuickImportResult {
+  static quickImport(raw: string, trace?: Operation, decision?: 'review' | ImportDecision): QuickImportResult {
     const fail = (message: string): QuickImportResult => {
       trace?.step(message, 'error');
       return { state: 'error', message };
@@ -73,18 +103,40 @@ export class BackupService {
       const current = { nodes: db.getNodes(), subscriptions: db.getSubscriptions(), corporateVpn: vpn.list(),
         rules: db.getRules(), appRules: db.getAppRules() };
       stage = '匹配节点与分流规则';
-      const { added, duplicate, skipped } = planQuickImport(current, parsed, protection === 'local');
+      const { added, duplicate, skipped, repairs, pairNotes, linked } = planQuickImport(current, parsed, protection === 'local');
       const counts = { nodes: added.nodes.length, groups: added.subscriptions.length, rules: added.rules.length,
         appRules: added.appRules.length, corporateVpn: added.corporateVpn.length, settings: 0 };
       const total = Object.values(counts).reduce((a,b) => a+b, 0);
       trace?.step(`新增节点 ${counts.nodes} · 订阅 ${counts.groups} · 规则 ${counts.rules + counts.appRules} · VPN ${counts.corporateVpn} · 重复 ${duplicate} · 无效 ${skipped}`);
       if (!total && !duplicate) return fail(skipped ? '配置不完整或缺少凭据，请使用原始链接或完整备份。' : '未找到可新增的配置。恢复系统设置请使用高级导入。');
-      const notes: string[] = [];
-      if (total) {
+      const notes = [...pairNotes];
+      if (linked) notes.push('随新节点导入 ' + linked + ' 组主备配对。');
+      const chosen = new Map<string, string>();
+      if (decision || repairs.size || pairNotes.length) {
+        // Never trust a destination ID or a node sent back by the renderer.
+        // Exclude volatile counters so traffic updates cannot invalidate a preview.
+        const revision = createHmac('sha256', previewKey).update(content).update('\0')
+          .update(JSON.stringify({ ...current, nodes: current.nodes.map(({trafficUp, trafficDown, ping,
+            httpLatency, downloadSpeed, lastTested, ...node}) => node) })).digest('hex');
+        if (!decision || decision === 'review' || revision !== decision.revision || !Array.isArray(decision.pairIds)) {
+          const pairs = current.nodes.filter(n => repairs.has(n.id)).map(n => ({
+            id:n.id, primary:n.name, backup:repairs.get(n.id)!.name,
+          }));
+          return { state:'preview', message:decision && decision !== 'review' ? '本机配置已变化，请重新确认' : '换机检查',
+            revision, counts, duplicate, skipped, pairs, linked,
+            notes: counts.appRules ? [...notes, '请检查应用路径与本机是否一致。'] : notes };
+        }
+        for (const id of decision.pairIds) {
+          const target = repairs.get(id);
+          if (target) chosen.set(id, target.id);
+        }
+      }
+      if (total || chosen.size) {
         if (counts.corporateVpn + current.corporateVpn.length > 32) return fail('最多保存 32 个 VPN 接入，请先整理已有接入。');
         const mode = db.credentialStatus().mode;
         if (mode === 'locked' || mode === 'session') return fail('Windows 暂时无法保存凭据，请先解锁系统凭据存储。');
-        const nodes = current.nodes.concat(added.nodes);
+        const nodes = current.nodes.map(n => chosen.has(n.id) ? { ...n, protocolFallbackId: chosen.get(n.id) } : n)
+          .concat(added.nodes);
         stage = '保存配置';
         if (counts.corporateVpn) { db.flushPending(); ImportJournal.begin(dir); }
         try {
@@ -101,12 +153,15 @@ export class BackupService {
         if (counts.rules + counts.appRules) notes.push(protection === 'local' ? '新规则下次连接生效。' : '新规则已停用，可在分流页面确认后启用。');
         if (counts.groups) notes.push('订阅已保存，更新后获取最新节点。');
         if (counts.corporateVpn) notes.push('接入已保存，首次连接时填写密码。');
+        if (chosen.size) notes.push('已补上 ' + chosen.size + ' 组主备配对，下次连接生效。');
       }
       const labels = [[counts.nodes,'个节点'],[counts.groups,'个订阅'],[counts.rules + counts.appRules,'条规则'],[counts.corporateVpn,'个 VPN 接入']];
-      const message = (total ? '已添加 ' + labels.filter(([n]) => n).map(v => v.join(' ')).join('、') : '已存在，没有重复添加') +
+      const message = (total ? '已添加 ' + labels.filter(([n]) => n).map(v => v.join(' ')).join('、') :
+        chosen.size ? '已更新备用线路' : '已存在，没有重复添加') +
         (duplicate && total ? '，跳过 ' + duplicate + ' 项重复配置' : '') + (skipped ? '，略过 ' + skipped + ' 项不完整配置' : '');
       trace?.step(message + (notes.length ? ' · ' + notes.join(' ') : ''), skipped ? 'warn' : 'info');
-      return { state: 'done', message, counts, duplicate, skipped, notes, subscriptions: added.subscriptions.map(s => s.id) };
+      return { state: 'done', message, counts, duplicate, skipped, notes, repaired: chosen.size,
+        subscriptions: added.subscriptions.map(s => s.id) };
     } catch { return fail(stage + '失败，请检查文件格式和存储权限。'); }
   }
 

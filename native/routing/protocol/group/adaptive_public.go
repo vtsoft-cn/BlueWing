@@ -95,7 +95,7 @@ func (a *AdaptivePublic) InterfaceUpdated(context.Context) {
 func (a *AdaptivePublic) DialContext(ctx context.Context, network string, destination M.Socksaddr) (net.Conn, error) {
 	ctx = interrupt.ContextWithIsExternalConnection(ctx)
 	host := strings.ToLower(strings.TrimSuffix(destination.Fqdn, "."))
-	if network != N.NetworkTCP || destination.Port != 443 || !eligiblePublicHost(host) {
+	if network != N.NetworkTCP || destination.Port != 443 || !EligiblePublicHost(host) {
 		return a.proxy.DialContext(ctx, network, destination)
 	}
 

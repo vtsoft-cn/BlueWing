@@ -36,7 +36,7 @@ export class Access {
     return record;
   }
 
-  async login(ip: string, password: unknown) {
+  async verifyPassword(ip: string, password: unknown) {
     const record = this.reload();
     const now = Date.now();
     for (const [key, value] of this.attempts) if (value.until <= now) this.attempts.delete(key);
@@ -56,6 +56,11 @@ export class Access {
       this.checking--;
     }
     this.attempts.delete(ip);
+  }
+
+  async login(ip: string, password: unknown) {
+    await this.verifyPassword(ip,password);
+    const now = Date.now();
     const token = randomBytes(32).toString('base64url');
     if (this.sessions.size >= 16) this.sessions.delete(this.sessions.keys().next().value!);
     this.sessions.set(token, { since: now, last: now, owner: Symbol() });

@@ -7,7 +7,6 @@ import android.content.Intent;
 import android.net.Uri;
 import android.view.View;
 import android.widget.*;
-import org.json.JSONArray;
 
 final class Preferences extends Panel {
     private LinearLayout versionItem;
@@ -86,8 +85,7 @@ final class Preferences extends Panel {
         LinearLayout networking=add(content,card());
         item(networking,R.drawable.ic_rss,s.icon,"订阅管理",list(SUBS).size()+" 个订阅",()->app.openNodes(true));
         rule(networking);
-        JSONArray selected=current().optJSONArray("bypass");
-        item(networking,R.drawable.ic_app_window,s.aux,"应用分流",app.getString(R.string.excluded_app_count,selected==null?0:selected.length()),()->app.go(APPS));
+        item(networking,R.drawable.ic_app_window,s.aux,"应用分流",CompanyVpnService.routingSummary(),()->app.go(APPS));
         rule(networking);
         item(networking,R.drawable.ic_folder_open,s.icon,"导入与备份","节点、订阅与本机加密备份",()->app.go(FILES));
     }

@@ -6,8 +6,14 @@ import { RailArt } from '../../renderer/appearance/RailArt';
 import { NavigationLens } from '../../renderer/appearance/NavigationLens';
 import { useMenuMarker } from '../../renderer/hooks/useMenuMarker';
 import { Segment } from '../../renderer/components/Segment';
+import { ConnectionReport } from '../../renderer/overview/ConnectionReport';
+import { WebsiteTest } from '../../renderer/overview/WebsiteTest';
+import { useWebsiteTest } from '../../renderer/overview/useWebsiteTest';
+import { website, quality, lookupRules } from './client';
+import { QualityPanel, useQuality } from '../../renderer/overview/QualityPanel';
 import { AppearanceCard, Brand, ThemeEditor, useMedia, type Theme } from './Appearance';
 import { Editor, Logs, Nodes, Rules, Settings, type DialogState, type Run } from './Panels';
+import { useWebPreview } from './RouteReview';
 import { Dashboard } from './Dashboard';
 import { EnterprisePage } from './Enterprise';
 import { CompanySheet, type CompanyDialog } from './CompanySheet';
@@ -29,10 +35,12 @@ const groups = [
 ] as const;
 
 const commandTitles: Record<Command['op'], string> = {
+  forgetSync:'已清除保留的订阅和主备关系',
+  undo:'已撤销上次分流更改',
   'vpn.save':'已保存企业接入', 'vpn.remove':'已删除企业接入', 'vpn.discover':'已获取认证入口',
   'vpn.connect':'正在连接企业 VPN', 'vpn.disconnect':'已断开企业接入',
   'vpn.respond':'已提交验证', 'vpn.reprobe':'已开始复测',
-  start:'代理已启动', stop:'代理已停止', restart:'代理已重启', select:'已选择节点', rename:'已修改节点名称',
+  retryNetwork:'已开始检查网络和节点', start:'代理已启动', stop:'代理已停止', restart:'代理已重启', select:'已选择节点', rename:'已修改节点名称',
   import:'导入成功', remove:'已删除节点', mode:'已切换路由模式', rule:'已保存规则', deleteRule:'已删除规则', save:'设置已保存',
 };
 
@@ -68,6 +76,8 @@ export function Console({ data, busy, run, sync, signOut, error, showLogs, theme
 }) {
   const [{page, direction}, go] = useState<{page: Page; direction: 'forward' | 'back'}>({page:'dashboard', direction:'forward'});
   const [dialog, open] = useState<DialogState>();
+  const test = useWebsiteTest(website, true);
+  const [testing, setTesting] = useState<'rules'|'diagnosis'|'website'>(test.busy?'website':'rules');
   const [company, prompt] = useState<CompanyDialog>();
   const [focusId, focusCompany] = useState('');
   const shown = useRef(new Map<string,string>());
@@ -93,7 +103,10 @@ export function Console({ data, busy, run, sync, signOut, error, showLogs, theme
       prompt({action:'verify',item});
     }
   }, [data.companies,company,dialog,busy]);
+  const preview=useWebPreview(data);
+  const compare=useQuality(quality);
   const submit: Run = async cmd => {
+    if (!await preview.confirm(cmd)) throw new Error('已取消更改');
     track(cmd.op);
     try {
       const next = await run(cmd);
@@ -102,10 +115,11 @@ export function Console({ data, busy, run, sync, signOut, error, showLogs, theme
     }
     finally { track(undefined); }
   };
-  const act = (cmd: Command) => void submit(cmd).catch(e => info(e.message, true));
+  const act = (cmd: Command) => void submit(cmd).catch(e => { if (e.message!=='已取消更改') info(e.message, true); });
   const index = navigation.findIndex(item => item.id === page);
   const navigate: Navigate = target => {
     if (target === page) return;
+    if (target === 'routing' && !test.busy && !test.run) setTesting('rules');
     showLogs(target === 'logs');
     go({page:target, direction:navigation.findIndex(item => item.id === target) > index ? 'forward' : 'back'});
   };
@@ -114,6 +128,11 @@ export function Console({ data, busy, run, sync, signOut, error, showLogs, theme
   const scene = theme.value.scene ?? DEFAULT_SCENE;
   const editLook = () => open({type:'appearance'});
   const home = page === 'dashboard';
+  const siteTabs = page === 'routing' && <Segment className="web-site-tabs" value={testing} aria-label="网站分流工具">
+    <button aria-pressed={testing==='rules'} onClick={() => setTesting('rules')}>分流规则</button>
+    <button aria-pressed={testing==='diagnosis'} onClick={() => setTesting('diagnosis')}>连接排查</button>
+    <button aria-pressed={testing==='website'} onClick={() => setTesting('website')}>网站实测</button>
+  </Segment>;
   return <div className="bw-workspace web-console" data-layout={wide ? 'rail' : 'dock'}>
     <div className="bw-wallpaper" aria-hidden="true" data-wall={scene}><RailArt scene={scene}/></div>
     <div className="bw-layout">
@@ -143,17 +162,31 @@ export function Console({ data, busy, run, sync, signOut, error, showLogs, theme
         <main key={page} data-page={page} tabIndex={-1}>
           <div className="bw-content web-page" data-direction={direction}>
             {wide && <div className="bw-titlebar"><h2>{navigation[index].title}</h2>
+              {siteTabs}
               {home && <div className="bw-head-actions">
                 <button className="bw-link" onClick={() => navigate('logs')}><Terminal size={15}/>运行日志</button>
                 <button className="bw-button" onClick={() => open({type:'import'})}><Plus size={16}/>导入节点</button>
               </div>}
             </div>}
+            {data.undoId && (page==='routing'||page==='settings') && <aside className="bw-policy-undo">
+              <span>{data.startedAt&&!data.vpnOnly?'公网分流已应用':'公网分流已保存 · 下次启动生效'}</span>
+              <button className="bw-link" disabled={busy} onClick={()=>act({op:'undo',id:data.undoId!})}>撤销上次分流更改</button></aside>}
             {home && <Dashboard {...common} navigate={navigate} info={info} showCompany={showCompany} prompt={prompt}
-              operation={operation} theme={theme}/>}
-            {page === 'nodes' && <Nodes {...common}/>}
+              operation={operation} theme={theme} inspect={()=>{navigate('routing');setTesting('diagnosis');}}/>}
+            {page === 'nodes' && <><Nodes {...common} refreshed={()=>void sync()}/>
+              {data.nodes.length>0 && <QualityPanel test={compare} nodes={data.nodes} selected={data.selected} server
+                onSelect={(id,comparison)=>act({op:'select',id,comparison})}/>}</>}
             {page === 'vpn' && <EnterprisePage data={data} busy={busy} prompt={prompt} selected={focusId}
               select={focusCompany} act={act} logs={() => navigate('logs')}/>}
-            {page === 'routing' && <Rules {...common}/>}
+            {page === 'routing' && <>
+              {!wide && siteTabs}
+              {testing==='diagnosis'?<ConnectionReport lookup={lookupRules} policy={data.publicPolicy} running={!!data.startedAt&&!data.vpnOnly}
+                ctx={{hasProxy:!!data.selected,names:Object.fromEntries(data.nodes.map(n=>[n.id,n.name]))}}
+                recovery={data.recovery} events={data.activity} now={data.serverTime}
+                retry={()=>act({op:'retryNetwork'})} logs={()=>navigate('logs')}
+                onTest={origin=>{test.edit(origin);setTesting('website');}}/>:testing==='website' ? <WebsiteTest test={test} server node={data.nodes.find(n => n.id === data.selected)?.name}
+                onRules={() => setTesting('rules')} onNodes={() => navigate('nodes')}/> : <Rules {...common}/>}
+            </>}
             {page === 'logs' && <Logs events={data.events}/>}
             {page === 'settings' && <div className="settings-grid">
               <AppearanceCard theme={theme} edit={editLook}/>
@@ -178,5 +211,6 @@ export function Console({ data, busy, run, sync, signOut, error, showLogs, theme
       close={() => prompt(undefined)} select={focusCompany}/>}
     {dialog && (dialog.type === 'appearance' ? <ThemeEditor theme={theme} close={() => open(undefined)}/> :
       <Editor dialog={dialog} data={data} run={submit} busy={busy} close={() => open(undefined)}/>)}
+    {preview.dialog}
   </div>;
 }

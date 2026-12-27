@@ -9,6 +9,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.graphics.*;
 import android.net.ConnectivityManager;
+import android.net.NetworkCapabilities;
 import android.os.*;
 import android.view.*;
 import android.widget.*;
@@ -98,6 +99,16 @@ public final class OfflineChecks extends Instrumentation {
             }else check(view.performClick(),"click "+text);
         });
         rest(390);
+    }
+    private void awaitButton(String text){
+        waitFor(()->{
+            AtomicReference<Boolean> ready=new AtomicReference<>(false);
+            ui(()->{
+                View button=locate(text);
+                ready.set(button!=null&&button.isClickable()&&button.isEnabled());
+            });
+            return ready.get();
+        },"enabled button "+text);
     }
     // A busy emulator may present the previous frame after a tab's animator
     // has completed on the UI thread. Capture only a committed, settled frame.
@@ -242,6 +253,457 @@ public final class OfflineChecks extends Instrumentation {
             return true;
         }).get(10,TimeUnit.SECONDS);
         message("Storage, profiles, subscription refresh, company routes and HTTP inspector passed");
+    }
+    private void routingChecks()throws Exception{
+        Skin.save(c,"current",obj("mode",args.getString("theme","light")));
+        repository();
+        check(ProxyRouting.read(Profiles.empty()).domestic(),"fresh install routes domestic sites directly");
+        update(c,root->{root.remove(ProxyRouting.DOMESTIC);root.remove(ProxyRouting.BYPASS);});
+        ProxyRouting initial=ProxyRouting.read(current());
+        check(!initial.domestic()&&initial.bypass().isEmpty(),"keep an existing global profile unchanged");
+        startApp();
+        demo(true);
+        CompanyVpnService.runningRouting=initial;
+        Intent apply=new Intent(CompanyVpnService.APPLY_ROUTING).putExtra("id",CompanyVpnService.target)
+            .putExtra("session",CompanyVpnService.started);
+        check(!CompanyVpnService.canReapply(apply),"no-op restart ignored");
+        go(APPS);
+        rest(500);
+        ui(()->check(locate("重连生效")==null,"no pending changes"));
+        tap("国内网站直连");
+        waitFor(()->ProxyRouting.read(current()).domestic(),"persist domestic choice");
+        check(CompanyVpnService.canReapply(apply),"current public session may reconnect");
+        check(CompanyVpnService.routingSummary().contains("重连"),"saved setting still needs a reconnect");
+        check(!CompanyVpnService.canReapply(new Intent(apply).putExtra("id","other")),"ignore other node");
+        check(!CompanyVpnService.canReapply(new Intent(apply).putExtra("session",CompanyVpnService.started+1)),"ignore stale session");
+        // The worker commits the profile before posting the enabled action on the UI thread.
+        awaitButton("重连生效");tap("重连生效");
+        ui(()->check(locate("使用中 → 重连后")!=null&&locate("重新连接")!=null,"preview before restarting"));
+        tap("取消");
+        check(CompanyVpnService.canReapply(apply),"cancel keeps old session");
+        String pkg="com.android.settings";
+        String label=c.getPackageManager().getApplicationLabel(c.getPackageManager().getApplicationInfo(pkg,0)).toString();
+        String toggle="始终直连 "+label;
+        ui(()->((EditText)locate("查找应用或包名")).setText(pkg));
+        rest(350);tap(toggle);
+        waitFor(()->ProxyRouting.read(current()).bypass().contains(pkg),"exclude app");
+        ui(()->((EditText)locate("查找应用或包名")).setText(""));
+        rest(350);tap("只看已选");
+        ui(()->check(((CompoundButton)locate(toggle)).isChecked(),"selected app filter"));
+        tap(toggle);
+        waitFor(()->ProxyRouting.read(current()).bypass().isEmpty(),"restore app");
+        ui(()->check(locate("还没有直连应用")!=null,"clear filtered list"));
+        tap("查看全部");
+        ui(()->((EditText)locate("查找应用或包名")).setText(pkg));
+        rest(350);tap(toggle);
+        waitFor(()->ProxyRouting.read(current()).bypass().contains(pkg),"save app again");
+        ui(()->((EditText)locate("查找应用或包名")).setText(""));
+        go(HOME);go(APPS);rest(570);
+        ui(()->{
+            check(((CompoundButton)locate("国内网站直连")).isChecked(),"remember domestic routing");
+            check(((CompoundButton)locate(toggle)).isChecked(),"remember app bypass");
+        });
+        screenshot("routing");
+        ui(()->{
+            CompanyVpnService.kind=VPN;
+            CompanyVpnService.listener.run();
+            check(!CompanyVpnService.canReapply(apply)&&locate("重连生效")==null,"company tunnel unaffected");
+            CompanyVpnService.kind=NODES;
+            CompanyVpnService.runningRouting=ProxyRouting.read(current());
+            CompanyVpnService.listener.run();
+            check(!CompanyVpnService.routingPending()&&locate("重连生效")==null,"already applied");
+        });
+        demo(false);CompanyVpnService.runningRouting=null;
+        update(c,root->{root.remove(ProxyRouting.DOMESTIC);root.remove(ProxyRouting.BYPASS);});
+    }
+    private void sheetShot(String name)throws Exception{
+        if(!capture)return;
+        rest(320);
+        ui(()->{
+            View window=activity.dialogs.get(activity.dialogs.size()-1).getWindow().getDecorView();
+            check(window.hasWindowFocus(),"capture the offline sheet");
+            check((window.getRootView().getWindowVisibility()==View.VISIBLE),"sheet visible");
+        });
+        Bitmap frame=getUiAutomation().takeScreenshot();
+        check(frame!=null,"sheet screenshot "+name);
+        try(FileOutputStream out=new FileOutputStream(new File(c.getCacheDir(),"qa-"+name+".png"))){
+            frame.compress(Bitmap.CompressFormat.PNG,100,out);
+        }finally{frame.recycle();}
+    }
+    // The external emulator harness supplies Wi-Fi, then cellular, then no
+    // network. All probes end at this local TCP listener. This test never
+    // controls a radio, obtains system VPN permissions or opens a user profile.
+    private void handover()throws Exception{
+        startApp();
+        ConnectivityManager manager=c.getSystemService(ConnectivityManager.class);
+        List<String> reports=new CopyOnWriteArrayList<>();
+        try(java.net.ServerSocket local=new java.net.ServerSocket(0,16,java.net.InetAddress.getByName("127.0.0.1"))){
+            PublicNetwork monitor=new PublicNetwork(manager,proxymobile.Proxymobile.newProxy(),
+                "127.0.0.1",local.getLocalPort(),reports::add);
+            try{
+                ui(monitor::start);
+                waitFor(()->!reports.isEmpty(),"offline monitor");
+                check(reports.get(0).contains("未找到可用网络"),"initially offline");
+                int wifiAfter=reports.size();
+                mark("wifi");
+                waitFor(()->reachable(manager,NetworkCapabilities.TRANSPORT_WIFI,reports,wifiAfter),"Wi-Fi probe "+reports);
+                message("Wi-Fi ready");
+                PublicMeasure sample=new PublicMeasure(activity,"check");
+                try{
+                    check(sample.allowed(),"public test begins on Wi-Fi");
+                    int dataAfter=reports.size();
+                    mark("cell");
+                    waitFor(()->reachable(manager,NetworkCapabilities.TRANSPORT_CELLULAR,reports,dataAfter),"cellular probe");
+                    check(!sample.current(),"comparison invalid after handover");
+                    message("Cellular ready, previous sample expired");
+                }finally{sample.cancel();}
+                int offAfter=reports.size();
+                mark("offline");
+                waitFor(()->manager.getActiveNetwork()==null&&reports.size()>offAfter&&
+                    reports.get(reports.size()-1).contains("未找到可用网络"),"returned offline");
+                check(!CompanyVpnService.busy(),"no unsolicited start");
+            }finally{ui(monitor::close);}
+            int count=reports.size();
+            ui(monitor::retry);rest(1300);
+            check(count==reports.size(),"manual stop remains stopped");
+            message("Public monitor: "+reports);
+        }
+    }
+    private boolean reachable(ConnectivityManager manager,int transport,List<String> reports,int after){
+        NetworkCapabilities caps=manager.getNetworkCapabilities(manager.getActiveNetwork());
+        return caps!=null&&caps.hasTransport(transport)&&reports.size()>after&&
+            reports.get(reports.size()-1).contains("节点 TCP 可达");
+    }
+    // Render only our own synthetic fixtures. Keep FLAG_SECURE enabled.
+    private void syncShot(String name)throws Exception{
+        if(!capture)return;
+        rest(360);
+        AtomicReference<Bitmap> bitmap=new AtomicReference<>();
+        ui(()->{
+            android.app.Dialog dialog=activity.dialogs.get(activity.dialogs.size()-1);
+            check((dialog.getWindow().getAttributes().flags&WindowManager.LayoutParams.FLAG_SECURE)!=0,"secure QR window");
+            View v=dialog.findViewById(android.R.id.content);
+            check(v.getWidth()<=activity.getWindow().getDecorView().getWidth(),"dialog width");
+            Bitmap capture=Bitmap.createBitmap(v.getWidth(),v.getHeight(),Bitmap.Config.ARGB_8888);
+            v.draw(new Canvas(capture));bitmap.set(capture);
+            if("camera".equals(name)&&locate("扫码取景") instanceof TextureView preview){
+                Bitmap texture=preview.getBitmap();
+                if(texture!=null){capture.recycle();bitmap.set(texture);}
+            }
+        });
+        try(FileOutputStream out=new FileOutputStream(new File(c.getCacheDir(),"qa-qr-"+name+".png"))){
+            bitmap.get().compress(Bitmap.CompressFormat.PNG,100,out);
+        }finally{bitmap.get().recycle();}
+    }
+    private void importSyncImages(SyncCode.Packet packet,String button,boolean partial)throws Exception{
+        android.content.ContentResolver resolver=c.getContentResolver();
+        List<android.net.Uri> files=new ArrayList<>();
+        try{
+            Intent data=new Intent();
+            android.content.ClipData clips=null;
+            for(int i=packet.count()-1;i>=0;i--){
+                android.content.ContentValues meta=new android.content.ContentValues();
+                meta.put(android.provider.MediaStore.Images.Media.DISPLAY_NAME,"bluewing-qa-"+i+".png");
+                meta.put(android.provider.MediaStore.Images.Media.MIME_TYPE,"image/png");
+                android.net.Uri uri=resolver.insert(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI,meta);
+                check(uri!=null,"synthetic gallery URI");
+                files.add(uri);
+                Bitmap bitmap=SyncImages.draw(packet.frame(i));
+                try(OutputStream os=resolver.openOutputStream(uri)){
+                    check(bitmap.compress(Bitmap.CompressFormat.PNG,100,os),"write synthetic QR image");
+                }finally{bitmap.recycle();}
+                if(clips==null)clips=android.content.ClipData.newRawUri("QR",uri);
+                else clips.addItem(new android.content.ClipData.Item(uri));
+            }
+            if(partial){
+                check(files.size()>1,"missing frame test needs a carousel");
+                // The first URI fails validation. The second still contributes a frame.
+                android.content.ClipData mixed=android.content.ClipData.newPlainText("Unreadable","invalid");
+                mixed.addItem(new android.content.ClipData.Item(files.get(0)));
+                Intent first=new Intent();first.setClipData(mixed);
+                ui(()->activity.onActivityResult(SYNC_IMAGE,Activity.RESULT_OK,first));
+                awaitButton(c.getString(R.string.sync_progress,1,packet.count()));
+                ui(()->check(locate(c.getString(R.string.sync_missing,1))!=null,"resumable missing frame hint"));
+            }
+            if(files.size()==1)data.setData(files.get(0));else data.setClipData(clips);
+            ui(()->activity.onActivityResult(SYNC_IMAGE,Activity.RESULT_OK,data));
+            try{awaitButton(button);}
+            catch(AssertionError failure){
+                syncShot("gallery-failure");throw failure;
+            }
+        }finally{
+            for(android.net.Uri file:files)resolver.delete(file,null,null);
+        }
+    }
+    private SyncCode.Packet qrFixture()throws Exception{
+        JSONObject a=Transfer.node(NODE_URL.replace("tokyo","qr")+"#东京 · 01")
+            .put("reality",true).put("sni","qr.example.invalid").put("fingerprint","chrome")
+            .put("publicKey","AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA").put("shortId","00fa123456789abc")
+            .put("flow","xtls-rprx-vision").put("smuxMode","parallel")
+            .put("id","a").put("groupId","g").put("protocolFallbackId","b");
+        JSONObject b=obj("id","b","type","hysteria2","name","东京 · UDP","server","qr.example.invalid",
+            "port",443,"password","fixture-012","tls",true,"sni","qr.example.invalid");
+        return SyncCode.encode(obj("format",SyncCode.FORMAT,NODES,new JSONArray().put(a).put(b),
+            SUBS,new JSONArray().put(obj("id","g","name","日常线路","url","https://feed.example.invalid/fixture"))));
+    }
+    private void openNodeSync(){
+        AtomicReference<Boolean> shortcut=new AtomicReference<>(false);
+        ui(()->shortcut.set(locate("扫码同步")!=null));
+        if(!shortcut.get())tap("＋ 导入");
+        tap("扫码同步");
+        awaitButton("打开摄像头");
+    }
+    // Requires an isolated emulator with a blank camera image and the
+    // optional camera permission already granted by the test harness.
+    private void syncPause()throws Exception{
+        repository();
+        startApp();go(NODE);openNodeSync();
+        JSONObject original=current();
+        tap("打开摄像头");
+        awaitButton("停止扫描");
+        rest(1500);
+        ui(()->{
+            check(locate("扫码取景") instanceof TextureView,"camera visible");
+            TextureView texture=(TextureView)locate("扫码取景");
+            check(texture.isAvailable()&&texture.getWidth()>0&&texture.getWidth()==texture.getHeight(),"square preview");
+            activity.syncPanel.pause();
+            check(locate("扫码取景")==null,"camera stopped on pause");
+        });
+        awaitButton("打开摄像头");
+        tap("发送");tap("生成同步码");awaitButton("隐藏同步码");
+        ui(()->{
+            activity.syncPanel.pause();
+            check(locate("BlueWing 配置同步码")==null,"QR hidden on pause");
+        });
+        awaitButton("生成同步码");
+        tap("关闭");
+        check(original==current()&&activity.syncPanel==null,"cancelled without writes");
+    }
+    private void syncChecks(boolean camera)throws Exception{
+        Skin.save(c,"current",obj("mode",args.getString("theme","light")));
+        repository();
+        String companies=current().getJSONArray(VPN).toString(),chosen=str(selected(NODES),"id");
+        ProxyRouting routing=ProxyRouting.read(current());
+        SyncCode.Packet source=qrFixture();
+        SyncImport.Review test=SyncImport.inspect(source);
+        check(test.merge().conflicts.size()==2&&test.merge().pairCount==1,"detect local conflicts and backup");
+        check(test.merge().conflicts.stream().noneMatch(change->change.detail().contains("/fixture")),
+            "comparison shows subscription host only");
+        check(test.merge().conflicts.stream().anyMatch(change->change.detail().contains("qr.example.invalid:443")),
+            "comparison shows destination");
+        check(test.merge().nodes.size()==5&&test.overwrite().nodes.size()==4,"merge keeps both, overwrite keeps ids");
+        check(test.merge().groups.size()==2&&test.overwrite().groups.size()==1,"feed collision choices");
+        update(c,root->root.put("testChange",true));
+        boolean stale=false;
+        try{SyncImport.save(c,test,true);}catch(IOException expected){stale=true;}
+        check(stale&&list(NODES).size()==4,"stale preview rejected");
+        boolean expired=false;
+        try{SyncCode.validate(SyncCode.now()-1);}catch(IOException expected){expired=true;}
+        check(expired,"expired packet rejected");
+        String changed=source.frame(0).replaceFirst("BW1:","https://");
+        boolean wrong=false;
+        try{new SyncCode.Collector().accept(changed);}catch(IOException expected){wrong=true;}
+        check(wrong,"does not open arbitrary URLs");
+        JSONObject deep=source.open();
+        JSONArray nested=new JSONArray();
+        for(int i=0;i<12;i++)nested=new JSONArray().put(nested);
+        deep.getJSONArray(NODES).getJSONObject(0).put("unused",nested);
+        boolean rejected=false;
+        try{SyncCode.encode(deep).open();}catch(IOException expected){rejected=true;}
+        check(rejected,"excessive JSON nesting rejected");
+        SyncProfiles.Display demo=SyncProfiles.generate(current(),0);
+        check(!demo.packet().open().toString().contains("test-only-password"),"no company secrets");
+        SyncCode.Collector collector=new SyncCode.Collector();
+        SyncCode.Packet parsed=null;
+        for(int i=demo.packet().count()-1;i>=0;i--){
+            String frame=demo.packet().frame(i);
+            Bitmap code=SyncImages.draw(frame);
+            String decoded=SyncImages.bitmap(code);code.recycle();
+            check(frame.equals(decoded),"ZXing bitmap round trip");
+            parsed=collector.accept(decoded);
+            check(collector.accept(decoded)==null||i==0,"repeat carousel frame");
+        }
+        check(parsed!=null&&parsed.data().equals(demo.packet().data()),"reverse order assembly");
+        startApp();go(NODE);openNodeSync();syncShot("receive");
+        tap("发送");syncShot("scope");tap("生成同步码");
+        awaitButton("隐藏同步码");syncShot("send");
+        tap("隐藏同步码");tap("接收");
+        if(camera){
+            tap("打开摄像头");
+            rest(2600);syncShot("camera");
+            awaitButton("确认合并");syncShot("review");
+            check(current().optJSONObject(SyncProfiles.BACKUPS)==null,"scan never commits before confirmation");
+            tap("覆盖");tap("确认覆盖");waitFor(()->activity.syncPanel==null,"saved QR");
+        }else{
+            importSyncImages(source,"确认合并",true);
+            check(current().optJSONObject(SyncProfiles.BACKUPS)==null,"no writes on gallery preview");
+            rest(380);syncShot("review");tap("覆盖");tap("确认覆盖");waitFor(()->activity.syncPanel==null,"saved QR");
+        }
+        check(list(NODES).size()==4&&list(SUBS).size()==1,"no duplicate after overwrite");
+        check(chosen.equals(str(selected(NODES),"id"))&&"qr.example.invalid".equals(str(selected(NODES),"server")),"preserve selected id");
+        check(str(selected(NODES),"groupId").equals(str(list(SUBS).get(0),"id")),"subscription re-keyed");
+        check(ProxyRouting.read(current()).equals(routing),"local routing unchanged");
+        check(companies.equals(current().getJSONArray(VPN).toString()),"corporate VPN untouched");
+        SyncProfiles.Display result=SyncProfiles.generate(current(),0);
+        check(result.pairs()==1&&result.nodes()==5&&result.groups()==1,"backup retained outside mobile runtime");
+        check(!Transfer.exportFile(false).contains("fixture-012"),"standby not in file export");
+        check(!SyncImport.inspect(result.packet()).merge().changes(),"repeated Android scan has no changes");
+        for(int i=0;i<result.packet().count();i++){
+            Bitmap code=SyncImages.draw(result.packet().frame(i));
+            try(FileOutputStream out=new FileOutputStream(new File(c.getCacheDir(),"qa-qr-out-"+i+".png"))){
+                code.compress(Bitmap.CompressFormat.PNG,100,out);
+            }finally{code.recycle();}
+        }
+        message("Return QR frames "+result.packet().count());
+        SyncProfiles.Display active=SyncProfiles.generate(current(),1);
+        check(active.nodes()==2&&active.pairs()==1&&active.groups()==0,"share current and backup without feed");
+        if(!camera){
+            JSONArray returned=active.packet().open().getJSONArray(NODES);
+            check(returned.getJSONObject(0).getBoolean("reality")&&"xtls-rprx-vision".equals(returned.getJSONObject(0).getString("flow")),"Reality Vision preserved");
+            check("parallel".equals(returned.getJSONObject(0).getString("smuxMode")),"desktop preference retained");
+            check(returned.getJSONObject(1).getBoolean("tls")&&"qr.example.invalid".equals(returned.getJSONObject(1).getString("sni")),"standby TLS preserved");
+            JSONObject moved=active.packet().open();
+            JSONArray pair=moved.getJSONArray(NODES);
+            for(int i=0;i<2;i++)pair.getJSONObject(i).put("server","new.example.invalid");
+            SyncImport.Plan move=SyncImport.inspect(SyncCode.encode(moved)).overwrite();
+            check(move.error.isEmpty()&&move.pairConflict&&"new.example.invalid".equals(str(move.backups.optJSONObject(chosen),"server")),"entire pair can move after confirmation");
+            pair.remove(1);
+            check(SyncImport.inspect(SyncCode.encode(moved)).overwrite().error.contains("主备"),"orphaned standby blocked");
+            JSONObject before=current();
+            openNodeSync();
+            importSyncImages(result.packet(),"完成",false);
+            tap("完成");
+            waitFor(()->activity.syncPanel==null,"closed duplicate preview");
+            check(before==current(),"multi-image repeat does not write");
+            openNodeSync();
+            importSyncImages(demo.packet(),"确认合并",false);
+            tap("确认合并");
+            waitFor(()->activity.syncPanel==null,"merged QR");
+            check(list(NODES).size()==5&&list(SUBS).size()==2,"gallery merge keeps both versions");
+            check(chosen.equals(str(selected(NODES),"id"))&&companies.equals(current().getJSONArray(VPN).toString()),"merge preserves current and VPN");
+            check(ProxyRouting.read(current()).equals(routing),"merge preserves routing");
+        }
+        update(c,root->erase(root,NODES,chosen));
+        check(!current().has(SyncProfiles.BACKUPS),"removed primary releases standby");
+        go(FILES);tap("扫码同步");tap("关闭");rest(180);
+        check(activity.syncPanel==null,"scope disposed after dismissal");
+    }
+    private void publicTools()throws Exception{
+        Skin.save(c,"current",obj("mode",args.getString("theme","light")));
+        repository();
+        String companies=current().getJSONArray(VPN).toString(),node=str(selected(NODES),"id");
+        String web=Transfer.exportFile(false,true);
+        check(!web.contains(SUB_URL)&&!web.contains("test-only-password"),"web transfer includes no feed or company");
+        Transfer.Review inspect=Transfer.inspect(web);
+        check(inspect.summary().contains("4 项重复"),"preview duplicate nodes without creating any");
+        check(!inspect.changes(),"duplicate-only file needs no write");
+        String approved=Transfer.checkExport(current(),true);
+        check(Transfer.checkedExport(true,approved).equals(web),"preflight matches output");
+        check(!Transfer.webCompatible(copy(selected(NODES)).put("name","x".repeat(101))),"web name length limit");
+        boolean rejected=false;
+        try{Transfer.checkedExport(false,approved);}catch(IOException e){rejected=true;}
+        check(rejected,"changing target or payload invalidates export approval");
+        check(!Transfer.inspect(obj("format","bluewing-profiles-v1",NODES,new JSONArray()
+            .put(obj("type","unsupported"))).toString()).changes(),"explain skipped protocols without a write");
+        update(c,r->r.put(ProxyRouting.DOMESTIC,true).put(ProxyRouting.BYPASS,new JSONArray()).remove(ProxyRouting.PREVIOUS));
+        boolean stale=false;
+        try{Transfer.merge(c,web,inspect);}catch(IOException e){stale=true;}
+        check(stale,"reject a changed import base");
+        long now=System.currentTimeMillis();
+        JSONObject event=obj("time",now-100,"step","代理 · 东京","message","测试复查");
+        JSONArray entries=new JSONArray().put(event).put(copy(event).put("time",now-301000))
+            .put(copy(event).put("step","企业 · 办公")).put(copy(event).put("message","分流 · 路由"));
+        check(Troubleshoot.nearby(entries,now).size()==1,"only nearby public network events");
+        check(Troubleshoot.observed(null).equals("未观察到"),"no capture is not a direct connection");
+        Traffic samples=new Traffic(0);
+        Traffic.Frame frame=samples.sample(1000,"{\"101\":[18,40,"+(now-5000)+","+now+"]}");
+        String exits=Troubleshoot.observed(frame.apps.get(0));
+        check(exits.contains("代理")&&exits.contains("直连"),"both exits recorded");
+        check(Troubleshoot.validTarget("chatgpt.com")&&Troubleshoot.validTarget("2001:db8::1")
+            &&Troubleshoot.validTarget("223.5.5.5"),"valid targets");
+        for(String bad:new String[]{"::1::3","1000.2.1.1","a..b","a.b:443","a.test/path","example.invalid@local"})
+            check(!Troubleshoot.validTarget(bad),"invalid target "+bad);
+        JSONObject fast=obj("stage","done","ms",50,"bytes",524288),slow=copy(fast).put("ms",150);
+        List<JSONObject> first=Arrays.asList(fast,fast),second=Arrays.asList(fast,slow);
+        for(String kind:new String[]{"long","download","upload"}){
+            check(PublicMeasure.winner(kind,Arrays.asList(first,second))==0,"slower sample decides "+kind);
+            check(PublicMeasure.winner(kind,Arrays.asList(first,first))==-1,"tie "+kind);
+            check(PublicMeasure.winner(kind,Arrays.asList(first,Collections.singletonList(slow)))==-1,"insufficient "+kind);
+            check(PublicMeasure.winner(kind,Arrays.asList(first,Arrays.asList(slow,obj("failure","timeout"))))==-1,"failure "+kind);
+        }
+        startApp();demo(true);
+        CompanyVpnService.runningRouting=ProxyRouting.read(current());
+        long started=CompanyVpnService.started;
+        go(APPS);rest(620);tap("国内网站直连");awaitButton("重连生效");tap("重连生效");
+        sheetShot("policy");tap("撤销上次分流更改");
+        waitFor(()->!CompanyVpnService.routingPending(),"undo current policy");
+        awaitButton("分流预览");
+        ui(()->check(((CompoundButton)locate("国内网站直连")).isChecked(),"restore switch state"));
+        tap("分流预览");
+        ui(()->check(locate("撤销上次分流更改")==null&&locate("重新连接")==null,"one undo, no restart"));
+        tap("完成");
+        go(NODE);rest(350);screenshot("candidates");
+        tap("按用途选线");tap("视频下载");tap("文件上传");
+        tap("取消选择 香港 · 03");
+        ui(()->check(locate("候选节点 · 2/3")!=null,"explicit shortlist"));
+        tap("选择 洛杉矶 · 04");sheetShot("quality");
+        tap("开始对比");
+        ui(()->check(locate("请确认网络可用。企业 VPN 或其他 VPN 使用期间暂停公网实测。")!=null,"no network in lab"));
+        tap("关闭");
+        AtomicReference<Boolean> valid=new AtomicReference<>(true);
+        String prior=CompanyVpnService.target;
+        ui(()->activity.confirmRecommendation(list(NODES).get(1),valid::get));
+        rest(420);
+        valid.set(false);
+        tap("确认切换");
+        check(prior.equals(CompanyVpnService.target)&&started==CompanyVpnService.started,"stale comparison preserves current connection");
+        go(HOME);
+        ui(()->{
+            if(locate("排查")!=null)locate("排查").performClick();
+            else new Ranking(activity).open(false);
+        });
+        rest(530);ui(()->{if(locate("排查目标")==null)locate("连接排查").performClick();});
+        rest(650);
+        ui(()->check(locate("未观察到")!=null&&locate("排查目标")!=null,"open report from home or compact ranking"));
+        tap("国内网站");
+        waitFor(()->{
+            AtomicReference<Boolean> match=new AtomicReference<>(false);
+            ui(()->match.set(locate("直连 · 国内域名")!=null));
+            return match.get();
+        },"embedded domestic matcher");
+        sheetShot("report");
+        tap("Codex");
+        rest(430);ui(()->check(locate("代理 · 未命中国内规则")!=null,"public target prediction"));
+        tap("关闭");
+        CompanyVpnService.traffic=frame;
+        ui(()->new Ranking(activity).open(false));rest(580);tap("排查 UID 101");rest(550);
+        ui(()->check(locate(exits)!=null,"UID evidence survives selection"));
+        tap("关闭");
+        go(FILES);tap("跨设备配置");tap("Linux 网页端");
+        ui(()->check(locate("可导出 4 个节点 · 0 个订阅\n网页端仅导入节点，最多 200 个、128 KiB。将跳过 1 个订阅。")!=null,"web export scope"));
+        tap("关闭");
+        ui(()->new ExchangeFiles(activity).review(web,inspect));rest(420);
+        ui(()->check(locate("确认导入")==null,"no redundant write for a duplicate-only file"));
+        tap("完成");
+        // Exercise registration, debounce and cancellation with the lab in
+        // airplane mode. No public destinations or gateway access required.
+        List<String> feedback=new CopyOnWriteArrayList<>();
+        PublicNetwork monitor=new PublicNetwork(c.getSystemService(ConnectivityManager.class),
+            proxymobile.Proxymobile.newProxy(),"127.0.0.1",1,feedback::add);
+        try{
+            ui(()->{monitor.start();monitor.retry();monitor.retry();});
+            waitFor(()->!feedback.isEmpty(),"offline handover");
+            check(feedback.size()==1&&feedback.get(0).contains("未找到可用网络"),"debounced offline check");
+            ui(()->{monitor.retry();monitor.close();monitor.retry();});
+            rest(1170);
+            check(feedback.size()==1,"closed session cannot retry");
+        }finally{ui(monitor::close);}
+        check(CompanyVpnService.started==started&&CompanyVpnService.is(NODES,node),"public session preserved");
+        check(companies.equals(current().getJSONArray(VPN).toString()),"no enterprise changes");
+        ui(()->{CompanyVpnService.kind=VPN;new Troubleshoot(activity).open();});
+        rest(420);ui(()->check(locate("测试公网节点")==null&&locate("查看企业接入")!=null,"corporate guard"));
+        tap("关闭");demo(false);CompanyVpnService.runningRouting=null;
+        message("Public previews, rollback, migration, quality and UID checks passed");
     }
     private void demo(boolean active){
         ui(()->{
@@ -1032,7 +1494,8 @@ public final class OfflineChecks extends Instrumentation {
         rest(350);checkSlide(nodes,1,1);
         slide(nodes,DOWN,1,false);slide(nodes,MOVE,.97f,true);slide(nodes,UP,0,false);
         rest(350);checkSlide(nodes,1,1);
-        tap(nodes);go(SETTINGS);tap("主题与动效");
+        tap(nodes);go(SETTINGS);
+        tap(activity.windowLayout().columns?"设置 · 主题与动效":"主题与动效");
         slide(themes,DOWN,0,false);slide(themes,MOVE,1.56f,false);checkSlide(themes,1.56f,0);
         screenshot("slide-themes");
         slide(themes,UP,1.56f,false);rest(420);checkSlide(themes,2,2);
@@ -1166,14 +1629,23 @@ public final class OfflineChecks extends Instrumentation {
             }
         }
         if(args.containsKey("captureKey")){mark("done");rest(1800);}
-        tap("节点");tap("设置");tap("订阅管理");
-        ui(()->{checkTab(bottomBar(),NODE);check(activity.subscriptions,"open subscriptions from settings");});
-        ui(activity::goBack);rest(520);ui(()->checkTab(bottomBar(),SETTINGS));
+        boolean columns=activity.windowLayout().columns;
+        tap("节点");tap("设置");tap(columns?"设置 · 订阅管理":"订阅管理");
+        if(columns){
+            ui(()->{
+                checkTab(bottomBar(),SETTINGS);
+                check(activity.settingsSection==FEEDS&&locate("设置 · 订阅管理").isSelected(),
+                    "landscape subscriptions stay in the settings detail pane");
+            });
+        }else{
+            ui(()->{checkTab(bottomBar(),NODE);check(activity.subscriptions,"open subscriptions from settings");});
+            ui(activity::goBack);rest(520);ui(()->checkTab(bottomBar(),SETTINGS));
+        }
         ui(activity::goBack);rest(520);ui(()->{
             checkTab(bottomBar(),NODE);check(!activity.subscriptions,"return to the exact node section");
         });
-        tap("企业 VPN");tap("设置");tap("主题与动效");tap("设置");
-        ui(()->check(locate("主题与动效")!=null,"settings tab returns from a subpage"));
+        tap("企业 VPN");tap("设置");tap(columns?"设置 · 主题与动效":"主题与动效");tap("设置");
+        ui(()->check(locate(columns?"设置 · 主题与动效":"主题与动效")!=null,"settings tab returns from a subpage"));
         ui(activity::goBack);rest(520);ui(()->checkTab(bottomBar(),COMPANY));
         ui(()->{activity.go(NODE);activity.redraw();activity.go(COMPANY);activity.go(HOME);});
         rest(700);ui(()->checkTab(bottomBar(),HOME));
@@ -1189,7 +1661,12 @@ public final class OfflineChecks extends Instrumentation {
         rest(700);
         ui(()->{
             View home=locate("首页");
-            check(home!=null&&locate("实时流量")!=null&&locate("应用排行")!=null,"settle on latest tab");
+            check(home!=null&&locate("实时流量")!=null,"settle on latest tab");
+            WindowLayout layout=activity.windowLayout();
+            if(layout.wideHome?layout.shortLandscape:layout.contentHeight<575){
+                // Compact charts open the ranking from each metric instead of a header link.
+                check(locate("下载")!=null&&locate("上传")!=null&&locate("本次累计")!=null,"compact traffic actions");
+            }else check(locate("应用排行")!=null,"traffic ranking link");
             ViewGroup nav=(ViewGroup)home.getParent();
             while(nav!=null&&!(nav instanceof BottomBar))nav=nav.getParent() instanceof ViewGroup v?v:null;
             check(nav instanceof BottomBar,"bottom bar survives rapid changes");
@@ -1445,6 +1922,11 @@ public final class OfflineChecks extends Instrumentation {
             String action=args.getString("mode","full");
             switch(action){
                 case "full"->{Skin.save(c,"current",obj());repository();renderChecks();}
+                case "routing"->routingChecks();
+                case "publicTools"->publicTools();
+                case "qrSync","qrCamera"->syncChecks(action.equals("qrCamera"));
+                case "qrPause"->syncPause();
+                case "handover"->handover();
                 case "updates"->{
                     if(args.containsKey("theme")){
                         update(c,root->root.put(MARKER,true));

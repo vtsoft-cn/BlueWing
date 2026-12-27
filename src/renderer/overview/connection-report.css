@@ -1,0 +1,32 @@
+.bw-report { display:grid; gap:14px; padding:20px; min-width:0; color:var(--bw-ink); font-size:13px; container-type:inline-size; }
+.bw-report :is(header,footer,h3,h4,form,label,.bw-report-presets) { display:flex; align-items:center; gap:8px; min-width:0; }
+.bw-report :is(header,footer,.bw-report-presets) { flex-wrap:wrap; }
+.bw-report :is(header,footer) { justify-content:space-between; }
+.bw-report :is(h3,h4) { font-size:16px; font-weight:660; margin:0; }
+.bw-report h4 { font-size:13px; }
+.bw-report :is(h3,h4) svg { color:var(--bw-accent); }
+.bw-report :is(p,small,footer,.bw-report-presets span,time) { font-size:12px; line-height:1.6; color:var(--bw-muted); margin:0; font-weight:400; }
+.bw-report :is(select,label) { height:40px; padding:0 12px; border:1px solid var(--bw-line); border-radius:var(--bw-control); background:var(--bw-base); color:var(--bw-ink); }
+.bw-report label { flex:1; }
+.bw-report label svg { flex:none; color:var(--bw-muted); }
+.bw-report :is(select,label):focus-within { border-color:var(--bw-accent); }
+.bw-report select { width:26%; text-overflow:ellipsis; }
+.bw-report label input { flex:1; background:none; min-width:0; color:inherit; outline:none; font-size:14px; border:0; padding:0; }
+.bw-report-presets button { background:var(--bw-tint); color:var(--bw-accent); border-radius:var(--bw-control); padding:6px 11px; font-size:12px; }
+.bw-report-presets button:hover { box-shadow:inset 0 0 0 1px var(--bw-accent); }
+.bw-report-columns { display:grid; grid-template-columns:1fr 1fr 1.05fr; border:1px solid var(--bw-line); border-radius:var(--bw-control); overflow-wrap:anywhere; }
+.bw-report article { min-width:0; padding:15px; display:flex; flex-direction:column; gap:7px; align-items:flex-start; }
+.bw-report article+article { border-left:1px solid var(--bw-line); }
+.bw-report article b { display:block; font-size:15px; font-weight:640; }
+.bw-report article button:not(.bw-link) { display:flex; align-items:baseline; gap:7px; text-align:left; font-size:12px; }
+.bw-report article button:hover { color:var(--bw-accent); }
+.bw-report time { font-variant-numeric:tabular-nums; }
+@container (max-width:660px) {
+  .bw-report form { flex-wrap:wrap; }
+  .bw-report form select { width:100%; }
+  .bw-report-columns { grid-template-columns:1fr; }
+  .bw-report article+article { border:0; border-top:1px solid var(--bw-line); }
+  .bw-report :is(button,select) { min-height:38px; }
+  .bw-report-presets { gap:5px; }
+  .bw-report-presets button { padding:6px 9px; }
+}

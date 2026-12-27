@@ -9,6 +9,9 @@ import android.app.PendingIntent;
 import android.content.Intent;
 import android.net.ConnectivityManager;
 import android.net.LinkProperties;
+import android.net.Network;
+import android.net.NetworkCapabilities;
+import android.net.NetworkRequest;
 import android.net.VpnService;
 import android.os.Build;
 import android.os.ParcelFileDescriptor;
@@ -35,6 +38,7 @@ import proxymobile.Proxymobile;
 public final class CompanyVpnService extends VpnService {
     static final String CONNECT="cn.vtsoft.bluewing.CONNECT";
     static final String REPROBE="cn.vtsoft.bluewing.REPROBE";
+    static final String APPLY_ROUTING="cn.vtsoft.bluewing.APPLY_ROUTING";
     static final String DISCONNECT="cn.vtsoft.bluewing.DISCONNECT";
     private static final String CHANNEL="bluewing-connection";
     private static final int NOTICE=11;
@@ -47,6 +51,24 @@ public final class CompanyVpnService extends VpnService {
     static volatile long started;
     static volatile Challenge pending;
     static volatile Traffic.Frame traffic=Traffic.EMPTY;
+    static volatile ProxyRouting runningRouting;
+    static volatile proxymobile.Platform publicPlatform;
+    static PublicNetwork network;
+    private void detachPublic(){
+        publicPlatform=null;
+        if(network!=null){network.close();network=null;}
+    }
+    static boolean routingPending(){
+        ProxyRouting active=runningRouting;
+        return online()&&NODES.equals(kind)&&active!=null&&!active.equals(ProxyRouting.read(current()));
+    }
+    static String routingSummary(){
+        return routingPending()?"已保存 · 重连公网代理后生效":ProxyRouting.read(current()).summary();
+    }
+    static boolean canReapply(Intent intent){
+        return APPLY_ROUTING.equals(intent.getAction())&&routingPending()&&is(NODES,intent.getStringExtra("id"))
+            &&started==intent.getLongExtra("session",-1)&&find(NODES,target)!=null;
+    }
     static boolean busy(){return !phase.equals("未连接")&&!phase.equals("连接失败");}
     static boolean online(){return phase.equals("已连接");}
     static boolean is(String array,String id){return busy()&&array.equals(kind)&&target.equals(id);}
@@ -84,19 +106,24 @@ public final class CompanyVpnService extends VpnService {
             }
             return START_NOT_STICKY;
         }
-        if(intent==null||!CONNECT.equals(intent.getAction())){
+        boolean reapply=intent!=null&&APPLY_ROUTING.equals(intent.getAction());
+        if(reapply){
+            // A delayed tap must never replace a different node or a company connection.
+            if(active==null){stopSelfResult(startId);return START_NOT_STICKY;}
+            if(active.cancelled||!canReapply(intent))return START_NOT_STICKY;
+        }else if(intent==null||!CONNECT.equals(intent.getAction())){
             if(active==null)stopSelfResult(startId);
             else if(intent==null||!intent.hasExtra("session")
                     ||(is(VPN,intent.getStringExtra("id"))&&started==intent.getLongExtra("session",-1)))disconnect();
             return START_NOT_STICKY;
         }
-        String requested=intent.getStringExtra("kind"),id=intent.getStringExtra("id");
+        String requested=reapply?NODES:intent.getStringExtra("kind"),id=intent.getStringExtra("id");
         if((!VPN.equals(requested)&&!NODES.equals(requested))||id==null||id.isEmpty()){
             if(active==null)stopSelfResult(startId);
             return START_NOT_STICKY;
         }
         if(active!=null){
-            if(is(requested,id)&&!active.cancelled)return START_NOT_STICKY;
+            if(!reapply&&is(requested,id)&&!active.cancelled)return START_NOT_STICKY;
             active.cancel();
         }
         Attempt run=new Attempt(requested,id);
@@ -111,8 +138,18 @@ public final class CompanyVpnService extends VpnService {
 
     private void render(Attempt run,String state){
         if(destroyed||active!=run)return;
+        detachPublic();
         phase=state;
-        if(state.equals("已连接"))started=SystemClock.elapsedRealtime();
+        runningRouting=state.equals("已连接")?run.routing:null;
+        if(state.equals("已连接")){
+            started=SystemClock.elapsedRealtime();
+            if(NODES.equals(run.list)&&!run.cancelled&&run.proxy!=null){
+                publicPlatform=run;
+                network=new PublicNetwork(getSystemService(ConnectivityManager.class),run.proxy,
+                    str(run.config,"server"),run.config.optInt("port"),run::log);
+                network.start();
+            }
+        }
         NotificationManager manager=getSystemService(NotificationManager.class);
         manager.createNotificationChannel(new NotificationChannel(CHANNEL,"BlueWing 连接",NotificationManager.IMPORTANCE_LOW));
         int flags=PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE;
@@ -133,7 +170,8 @@ public final class CompanyVpnService extends VpnService {
 
     private void finish(Attempt run,String problem){
         if(active!=run||destroyed)return;
-        active=null;pending=null;lineHealth=null;
+        detachPublic();
+        active=null;pending=null;lineHealth=null;runningRouting=null;
         if(run.cancelled&&VPN.equals(run.list)&&started!=0){
             android.widget.Toast.makeText(this,"已断开「"+title+"」",android.widget.Toast.LENGTH_SHORT).show();
         }
@@ -150,20 +188,47 @@ public final class CompanyVpnService extends VpnService {
     }
     @Override public void onRevoke(){MAIN.post(this::disconnect);}
     @Override public void onDestroy(){
-        destroyed=true;
+        destroyed=true;detachPublic();
         if(active!=null){
-            active.cancel();active=null;
+            active.cancel();active=null;runningRouting=null;
             pending=null;lineHealth=null;phase="未连接";started=0;changed();
         }
         super.onDestroy();
     }
-    private String resolvers(){
-        ConnectivityManager manager=getSystemService(ConnectivityManager.class);
-        LinkProperties link=manager.getLinkProperties(manager.getActiveNetwork());
+    static String resolvers(LinkProperties link){
         StringJoiner result=new StringJoiner(" ");
         if(link!=null)for(InetAddress ip:link.getDnsServers())
             if(!ip.isAnyLocalAddress()&&!ip.isLoopbackAddress())result.add(ip.getHostAddress());
         return result.toString();
+    }
+
+    /** The old VPN can still be Android's default network just after its TUN
+     * closes. Never feed that tunnel's DNS into the new public proxy. */
+    static String proxyResolvers(ConnectivityManager manager)throws InterruptedException{
+        Network activeNetwork=manager.getActiveNetwork();
+        NetworkCapabilities caps=activeNetwork==null?null:manager.getNetworkCapabilities(activeNetwork);
+        if(caps!=null&&caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)){
+            String dns=resolvers(manager.getLinkProperties(activeNetwork));
+            if(!dns.isEmpty())return dns;
+        }
+        NetworkRequest request=new NetworkRequest.Builder()
+            .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN).build();
+        class Underlay extends ConnectivityManager.NetworkCallback {
+            final CountDownLatch ready=new CountDownLatch(1);
+            volatile String servers="";
+            @Override public void onLinkPropertiesChanged(Network network,LinkProperties link){
+                String dns=resolvers(link);
+                if(!dns.isEmpty()&&servers.isEmpty()){servers=dns;ready.countDown();}
+            }
+        }
+        Underlay callback=new Underlay();
+        if(Build.VERSION.SDK_INT>=31)manager.registerBestMatchingNetworkCallback(request,callback,MAIN);
+        else manager.registerNetworkCallback(request,callback,MAIN);
+        try{
+            callback.ready.await(800,TimeUnit.MILLISECONDS);
+            return callback.servers;
+        }finally{manager.unregisterNetworkCallback(callback);}
     }
 
     private final class Attempt implements Runnable,mobile.Platform,proxymobile.Platform {
@@ -176,6 +241,7 @@ public final class CompanyVpnService extends VpnService {
         ScheduledFuture<?> meter;
         long since;
         JSONObject config;
+        ProxyRouting routing;
         Attempt(String list,String key){this.list=list;this.key=key;this.trace=(list.equals(VPN)?"企业":"代理")+" · "+id().substring(0,6);}
         void log(String text){Journal.log(CompanyVpnService.this,trace,text);}
         void status(String value){
@@ -201,14 +267,18 @@ public final class CompanyVpnService extends VpnService {
                 check();
                 config=find(list,key);
                 if(config==null)throw new IOException("该配置已删除，请重新选择");
-                String dns=resolvers();
+                ConnectivityManager manager=getSystemService(ConnectivityManager.class);
                 log("开始 · "+str(config,"name")+" · "+str(config,list.equals(VPN)?"host":"server")+":"+config.getInt("port"));
                 if(list.equals(NODES)){
+                    routing=ProxyRouting.read(current());
+                    String dns=proxyResolvers(manager);
+                    check();
+                    log("分流 · "+routing.summary()+" · 本机 DNS "+(dns.isEmpty()?"不可用，使用代理解析":dns));
                     proxy=Proxymobile.newProxy();check();
-                    proxy.start(Transfer.link(config,false),dns,this);check();
+                    proxy.start(Transfer.link(config,false),dns,routing.domestic(),this);check();
                     report("ready","公网代理已启动 · IPv4 / IPv6");
                     stop.await();
-                }else connectCompany(dns);
+                }else connectCompany(resolvers(manager.getLinkProperties(manager.getActiveNetwork())));
             }catch(Exception|LinkageError e){
                 if(!cancelled){
                     problem=Journal.describe(e);
@@ -273,10 +343,9 @@ public final class CompanyVpnService extends VpnService {
             Builder builder=new Builder().setSession("BlueWing · "+str(config,"name"))
                 .setMtu(1400).addAddress("172.19.0.1",30).addAddress("fdfe:dcba:9876::1",126)
                 .addRoute("0.0.0.0",0).addRoute("::",0).addDnsServer("172.19.0.2");
-            org.json.JSONArray bypass=current().optJSONArray("bypass");
-            if(bypass!=null)for(int i=0;i<bypass.length();i++){
-                try{builder.addDisallowedApplication(bypass.getString(i));}
-                catch(android.content.pm.PackageManager.NameNotFoundException ignored){log("已卸载 · "+bypass.getString(i));}
+            for(String name:routing.bypass()){
+                try{builder.addDisallowedApplication(name);}
+                catch(android.content.pm.PackageManager.NameNotFoundException ignored){log("已卸载 · "+name);}
             }
             try(ParcelFileDescriptor fd=builder.establish()){
                 if(fd==null)throw new IOException("未获得 Android VPN 授权");

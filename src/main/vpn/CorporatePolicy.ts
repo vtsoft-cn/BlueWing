@@ -92,6 +92,13 @@ export class CorporatePolicy {
   getResources(id: string): VpnResources | undefined {
     return structuredClone(this.resources.get(id));
   }
+  /** Read-only guard for public diagnostics, including revoked and offline destinations. */
+  reservedTargets(profile: VpnProfile): readonly VpnTarget[] {
+    const cached = this.resources.get(profile.id);
+    return [...(this.protectedTargets.get(profile.id) ?? []), ...profile.targets, ...(cached?.targets ?? []),
+      ...this.discovery.targets(profile), ...Object.entries({ ...cached?.hosts, ...profile.hosts })
+        .map(([domain, ips]) => ({ domains: [domain], cidrs: ips }))];
+  }
   isProtected(id: string): boolean {
     return this.guardedIds.has(id);
   }

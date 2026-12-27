@@ -33,6 +33,8 @@
 | --- | --- | --- |
 | Electron | MIT；Chromium、Node.js 等另有许可 | 发行目录须保留 Electron 的 `LICENSE.electron.txt`、`LICENSES.chromium.html` 等原文件。 |
 | React、React DOM、scheduler | MIT | 生产依赖许可原文见 `LICENSES/npm/`。 |
+| [jsQR](https://github.com/cozmo/jsQR) 和 [QR Code Generator](https://github.com/kazuhikoarase/qrcode-generator) | [Apache-2.0](LICENSES/npm/jsqr_1.4.0/LICENSE) 和 [MIT](LICENSES/npm/qrcode-generator_2.0.4/LICENSE) | 桌面与网页端本地识别、生成二维码。 |
+| [ZXing Core 3.5.3](https://github.com/zxing/zxing/tree/zxing-3.5.3) | [Apache-2.0](LICENSES/upstream/zxing-core.txt) | Android 本地识别、生成二维码。 |
 | Lucide React 图标 | ISC，含源自 Feather 的 MIT 许可部分 | 见[原始声明](LICENSES/npm/lucide-react_0.475.0/LICENSE)。BlueWing 自有图标单独核对。 |
 | Vite、Tailwind CSS、PostCSS 等构建工具 | 各自包声明的许可 | 锁定在 `package-lock.json`，通常不作为应用运行依赖；不得删除源码中各自版权声明。 |
 

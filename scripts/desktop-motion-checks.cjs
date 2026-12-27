@@ -3,7 +3,7 @@
 const assert = require('node:assert/strict');
 const { setTimeout: wait } = require('node:timers/promises');
 
-module.exports = async function checkTrafficMotion({page, js, ready, click, press, tab, geometry, apps}) {
+module.exports = async function checkTrafficMotion({page, js, ready, click, press, tab, geometry, apps, applyPreview}) {
   const locationOf = async selector => js(`(()=>{
     const bounds=document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();
     return {x:Math.round(bounds.left+bounds.width/2),y:Math.round(bounds.top+bounds.height/2)};
@@ -86,6 +86,7 @@ module.exports = async function checkTrafficMotion({page, js, ready, click, pres
     if(reverse||outside) await pointer('mouseMove',release,true);
     const verify=!outside&&!reverse&&!escape&&track!=='.bw-select-list' ? await watchLanding(track) : null;
     await pointer('mouseUp',release,false,155);
+    if (verify && track === '.bw-policy') await applyPreview();
     await ready('!document.querySelector("[data-scrub],[data-aim]")');
     if(verify) { await wait(210); await verify(); }
   }
@@ -324,7 +325,8 @@ module.exports = async function checkTrafficMotion({page, js, ready, click, pres
     await pointer('mouseDown',side(dir*7),true);
     await pointer('mouseMove',side(-dir*7),true);
     const verify=await watchLanding(sw+' .bw-switch');
-    await pointer('mouseUp',side(-dir*7),false,310);
+    await pointer('mouseUp',side(-dir*7),false,150);
+    await applyPreview();
     await verify();
     assert.equal(await state(),String(dir<0),'switch drag');
   }

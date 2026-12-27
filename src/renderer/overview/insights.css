@@ -1,4 +1,6 @@
 .bw-insights { font-size: 13px; }
+.bw-insights > .bw-report { margin-bottom: 16px; }
+.bw-insights .bw-report h4 { margin: 0 0 10px; }
 .bw-inspect-grid, .bw-diagnostics {
   display: grid; grid-template-columns: minmax(275px,.95fr) minmax(0,1.7fr); gap: var(--bw-gap); align-items: start;
 }

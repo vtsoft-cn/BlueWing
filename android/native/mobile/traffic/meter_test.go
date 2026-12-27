@@ -24,6 +24,19 @@ func TestUploadAndReply(t *testing.T) {
 		t.Fatal(m.Snapshot(), calls)
 	}
 }
+func TestPublicPathsRemainSessionLocal(t *testing.T) {
+	m := New(nil)
+	c := m.counter(42)
+	c.Routed("proxy")
+	c.Routed("direct")
+	c.Up.Add(5)
+	if c.directAt.Load() == 0 || c.proxyAt.Load() == 0 || m.Snapshot() != `{"42":[5,0]}` || m.PublicSnapshot() == m.Snapshot() {
+		t.Fatal("mixed public and enterprise snapshots")
+	}
+	if New(nil).PublicSnapshot() != "{}" {
+		t.Fatal("old session retained")
+	}
+}
 func TestBounded(t *testing.T) {
 	m := New(func(p int32, l string, lp int32, r string, rp int32) int32 { return lp })
 	for n := 0; n < 4600; n++ {

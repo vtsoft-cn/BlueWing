@@ -8,6 +8,7 @@ import android.content.ClipData;
 import android.net.Uri;
 import android.view.View;
 import android.widget.*;
+import org.json.JSONObject;
 import java.io.*;
 import java.nio.charset.StandardCharsets;
 
@@ -17,15 +18,17 @@ final class ExchangeFiles extends Panel {
         LinearLayout frame=frame("导入与备份",true),content=page();
         group(content,"导入",null,null);
         LinearLayout input=add(content,card());
+        item(input,R.drawable.ic_qr_code,s.icon,"扫码同步","节点、订阅和主备配对",app::openSync);
+        rule(input);
         item(input,R.drawable.ic_clipboard_paste,s.icon,"粘贴链接","订阅、VLESS 链接或批量文本",this::importSheet);
         rule(input);
         item(input,R.drawable.ic_folder_open,s.aux,"从文件导入","普通配置或这台手机导出的加密备份",app::openDocument);
         gap(content,9);add(content,note("自动识别文件格式并跳过重复项，保留本机已有配置。"));
         gap(content,8);group(content,"导出",null,null);
         LinearLayout export=add(content,card());
-        item(export,R.drawable.ic_file_down,s.icon,"跨设备配置","节点和订阅 · 可导入 Windows 或 Android",()->{
+        item(export,R.drawable.ic_file_down,s.icon,"跨设备配置","换机检查 · 桌面端、Android 或 Linux 网页端",()->{
             if(list(NODES).isEmpty()&&list(SUBS).isEmpty()){app.message("请先添加节点或订阅");return;}
-            ask("导出跨设备配置","文件包含节点连接参数和订阅链接，请保存在可信位置。企业 VPN 账号与密码不会导出。","选择位置",false,()->app.saveDocument(false));
+            exportSheet();
         });
         rule(export);
         item(export,R.drawable.ic_lock_keyhole,s.aux,"本机加密备份","节点、订阅和企业 VPN 接入",()->{
@@ -34,6 +37,46 @@ final class ExchangeFiles extends Panel {
         });
         gap(content,10);add(content,note("本机备份可直接恢复，无需输入密码。卸载应用、清除数据或换机后，原来的密钥将无法使用。"));
         body(frame,content);return frame;
+    }
+    private void exportSheet(){
+        Sheet sheet=new Sheet("换机检查").secure();
+        JSONObject base=current();
+        int nodes=list(base,NODES).size(),subs=list(base,SUBS).size();
+        int apps=ProxyRouting.read(base).bypass().size();
+        boolean[] web={false};
+        TextView info=txt("",14,s.ink,true);
+        Runnable refresh=()->{
+            long skipped=web[0]?list(base,NODES).stream().filter(n->!Transfer.webCompatible(n)).count():0;
+            StringBuilder summary=new StringBuilder(app.getString(R.string.migration_export_count,nodes-skipped,web[0]?0:subs));
+            if(web[0])summary.append('\n').append(app.getString(R.string.migration_web_limit,subs));
+            if(skipped>0)summary.append('\n').append(app.getString(R.string.migration_skipped,skipped));
+            if(apps>0)summary.append('\n').append(app.getString(R.string.migration_reselect,apps));
+            info.setText(summary);
+        };
+        add(sheet.form,segment(new String[]{"桌面端","Android","Linux 网页端"},0,i->{web[0]=i==2;refresh.run();}));
+        gap(sheet.form,16);add(sheet.form,info);refresh.run();
+        gap(sheet.form,10);add(sheet.form,note("文件包含明文节点密钥和所选订阅链接，导入后请删除。企业接入和应用分流留在本机。"));
+        sheet.primary("选择位置",()->{
+            boolean target=web[0];
+            sheet.work(IO,"检查配置",()->Transfer.checkExport(base,target),revision->{
+                if(web[0]==target)sheet.finish(()->app.saveDocument(false,target,revision));
+            });
+        });
+        sheet.show();
+    }
+    void review(String raw,Transfer.Review review){
+        Sheet sheet=new Sheet("换机检查").secure();
+        add(sheet.form,txt(review.summary(),14,s.ink,false));
+        if(!review.changes()){sheet.primary("完成",sheet::close);sheet.show();return;}
+        int count=list(SUBS).size();
+        sheet.primary("确认导入",()->sheet.work(IO,"导入配置",()->Transfer.merge(app,raw,review),status->sheet.finish(()->{
+            Journal.log(app,"导入",status);app.message(status);app.filter="";app.query="";
+            app.subscriptions=list(SUBS).size()>count;
+            app.go(list(NODES).isEmpty()&&list(SUBS).isEmpty()?COMPANY:NODE);
+            app.redraw();
+        })));
+        add(sheet.form,link("取消",sheet::close));
+        sheet.show();
     }
     void importSheet(){
         Sheet sheet=new Sheet("导入节点与订阅").secure();
@@ -49,10 +92,15 @@ final class ExchangeFiles extends Panel {
             text.setText(value.toString());sheet.error.setVisibility(View.GONE);
         }));
         flex(shortcuts,link("选择文件",()->sheet.finish(app::openDocument)));
+        flex(shortcuts,link("扫码同步",()->sheet.finish(app::openSync)));
         add(sheet.form,note("支持批量链接、Base64 列表和 BlueWing 配置。已添加的节点会自动跳过。"));
         sheet.primary("导入",()->{
             String raw=value(text);
             if(raw.isEmpty()){sheet.fail("请粘贴链接或选择文件");return;}
+            if(raw.startsWith("{")){
+                sheet.work(IO,"换机检查",()->Transfer.inspect(raw),result->sheet.finish(()->review(raw,result)));
+                return;
+            }
             boolean onlyFeed=raw.startsWith("https://")&&!raw.contains("\n");
             int count=list(SUBS).size();
             sheet.work(IO,"导入配置",()->Transfer.merge(app,raw),summary->sheet.finish(()->{
@@ -63,35 +111,26 @@ final class ExchangeFiles extends Panel {
         });
         sheet.show();
     }
-    static void transfer(MainActivity app,Uri uri,boolean save,boolean local){
+    static void transfer(MainActivity app,Uri uri,boolean save,boolean local,boolean web,String revision){
         IO.execute(()->{
             try{
                 load(app);
-                String summary;
-                int count=list(SUBS).size();
-                if(save){
-                    String text=Transfer.exportFile(local);
-                    try(OutputStream out=app.getContentResolver().openOutputStream(uri,"wt")){
-                        if(out==null)throw new IOException("文件无法写入");
-                        out.write(text.getBytes(StandardCharsets.UTF_8));out.flush();
-                    }
-                    summary=local?"已保存本机加密备份":"已导出节点和订阅";
-                }else{
+                if(!save){
                     try(InputStream in=app.getContentResolver().openInputStream(uri)){
-                        summary=Transfer.merge(app,text(in,Transfer.LIMIT));
+                        String raw=text(in,Transfer.LIMIT);
+                        Transfer.Review review=Transfer.inspect(raw);
+                        MAIN.post(()->{if(app.alive()&&app.skin!=null)new ExchangeFiles(app).review(raw,review);});
                     }
+                    return;
                 }
-                String status=summary;
-                Journal.log(app,save?"导出":"导入",status);
-                MAIN.post(()->{
-                    if(!app.alive())return;
-                    app.message(status);
-                    if(!save&&app.skin!=null){
-                        app.filter="";app.query="";app.subscriptions=list(SUBS).size()>count;
-                        app.go(list(NODES).isEmpty()&&list(SUBS).isEmpty()?COMPANY:NODE);
-                        app.redraw();
-                    }
-                });
+                String text=local?Transfer.exportFile(true):Transfer.checkedExport(web,revision);
+                try(OutputStream out=app.getContentResolver().openOutputStream(uri,"wt")){
+                    if(out==null)throw new IOException("文件无法写入");
+                    out.write(text.getBytes(StandardCharsets.UTF_8));out.flush();
+                }
+                String status=local?"已保存本机加密备份":web?"已导出节点":"已导出节点和订阅";
+                Journal.log(app,"导出",status);
+                MAIN.post(()->{if(app.alive())app.message(status);});
             }catch(Exception|LinkageError problem){
                 String msg=Journal.describe(problem);
                 Journal.error(app,save?"导出":"导入",msg);MAIN.post(()->app.message(msg));

@@ -37,7 +37,8 @@ final class Ranking extends Panel {
         add(controls,segment(new String[]{"下载","上传"},sending?1:0,i->{sending=i==1;draw(false);}));
         gap(controls,8);
         add(controls,segment(new String[]{"当前速率","本次累计"},total?1:0,i->{total=i==1;draw(false);}));
-        gap(controls,15);summary=add(controls,heading(""));
+        gap(controls,6);LinearLayout head=add(controls,row());summary=flex(head,heading(""));
+        add(head,link("连接排查",()->sheet.finish(()->new Troubleshoot(app).open())));
         rows=add(controls,col());gap(controls,10);
         add(controls,note(Build.VERSION.SDK_INT<29?"此系统只能统计隧道总流量。":
             "仅统计经过 BlueWing 的流量。共享同一 UID 的应用会合并统计。"));
@@ -77,7 +78,7 @@ final class Ranking extends Panel {
         int tint;
         float fraction=-1;
 
-        Meter(){
+        Meter(int uid){
             // Give rows an opaque face while they cross. The sheet uses the
             // same color, so the resting list has no extra borders or seams.
             line.setBackground(tile(s.card,s.control));
@@ -89,6 +90,13 @@ final class Ranking extends Panel {
             title=flex(top,one(txt("未识别应用",14,s.ink,true)));
             amount=add(top,txt("",12,s.ink,true));
             gap(name,6);
+            if(uid>=0){
+                TextView inspect=add(line,link("排查",()->{
+                    AppLabel label=apps.getOrDefault(uid,new AppLabel());
+                    sheet.finish(()->new Troubleshoot(app,uid,label.name,label.detail).open());
+                }));
+                inspect.setContentDescription("排查 UID "+uid);
+            }
             FrameLayout bar=add(name,box(),M,3,0);
             bar.setBackground(tile(s.tint,2));
             fill.setPivotX(0);bar.addView(fill);
@@ -164,7 +172,7 @@ final class Ranking extends Panel {
                 Traffic.Row item=data.get(i);
                 Meter meter=meters.get(item.uid);
                 if(meter==null){
-                    meter=new Meter();meters.put(item.uid,meter);
+                    meter=new Meter(item.uid);meters.put(item.uid,meter);
                     add(rows,meter.line);
                     AppLabel known=apps.get(item.uid);
                     if(known==null)resolve(item.uid);else meter.identify(known,item.uid);

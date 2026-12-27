@@ -1,4 +1,6 @@
 import type { LogQuery, LogScope } from '../utils/logQuery';
+import type { WebsiteAPI } from '../types/website';
+import type { SyncBackend } from '../utils/syncCode';
 import { contextBridge, ipcRenderer } from 'electron';
 import type { ApplyChoice, NetworkSnapshot, ProxyCheck, TaskImpact } from '../types/networkCare';
 import type { RecordingState, SubscriptionView, SubscriptionOutcome, RemovalPlan, RemovalTarget } from '../types';
@@ -6,6 +8,12 @@ import type { AppUpdateState } from '../types/updates';
 import type { RuleHealth, QuickImportResult, ApplicationIdentity } from '../types';
 import { ProxyNode, Subscription, RouteRule, AppRule, DnsConfig, AppSettings, LogBatch, LatencyResult, TrafficStats, WireGuardProfile, WireGuardRuntime } from '../types';
 import { CorporateVpnAPI, VpnProfile, VpnState } from '../types/corporateVpn';
+
+async function syncCall<T>(channel:string,...args:unknown[]): Promise<T> {
+  const reply = await ipcRenderer.invoke(channel,...args);
+  if (reply.error) throw new Error(reply.error);
+  return reply;
+}
 
 export const api = {
   platform: process.platform,
@@ -45,6 +53,7 @@ export const api = {
   },
 
   care: {
+    retryNetwork: ():Promise<boolean> => ipcRenderer.invoke('care:retryNetwork'),
     get: (): Promise<NetworkSnapshot> => ipcRenderer.invoke('care:get'),
     check: (): Promise<ProxyCheck> => ipcRenderer.invoke('care:check'),
     reclaim: (): Promise<boolean> => ipcRenderer.invoke('care:reclaim'),
@@ -100,7 +109,8 @@ export const api = {
     inspectRemoval: (target: RemovalTarget): Promise<RemovalPlan | undefined> => ipcRenderer.invoke('nodes:inspectRemoval', target),
     remove: (plan: RemovalPlan): Promise<'removed' | 'blocked' | 'changed'> => ipcRenderer.invoke('nodes:remove', plan),
     getActiveId: (): Promise<string> => ipcRenderer.invoke('nodes:getActiveId'),
-    setActiveId: (id: string, confirmed = false): Promise<boolean | 'confirm'> => ipcRenderer.invoke('nodes:setActiveId', id, confirmed),
+    setActiveId: (id: string, confirmed = false, comparison?:string): Promise<boolean | 'confirm' | 'stale'> =>
+      ipcRenderer.invoke('nodes:setActiveId', id, confirmed, comparison),
     selectDirect: (confirmed = false): Promise<boolean | 'confirm'> => ipcRenderer.invoke('nodes:selectDirect', confirmed),
     ping: (host: string, port: number) => ipcRenderer.invoke('nodes:ping', host, port),
     batchPing: (nodes: { id: string; host: string; port: number }[]) =>
@@ -138,6 +148,9 @@ export const api = {
 
   // Routing
   routing: {
+    lookup: (host:string):Promise<import('../types/publicPolicy').RuleMatches>=>ipcRenderer.invoke('routing:lookup',host),
+    policy: (): Promise<import('../types/publicPolicy').PolicyView> => ipcRenderer.invoke('routing:policy'),
+    undo: (id:string): Promise<boolean> => ipcRenderer.invoke('routing:undo',id),
     getRules: (): Promise<RouteRule[]> => ipcRenderer.invoke('routing:getRules'),
     saveRules: (rules: RouteRule[], choice?: ApplyChoice) => ipcRenderer.invoke('routing:saveRules', rules, choice),
     getAppRules: (): Promise<AppRule[]> => ipcRenderer.invoke('routing:getAppRules'),
@@ -193,6 +206,17 @@ export const api = {
       ipcRenderer.invoke('log:export', ids, original, scope),
   },
 
+  quality: {
+    start: input => ipcRenderer.invoke('quality:start', input),
+    read: id => ipcRenderer.invoke('quality:read', id),
+    cancel: id => ipcRenderer.invoke('quality:cancel', id),
+  } satisfies import('../types/quality').ComparisonAPI,
+  website: {
+    start: input => ipcRenderer.invoke('website:start', input),
+    read: id => ipcRenderer.invoke('website:read', id),
+    cancel: id => ipcRenderer.invoke('website:cancel', id),
+  } satisfies WebsiteAPI,
+
   // Speed test
   speedTest: {
     testLatency: (url?: string, nodeId?: string): Promise<LatencyResult> =>
@@ -210,11 +234,20 @@ export const api = {
     restore: () => ipcRenderer.invoke('webdav:restore'),
   },
 
+  sync: {
+    generate: scope => syncCall<import('../utils/syncCode').SyncDisplay>('sync:generate',scope),
+    receive: (packet,choice) => syncCall<import('../utils/syncCode').SyncReview>('sync:receive',packet,choice),
+    camera: (enabled:boolean) => ipcRenderer.invoke('sync:camera',enabled),
+  } satisfies SyncBackend & {camera(enabled:boolean): Promise<void>},
+
   // Backup & Restore
   backup: {
-    quickImport: (text: string): Promise<QuickImportResult> =>
-      ipcRenderer.invoke('backup:quickImport', text),
-    saveFile: (kind: 'transfer' | 'local'): Promise<boolean> => ipcRenderer.invoke('backup:saveFile', kind),
+    quickImport: (text: string, decision?: 'review' | import('../types').ImportDecision): Promise<QuickImportResult> =>
+      ipcRenderer.invoke('backup:quickImport', text, decision),
+    reviewTransfer: (target: import('../types').TransferTarget): Promise<import('../types').TransferReview> =>
+      ipcRenderer.invoke('backup:reviewTransfer', target),
+    saveFile: (kind: 'transfer' | 'local', target?: import('../types').TransferTarget, revision?: string): Promise<boolean> =>
+      ipcRenderer.invoke('backup:saveFile', kind, target, revision),
     exportData: (categories?: any, passphrase?: string): Promise<string> => ipcRenderer.invoke('backup:export', categories, passphrase),
     previewImport: (content: string, categories?: any, passphrase?: string): Promise<any> =>
       ipcRenderer.invoke('backup:previewImport', content, categories, passphrase),

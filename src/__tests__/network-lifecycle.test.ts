@@ -134,15 +134,16 @@ test('regression: IPv6 gateway and username separators must not collide across d
   assert.deepEqual({ shownSaved, oldSecretQueued }, { shownSaved: false, oldSecretQueued: false });
 });
 
+import {PolicyHistory} from '../main/core/PolicyHistory';
 function entryFunctions(names: string[]): string {
   const source = ts.createSourceFile('index.ts', fs.readFileSync(path.resolve('src/main/index.ts'), 'utf8'), ts.ScriptTarget.Latest, true);
   return ts.transpileModule(source.statements.filter(s => ts.isFunctionDeclaration(s) && names.includes(s.name?.text || '')).map(s => s.getText(source)).join('\n'), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
 }
 
 test('main and tray stop names the active company sessions; cancel and superseded confirmation leave them intact', async () => {
-  let stopCalls = 0, prompts = 0, generation = 1, answer = 0;
+  let recoveryStops = 0, stopCalls = 0, prompts = 0, generation = 1, answer = 0;
   const context: any = {
-    quitState:'running', confirmingStop:false, mainWindow:null, cancelTunAutoRecovery() {},
+    recovery:{stop:()=>recoveryStops++},quitState:'running', confirmingStop:false, mainWindow:null, cancelTunAutoRecovery() {},
     handleCoreStop: async()=>{stopCalls++;return true;},
     existingCorporateVpn:()=>({ snapshot:()=>({
       profiles:[{id:'a',name:'Office A'},{id:'b',name:'Office B'},{id:'c',name:'Idle profile'}],
@@ -162,7 +163,9 @@ test('main and tray stop names the active company sessions; cancel and supersede
   answer=1;
   assert.equal(await context.toggleCore(false),false);
   assert.equal(stopCalls,0);
+  assert.equal(recoveryStops,0);
   assert.equal(await context.toggleCore(false),true);
+  assert.equal(recoveryStops,1);
   assert.equal(stopCalls,1);
 });
 
@@ -184,7 +187,7 @@ test('configuration preflight failure leaves the old runtime, VPN sessions and u
     start:async()=>{starts++;assert.equal(db.liveRouting.dns.directDns,candidate.directDns);return true;},
   };
   const context:any={
-    applyingRouting:false,quitState:'running',coreConnectionIntent:new ConnectionIntent(),
+    routingHistory:new PolicyHistory(),applyingRouting:false,quitState:'running',coreConnectionIntent:new ConnectionIntent(),
     Database:{getInstance:()=>db},SingBoxManager:{getInstance:()=>core},
     getCorporateVpn:()=>({prepareRuntime:async()=>({profiles:[{id:'office'}]}),publicCoreStarted(){}}),
     failureCode, LogManager:{getInstance:()=>({detail(){},addLog(){},operation:()=>new Operation('代理')})},
@@ -201,11 +204,13 @@ test('configuration preflight failure leaves the old runtime, VPN sessions and u
   assert.equal(db.liveRouting.dns,prior);
   assert.deepEqual(db.pendingAreas,['dns']);
   assert.deepEqual(events,['deferred']);
+  assert.equal(context.routingHistory.read(db.publicPolicy()),undefined);
   valid=true;
   assert.equal(await context.applySavedRouting(),true);
   assert.equal(starts,1);
   assert.deepEqual(db.pendingAreas,[]);
   assert.deepEqual(events,['deferred','release','applied']);
+  assert.equal(context.routingHistory.read(db.publicPolicy()).before.dns.directDns,prior.directDns);
 });
 
 test('regression: manual public-core stop must cancel the in-flight two-second startup retry', async () => {
@@ -217,7 +222,7 @@ test('regression: manual public-core stop must cancel the in-flight two-second s
   const db = { credentialStatus:()=>({mode:'normal',lockedSettings:[]}), getSettings: () => settings, getNodes: () => [], getActiveNodeId: () => '', liveRouting: { sites: [], apps: [], dns: {} } };
   const vpn = { prepareRuntime: async () => ({ profiles: [] }), publicCoreStarted() {}, disconnect: async () => {} };
   const context: any = { quitState: 'running', coreConnectionIntent: new ConnectionIntent(),
-    cancelTunAutoRecovery() {},
+    recovery:{stop(){}},cancelTunAutoRecovery() {},
     Database: { getInstance: () => db }, SingBoxManager: { getInstance: () => core }, getCorporateVpn: () => vpn, existingCorporateVpn: () => vpn,
     failureCode, LogManager: { getInstance: () => ({ addLog() {}, operation: () => new Operation('代理') }) }, TrayManager: { getInstance: () => ({ updateMenu() {} }) },
     SystemProxy: { shouldAutoEnableSystemProxy: () => false, setCorporateRouting() {}, recoverIfUnavailable: async () => true },

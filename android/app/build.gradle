@@ -70,4 +70,5 @@ tasks.named('preBuild').configure { dependsOn(sharedArtwork) }
 
 dependencies {
     implementation files('libs/bluewing-mobile.aar')
+    implementation 'com.google.zxing:core:3.5.3'
 }

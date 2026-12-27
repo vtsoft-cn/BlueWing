@@ -3,6 +3,8 @@ import { ArrowRightLeft, ChevronDown, Cloud, HardDrive, History, RotateCcw } fro
 import { ModalCloseX, ModalShell } from '../components/ModalShell';
 import { Portal } from '../components/Portal';
 import { QuickImport } from '../components/QuickImport';
+import { Segment } from '../components/Segment';
+import type { TransferReview, TransferTarget } from '../../types';
 import { confirmDialog } from '../components/ConfirmDialog';
 import { BackupUnlockDialog } from './BackupUnlockDialog';
 import { backupProtection, MAX_BACKUP_FILE_BYTES, validBackupPassphrase } from '../../utils/backupFormat';
@@ -25,6 +27,13 @@ export function Backup({ settings, onUpdateSettings, onRefreshAllData }: Props) 
   const [restore, setRestore] = useState<Restore>();
   const [selected, select] = useState<BackupCategories>({ profiles: true, rules: true, settings: true });
   const [replace, setReplace] = useState(false);
+  const [transfer, setTransfer] = useState<TransferReview>();
+  async function inspect(target:TransferTarget) {
+    reset(); setBusy(true);
+    try { setTransfer(await api.reviewTransfer(target)); }
+    catch { setProblem('检查失败，请检查配置是否完整。'); }
+    finally { setBusy(false); }
+  }
 
   async function checkSnapshot() {
     try { setSnapshot((await api.getLatestLocalBackupInfo()).timestamp); } catch { /* Optional local copy. */ }
@@ -34,13 +43,15 @@ export function Backup({ settings, onUpdateSettings, onRefreshAllData }: Props) 
   function close() { if (!busy) { setRestore(undefined); reset(); } }
 
   async function save(kind: 'local' | 'transfer') {
-    if (kind === 'transfer' && !await confirmDialog({ title: '导出节点和订阅',
-      message: '文件包含明文节点密钥和订阅链接，拿到文件的人可以使用这些节点。请只发给自己的设备，并在导入后删除文件。',
-      confirmText: '继续导出' })) return;
     reset();
     setBusy(true);
-    try { if (await api.saveFile(kind)) setNotice(kind === 'local' ? '本机备份已保存。' : '已保存配置文件，在另一台设备上直接导入即可。'); }
-    catch { setProblem(kind === 'local' ? '保存失败，请检查系统凭据存储和目录权限。' : '保存失败，请确认存在可用的节点或订阅，并检查目录权限。'); }
+    try {
+      if (await api.saveFile(kind, transfer?.target, transfer?.revision)) {
+        setTransfer(undefined);
+        setNotice(kind === 'local' ? '本机备份已保存。' : '配置已保存，在另一台设备导入后请删除文件。');
+      }
+    }
+    catch { setTransfer(undefined); setProblem(kind === 'local' ? '保存失败，请检查系统凭据存储和目录权限。' : '配置已变化或文件无法写入，请重新检查后导出。'); }
     finally { setBusy(false); }
   }
 
@@ -113,8 +124,8 @@ export function Backup({ settings, onUpdateSettings, onRefreshAllData }: Props) 
     {(problem || notice) && !restore && <div role="status" className={problem ? 'error' : ''}>{problem || notice}</div>}
     <section className="bw-card">
       <div className="bw-backup-action"><ArrowRightLeft/><div>
-        <h3>传到其他设备</h3><p>导出节点和订阅，在桌面端或 Android 上导入。只包含各端支持的配置。</p></div>
-        <button className="bw-button" disabled={busy} onClick={() => save('transfer')}>导出配置</button>
+        <h3>传到其他设备</h3><p>按目标设备检查节点、订阅和主备配对，再导出兼容的配置。</p></div>
+        <button className="bw-button" disabled={busy} onClick={() => inspect('desktop')}>导出配置</button>
       </div>
       <div className="bw-backup-action"><HardDrive/><div>
         <h3>备份到本机</h3><p>保存节点、订阅、VPN 配置、规则和偏好。当前系统账户自动解锁，企业 VPN 密码和会话除外。</p></div>
@@ -136,6 +147,24 @@ export function Backup({ settings, onUpdateSettings, onRefreshAllData }: Props) 
       </div>
     </details>
     <CloudCopy settings={settings} onUpdateSettings={onUpdateSettings} onRefreshAllData={onRefreshAllData}/>
+    {transfer && <Portal><ModalShell busy={busy} overlayClassName="bg-slate-950/45" onClose={() => setTransfer(undefined)}>{dismiss => (
+      <div className="bw-card bw-restore" role="dialog" aria-modal="true" aria-label="换机检查">
+        <h3>换机检查<ModalCloseX onClick={dismiss}/></h3>
+        <Segment value={transfer.target} aria-label="目标设备">
+          {(['desktop','android','web'] as const).map((target,i) => <button key={target} disabled={busy}
+            aria-pressed={target === transfer.target} onClick={() => inspect(target)}>
+            {['桌面端','Android','Linux 网页端'][i]}</button>)}
+        </Segment>
+        <strong>可导出 {transfer.nodes} 个节点 · {transfer.groups} 个订阅 · {transfer.pairs} 组主备</strong>
+        {!!transfer.unsupported.length && <details><summary>{transfer.unsupported.length} 个节点不兼容或缺少凭据</summary>
+          <div className="bw-import-diff">{transfer.unsupported.map((s,i) => <p key={i}>{s}</p>)}</div></details>}
+        {transfer.notes.map(s => <p key={s}>{s}</p>)}
+        {transfer.problem ? <p className="error" role="alert">{transfer.problem}</p> :
+          <p>文件含明文节点密钥{transfer.groups ? '和订阅地址' : ''}。请只传到自己的设备，导入后删除。不包含企业 VPN 和系统设置。</p>}
+        <div className="bw-import-actions"><button className="bw-button" disabled={busy} onClick={dismiss}>取消</button>
+          <button className="bw-primary" disabled={busy || !!transfer.problem} onClick={() => save('transfer')}>确认导出</button></div>
+      </div>
+    )}</ModalShell></Portal>}
     {restore && !restore.preview && <BackupUnlockDialog filename={restore.file.name} onCancel={close} onUnlock={p => preview(restore.file, p)}/>}
     {restore?.preview && <Portal><ModalShell busy={busy} overlayClassName="bg-slate-950/45" onClose={close}>{dismiss => (
       <div className="bw-card bw-restore" role="dialog" aria-modal="true" aria-label="预览并确认导入">

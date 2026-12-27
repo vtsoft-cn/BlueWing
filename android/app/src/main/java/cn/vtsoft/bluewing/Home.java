@@ -154,7 +154,7 @@ final class Home extends Panel {
             item(apps,0,s.aux,"应用分流","",()->app.go(APPS));
             item(logs,0,s.icon,"连接日志","",()->app.go(LOGS));return;
         }
-        tool(card,R.drawable.ic_app_window,s.aux,"应用分流","选择不经过代理的应用",APPS);
+        tool(card,R.drawable.ic_app_window,s.aux,"应用分流",CompanyVpnService.routingSummary(),APPS);
         rule(card);
         tool(card,R.drawable.ic_file_text,s.icon,"连接日志","查看连接记录和错误详情",LOGS);
         if(rows>=3){
@@ -248,6 +248,7 @@ final class Home extends Panel {
         if(!dense){
             LinearLayout header=add(surface,row(),M,48,0);
             flex(header,heading("实时流量"));
+            add(header,link("排查",()->new Troubleshoot(app).open()));
             LinearLayout rank=add(header,row(),W,48,0);
             add(rank,txt("应用排行",13,s.accent,true));gap(rank,4);add(rank,icon(R.drawable.ic_chevron_right,s.accent,15),15,15,0);
             action(rank,s.control,()->new Ranking(app).open(false));

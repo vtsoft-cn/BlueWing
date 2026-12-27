@@ -471,7 +471,21 @@ export interface BackupImportResult {
   };
 }
 
+export type TransferTarget = 'desktop' | 'android' | 'web';
+export type TransferReview = {
+  target: TransferTarget; nodes: number; groups: number; pairs: number; revision: string;
+  unsupported: string[]; notes: string[]; problem: string;
+};
+
+export interface ImportDecision {
+  revision: string;
+  pairIds: string[];
+}
+
 export type QuickImportResult =
   | { state: 'error'; message: string }
+  | { state: 'preview'; message: string; revision: string; counts: BackupImportResult['importedCounts'];
+      duplicate: number; skipped: number; notes: string[]; pairs: {id:string; primary:string; backup:string}[];
+      linked: number }
   | { state: 'done'; message: string; counts: BackupImportResult['importedCounts'];
-      duplicate: number; skipped: number; subscriptions: string[]; notes: string[] };
+      duplicate: number; skipped: number; subscriptions: string[]; notes: string[]; repaired: number };

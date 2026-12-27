@@ -16,6 +16,8 @@ import { PathExplorer } from './overview/PathExplorer';
 import { NetworkHistory, ProxyStatus, useNetworkCare, type HistoryFilter } from './overview/NetworkHistory';
 import { PendingChanges, useTaskGuard } from './overview/TaskGuard';
 import { Diagnostics } from './overview/Diagnostics';
+import { useWebsiteTest } from './overview/useWebsiteTest';
+import { QualityPanel, useQuality } from './overview/QualityPanel';
 import { useExitChange, ExitNotice } from './overview/ExitNotice';
 import { createTrafficFeed, noTrafficUpdates } from './overview/history';
 import { Dashboard } from './pages/Dashboard';
@@ -45,6 +47,7 @@ import {
 } from '../types';
 
 const Logs = React.lazy(() => import('./pages/Logs').then(page => ({ default: page.Logs })));
+const WebsiteTest = React.lazy(() => import('./overview/WebsiteTest').then(page => ({ default: page.WebsiteTest })));
 
 // 首帧主题初始值:与 index.html 的早期脚本一致——优先取上次使用的主题设置,首次启动跟随系统
 const initialTheme: AppSettings['theme'] = (() => {
@@ -107,6 +110,8 @@ export const App: React.FC = () => {
   };
   const [ruleDraft, setRuleDraft] = useState<string>();
   const openRule = (host?: string) => { setRuleDraft(host); setCurrentTab('routing'); };
+  const website = useWebsiteTest(window.electronAPI?.website);
+  const quality=useQuality(window.electronAPI?.quality);
   const [focusApp, setFocusApp] = useState<string>();
   const [companyPaths, setCompanyPaths] = useState(false);
   const openPaths = (name?: string, company = false) => {
@@ -120,6 +125,7 @@ export const App: React.FC = () => {
   const openLogs = (event?: LogFocus) => { setLogFocus(event); setCurrentTab('logs'); };
   const navigate = (tab: NavTab) => {
     if (tab === 'logs') return openLogs();
+    if (tab === 'diagnostics') setFocusApp(undefined);
     if (tab === 'vpn-access') openAccess();
     else if (tab === 'paths') openPaths();
     else if (tab === 'routing') openRule();
@@ -184,7 +190,7 @@ export const App: React.FC = () => {
   });
 
   const [feed] = useState(() => createTrafficFeed(emptyTraffic));
-  const showsTraffic = visibleTab === 'dashboard' || currentTab === 'paths' || currentTab === 'app-routing';
+  const showsTraffic = visibleTab === 'dashboard' || currentTab === 'paths' || currentTab === 'app-routing' || currentTab === 'diagnostics';
   const {traffic, history} = React.useSyncExternalStore(showsTraffic ? feed.subscribe : noTrafficUpdates, feed.snapshot);
 
   // 系统深浅色模式实时跟随(修复:此前无监听,系统切换主题需重启应用才生效)
@@ -318,19 +324,20 @@ export const App: React.FC = () => {
     }
   };
 
-  const { change, selectNode: handleSelectNode, selectDirect: handleSelectDirect, undo } = useExitChange({
+  const { change, selectNode: handleSelectNode, selectRecommendation, selectDirect: handleSelectDirect, undo } = useExitChange({
     nodes, activeNodeId, settings, setActiveNodeId, setSettings, confirmReload: guard.confirmReload,
   });
 
 
   // Save Routing Rules
   const handleSaveRules = async (newRules: RouteRule[]) => {
-    const choice = await guard.choose('sites');
+    const choice = await guard.choose('sites',{sites:newRules});
     if (!choice) return false;
     setRules(newRules);
     if (window.electronAPI) {
       try {
         const applied = await window.electronAPI.routing.saveRules(newRules, choice);
+        guard.refreshUndo();
         if (applied === false) {
           toast.error('规则已保存但未生效，请检查日志');
           return false;
@@ -346,12 +353,13 @@ export const App: React.FC = () => {
 
   // Save App Rules
   const handleSaveAppRules = async (newRules: AppRule[]) => {
-    const choice = await guard.choose('apps');
+    const choice = await guard.choose('apps',{apps:newRules});
     if (!choice) return false;
     setAppRules(newRules);
     if (!window.electronAPI) return true;
     try {
       const applied = await window.electronAPI.routing.saveAppRules(newRules, choice);
+      guard.refreshUndo();
       if (applied === false) toast.error('应用规则已保存但未生效，请查看日志');
       return applied !== false;
     } catch {
@@ -364,12 +372,13 @@ export const App: React.FC = () => {
 
   // Save DNS
   const handleSaveDns = async (newDns: DnsConfig) => {
-    const choice = await guard.choose('dns');
+    const choice = await guard.choose('dns',{dns:newDns});
     if (!choice) return false;
     setDns(newDns);
     if (!window.electronAPI) return true;
     try {
       const applied = await window.electronAPI.dns.save(newDns, choice);
+      guard.refreshUndo();
       if (applied === false) toast.error('DNS 已保存但未生效，请查看日志');
       return applied !== false;
     } catch {
@@ -384,7 +393,11 @@ export const App: React.FC = () => {
   const handleUpdateSettings = async (partial: Partial<AppSettings>) => {
     const reload = settingsReload(settings, partial);
     let choice: ApplyChoice | undefined;
-    if (reload === 'logLevel') {
+    if (partial.routingMode !== undefined || partial.adaptivePublicRouting !== undefined) {
+      choice = await guard.choose('sites',{mode:partial.routingMode??settings.routingMode,
+        adaptive:partial.adaptivePublicRouting??!!settings.adaptivePublicRouting});
+      if (!choice) return false;
+    } else if (reload === 'logLevel') {
       choice = await guard.choose('logLevel');
       if (!choice) return false;
     } else if (reload && !await guard.confirmReload(reload)) return false;
@@ -395,6 +408,7 @@ export const App: React.FC = () => {
         toast.error('设置已保存，代理未能应用更改，请查看日志');
         return false;
       }
+      if(partial.routingMode!==undefined||partial.adaptivePublicRouting!==undefined)guard.refreshUndo();
       if(revision===settingsRevision.current)rememberLook(partial);
       return true;
     } catch {
@@ -407,6 +421,11 @@ export const App: React.FC = () => {
       return false;
     }
   };
+
+  const policyPage=['routing','app-routing','dns'].includes(currentTab);
+  useEffect(() => {
+    if (policyPage) guard.refreshUndo();
+  }, [policyPage, coreState, network.pending?.phase]);
 
   // TUN 提权引导:统一走应用内自定义确认框(不使用系统原生对话框)。
   // 覆盖入口:Dashboard/设置页开 TUN 的预检、托盘勾选、主进程兜底拦截事件,
@@ -477,8 +496,9 @@ export const App: React.FC = () => {
             <SectionNavigation currentTab={visibleTab} updateBadge={updateBadge} onSelectTab={navigate}/>
             {['dashboard','diagnostics','system-proxy'].includes(currentTab) &&
               <ProxyStatus proxy={network.proxy} full={currentTab !== 'dashboard'} open={currentTab === 'dashboard' ? undefined : () => navigate('history')}/>}
-            {network.pending && ['dashboard','routing','app-routing','dns','history','advanced'].includes(currentTab) &&
+            {network.pending && ['dashboard','routing','app-routing','dns','history','advanced','website'].includes(currentTab) &&
               <PendingChanges pending={network.pending}/>}
+            {policyPage && guard.undo}
             {currentTab === 'history' && <NetworkHistory state={network} control={settings.clashApiEnabled} logs={openLogs}
               value={historyFilter} change={setHistoryFilter}/>}
             {currentTab === 'appearance' && <AppearancePanel hidden={editor === 'dashboard'} onAdjustPhoto={() => setPreviewPage('dashboard')}
@@ -486,8 +506,15 @@ export const App: React.FC = () => {
               dark={isDark} onHome={() => navigate('dashboard')}
               onChange={(appearance, theme) => handleUpdateSettings({ appearance, theme })} />}
             {currentTab === 'paths' && <PathExplorer nodes={nodes} traffic={traffic}
-              running={coreState === 'running'} initialApp={focusApp} initialCompany={companyPaths} />}
+              running={coreState === 'running'} initialApp={focusApp} initialCompany={companyPaths}
+              inspect={name=>{setFocusApp(name);setCurrentTab('diagnostics');}} />}
+            {currentTab === 'website' && <React.Suspense fallback={<p role="status">正在打开网站实测…</p>}>
+              <WebsiteTest test={website} node={activeNode?.name}
+                onNodes={() => navigate('nodes')} onRules={openRule} onDns={() => navigate('dns')}/>
+            </React.Suspense>}
             {currentTab === 'diagnostics' && <Diagnostics nodes={nodes} rules={rules} settings={settings}
+              apps={traffic.applications??[]} network={network} paths={openPaths} focus={focusApp} logs={openLogs}
+              onTest={origin => { website.edit(origin); navigate('website'); }}
               activeNodeId={activeNodeId} coreState={coreState} appRules={appRules}
               onAccess={openAccess} onNavigate={navigate} dns={dns} onRule={openRule} />}
             {visibleTab === 'dashboard' && (
@@ -556,11 +583,14 @@ export const App: React.FC = () => {
 
 
             {currentTab === 'speedtest' && (
+              <div className="space-y-4">
+              <QualityPanel test={quality} nodes={nodes} selected={activeNodeId} onSelect={selectRecommendation}/>
               <SpeedTest
                 nodes={nodes}
                 activeNodeId={activeNodeId}
                 onSelectNode={handleSelectNode}
               />
+              </div>
             )}
 
             {currentTab === 'logs' && <React.Suspense fallback={<p role="status">正在打开日志…</p>}>

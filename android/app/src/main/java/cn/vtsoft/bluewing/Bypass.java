@@ -11,6 +11,7 @@ import android.view.animation.AnimationSet;
 import android.view.animation.LayoutAnimationController;
 import android.view.animation.TranslateAnimation;
 import android.widget.*;
+import java.text.Collator;
 import java.util.*;
 import org.json.JSONArray;
 
@@ -22,39 +23,76 @@ final class Bypass extends Panel {
     private final Set<String> excluded=new LinkedHashSet<>();
     private final LruCache<String,Drawable.ConstantState> icons=new LruCache<>(48);
     private final Adapter adapter=new Adapter();
-    private TextView summary,empty;
+    private TextView summary,empty,apply,filterMode;
+    private ThemeSwitch domestic;
     private ListView list;
     private String search="";
-    private boolean ready;
+    private boolean ready,selectedOnly,restoring;
+    private int saving;
     Bypass(MainActivity a){super(a);}
     @Override View render(){
-        LinearLayout frame=frame("应用分流",true),content=add(frame,page(),M,0,1);
+        ProxyRouting saved=ProxyRouting.read(current());
+        excluded.addAll(saved.bypass());
+        LinearLayout frame=frame("应用分流",true);
+        apply=add(top(frame),link("分流预览",this::preview));
+        boolean shortWide=!embedded()&&app.windowLayout().shortLandscape&&width()>=580;
+        LinearLayout content=add(frame,shortWide?row():col(),M,0,1);
         pad(content,space(),0,space(),10);
-        if(app.overviewHeight()>395){
-            add(content,note("排除的应用直接使用本机网络。重新连接公网代理后生效。"));
-            gap(content,13);
+        LinearLayout options=shortWide?add(content,col(),0,M,4):add(content,col());
+        LinearLayout card=add(options,card());
+        LinearLayout mode=add(card,row());pad(mode,13,9,12,9);
+        if((shortWide?width()*.4:width())>=335){
+            add(mode,badge(R.drawable.ic_route,s.icon),38,38,0);gap(mode,11);
         }
-        EditText filter=search(content,app.appSearch,"查找应用或包名");
+        flex(mode,lines("国内网站直连","按域名和 IP 自动分流",3));
+        gap(mode,6);
+        domestic=add(mode,new ThemeSwitch(app,saved.domestic()),48,48,0);
+        domestic.setContentDescription("国内网站直连");
+        action(mode,s.control,domestic::toggle);
+        domestic.setOnCheckedChangeListener((b,checked)->{
+            if(!restoring)save(r->r.put(ProxyRouting.DOMESTIC,checked));
+        });
+        LinearLayout head=add(options,row());
+        summary=flex(head,heading(""));
+        filterMode=add(head,link("只看已选",()->{selectedOnly=!selectedOnly;show();}));
+        if(height()>395||shortWide){
+            TextView tip=add(options,note("所选应用不走公网代理。按网站分流时，请别选浏览器。"));
+            pad(tip,0,0,0,10);
+        }
+        if(shortWide)gap(content,14);
+        LinearLayout apps=shortWide?add(content,col(),0,M,6):add(content,col(),M,0,1);
+        EditText filter=search(apps,app.appSearch,"查找应用或包名");
         search=app.appSearch.trim().toLowerCase(Locale.ROOT);
         filter.setContentDescription("查找应用或包名");
-        summary=add(content,heading("正在读取应用…"));pad(summary,0,14,0,11);
-        LinearLayout panel=add(content,card(),M,0,1);
-        empty=add(panel,mid(note("")));pad(empty,10,16,10,16);
+        // SystemFrame reserves the keyboard space. On short windows keep the
+        // search and results together without moving focus or recreating views.
+        if(!shortWide)content.addOnLayoutChangeListener((view,l,t,r,b,ol,ot,or,ob)->{
+            boolean compact=b-t<dp(400)&&b-t<dp(height()-toolbarHeight()-60);
+            if(android.os.Build.VERSION.SDK_INT>=30&&view.getRootWindowInsets()!=null)
+                compact=b-t<dp(400)&&view.getRootWindowInsets().isVisible(WindowInsets.Type.ime());
+            options.setVisibility(compact?View.GONE:View.VISIBLE);
+        });
+        gap(apps,10);
+        LinearLayout panel=add(apps,card(),M,0,1);
+        empty=add(panel,mid(note("正在读取应用…")));pad(empty,10,16,10,16);
         list=add(panel,new ListView(app),M,M,0);
         list.setDivider(null);list.setEmptyView(empty);list.setAdapter(adapter);
         list.setOnItemClickListener((v,row,i,id)->((Row)row.getTag()).toggle.toggle());
-        JSONArray saved=current().optJSONArray("bypass");
-        if(saved!=null)for(int i=0;i<saved.length();i++)excluded.add(saved.optString(i));
+        refresh();
         watcher(filter,q->{app.appSearch=q;search=q.trim().toLowerCase(Locale.ROOT);show();});
         run(NETWORK,"读取应用",()->{
             PackageManager pm=app.getPackageManager();
             Intent launch=new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
-            Map<String,String> values=new TreeMap<>();
+            Map<String,String> values=new HashMap<>();
             for(ResolveInfo r:pm.queryIntentActivities(launch,0)){
                 String name=r.activityInfo.packageName;
                 if(!name.equals(app.getPackageName()))values.put(name,r.loadLabel(pm).toString());
             }
-            return values;
+            Collator names=Collator.getInstance();
+            Map<String,String> sorted=new LinkedHashMap<>();
+            values.entrySet().stream().sorted(Map.Entry.<String,String>comparingByValue(names)
+                .thenComparing(Map.Entry.comparingByKey())).forEach(e->sorted.put(e.getKey(),e.getValue()));
+            return sorted;
         },values->{
             if(!app.active(this))return;
             for(String name:excluded)index.put(name,values.getOrDefault(name,name));
@@ -72,24 +110,88 @@ final class Bypass extends Panel {
         return frame;
     }
     private void show(){
+        refresh();
         if(!ready)return;
         filtered.clear();
-        summary.setText(app.getString(R.string.excluded_app_count,excluded.size()));
         for(Map.Entry<String,String> item:index.entrySet()){
+            if(selectedOnly&&!excluded.contains(item.getKey()))continue;
             if(search.isEmpty()||(item.getKey()+" "+item.getValue()).toLowerCase(Locale.ROOT).contains(search))
                 filtered.add(item.getKey());
         }
-        empty.setText(filtered.isEmpty()?"没有匹配的应用":"");
+        empty.setText(selectedOnly&&excluded.isEmpty()?"还没有直连应用":search.isEmpty()?"没有可选的应用":"没有匹配的应用");
         adapter.notifyDataSetChanged();list.setSelection(0);
     }
     private void select(String packageName,boolean checked){
         if(checked)excluded.add(packageName);else excluded.remove(packageName);
-        summary.setText(app.getString(R.string.excluded_app_count,excluded.size()));
         JSONArray next=new JSONArray(excluded);
+        save(r->r.put(ProxyRouting.BYPASS,next));
+        if(selectedOnly)show();
+    }
+    private void refresh(){
+        summary.setText(app.getString(R.string.excluded_app_count,excluded.size()));
+        filterMode.setText(selectedOnly?"查看全部":"只看已选");
+        apply.setText(CompanyVpnService.routingPending()?"重连生效":"分流预览");
+        apply.setEnabled(saving==0);
+    }
+    private void save(Mutation mutation){
+        saving++;refresh();
         IO.execute(()->{
-            try{update(app,r->r.put("bypass",next));}
+            try{update(app,r->ProxyRouting.edit(r,mutation,CompanyVpnService.online()&&NODES.equals(CompanyVpnService.kind)?
+                CompanyVpnService.runningRouting:null));}
             catch(Exception e){MAIN.post(()->{if(app.active(this)){app.message(Journal.describe(e));app.redraw();}});}
+            finally{MAIN.post(()->{saving--;if(app.active(this))refresh();});}
         });
+    }
+    private void preview(){
+        if(saving!=0)return;
+        boolean pending=CompanyVpnService.routingPending();
+        ProxyRouting saved=ProxyRouting.read(current()),old=ProxyRouting.previous(current());
+        ProxyRouting live=pending?CompanyVpnService.runningRouting:saved;
+        Sheet sheet=new Sheet("分流预览");
+        add(sheet.form,heading(pending?"使用中 → 重连后":CompanyVpnService.online()&&NODES.equals(CompanyVpnService.kind)?
+            "正在使用":"已保存 · 下次连接公网代理生效"));
+        gap(sheet.form,10);
+        LinearLayout panel=add(sheet.form,card());
+        changeRow(panel,"国内域名和 IP",live.domestic()?"直连":"代理",saved.domestic()?"直连":"代理");
+        changeRow(panel,"其他网站","代理","代理");
+        changeRow(panel,"始终直连",live.bypass().size()+" 个应用",saved.bypass().size()+" 个应用");
+        Set<String> all=new LinkedHashSet<>(live.bypass());all.addAll(saved.bypass());
+        int count=0;
+        for(String key:all)if(live.bypass().contains(key)!=saved.bypass().contains(key)){
+            if(count++<8)changeRow(panel,index.getOrDefault(key,key),live.bypass().contains(key)?"直连":"按网站分流",
+                saved.bypass().contains(key)?"直连":"按网站分流");
+        }
+        if(count>8)add(sheet.form,note("另有 "+(count-8)+" 个应用发生变化。"));
+        gap(sheet.form,12);
+        add(sheet.form,note("按配置预计出口。始终直连的应用不经过公网代理，企业 VPN 接入独立管理。"));
+        Intent intent=new Intent(app,CompanyVpnService.class).setAction(CompanyVpnService.APPLY_ROUTING)
+            .putExtra("id",CompanyVpnService.target).putExtra("session",CompanyVpnService.started);
+        if(pending){
+            gap(sheet.form,8);add(sheet.form,note("将重新连接「"+CompanyVpnService.title+"」，当前请求可能短暂中断。"));
+            sheet.primary("重新连接",()->{
+                if(!saved.equals(ProxyRouting.read(current()))||!CompanyVpnService.canReapply(intent)){
+                    sheet.fail("连接已变化，请重新检查");return;
+                }
+                sheet.finish(()->{
+                    try{app.startService(intent);}catch(RuntimeException e){app.message(Journal.describe(e));}
+                });
+            });
+        }
+        if(old!=null&&!old.equals(saved)){
+            gap(sheet.form,12);
+            add(sheet.form,note("撤销后 · "+old.summary()));
+            add(sheet.form,link("撤销上次分流更改",()->sheet.work(IO,"撤销分流更改",()->{
+                update(app,data->ProxyRouting.undo(data,saved,old));return true;
+            },done->sheet.finish(()->app.message(CompanyVpnService.routingPending()?"已撤销，重连公网代理后生效":"已撤销分流更改")))));
+        }
+        add(sheet.form,link(pending?"取消":"完成",sheet::close));
+        sheet.show();
+    }
+    private void changeRow(LinearLayout panel,String label,String before,String after){
+        if(panel.getChildCount()>0)rule(panel);
+        LinearLayout row=add(panel,row());pad(row,14,13,14,13);
+        flex(row,one(txt(label,14,s.ink,false)));gap(row,8);
+        add(row,txt(before.equals(after)?after:before+" → "+after,13,s.accent,true));
     }
     private final class Adapter extends BaseAdapter {
         @Override public int getCount(){return filtered.size();}
@@ -124,7 +226,7 @@ final class Bypass extends Panel {
             current=name;
             String label=index.get(name);
             title.setText(label);detail.setText(name);
-            toggle.setContentDescription("排除 "+label);
+            toggle.setContentDescription("始终直连 "+label);
             toggle.setOnCheckedChangeListener(null);toggle.bind(excluded.contains(name));
             toggle.setOnCheckedChangeListener((button,checked)->{if(checked!=excluded.contains(name))select(name,checked);});
             Drawable.ConstantState hit=icons.get(name);
@@ -145,5 +247,18 @@ final class Bypass extends Panel {
             });
         }
     }
-    @Override void changed(){ /* Keep the filter and current scroll position during commits. */ }
+    @Override void changed(){
+        // A save may finish after rotation or after navigating away and back.
+        if(saving==0){
+            ProxyRouting saved=ProxyRouting.read(current());
+            if(domestic.isChecked()!=saved.domestic()){
+                restoring=true;domestic.bind(saved.domestic());restoring=false;
+            }
+            if(!excluded.equals(saved.bypass())){
+                excluded.clear();excluded.addAll(saved.bypass());
+                show();return;
+            }
+        }
+        refresh();
+    }
 }

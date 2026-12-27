@@ -55,10 +55,14 @@ final class Nodes extends Panel {
         TextView add=link(app.subscriptions?"＋ 新增":"＋ 导入",()->{
             if(app.subscriptions)subscription(null);else new ExchangeFiles(app).importSheet();
         });
-        add(top(frame),add);
         if(columns())pane=new LinkedPanes(this,frame);
         int inset=pane==null?space():WindowLayout.INSET;
-        LinearLayout tabs=add(frame,col());pad(tabs,inset,0,inset,12);
+        boolean compact=app.windowLayout().shortLandscape&&app.windowLayout().wideHome;
+        LinearLayout tabs=compact?add(top(frame),col(),Math.min(332,(width()-2*inset)/2),W,0):add(frame,col());
+        if(compact)gap(top(frame),10);else pad(tabs,inset,0,inset,12);
+        add(top(frame),iconButton(R.drawable.ic_qr_code,"扫码同步",app::openSync,false),48,48,0);
+        add(top(frame),add);
+        if(compact)gap(frame,8);
         Motion.Slot body=add(frame,new Motion.Slot(this),M,0,1);
         add(tabs,segment(new String[]{"节点列表","订阅管理"},app.subscriptions?1:0,k->{
             if((k==1)==app.subscriptions)return;
@@ -101,9 +105,14 @@ final class Nodes extends Panel {
         if(manual)groups.put("-","手动导入");
         for(JSONObject group:list(SUBS))groups.put(str(group,"id"),str(group,"name"));
         if(!groups.containsKey(app.filter))app.filter="";
-        EditText query=search(content,app.query,"搜索节点名称或地址");query.setContentDescription("搜索节点");
-        gap(content,12);
-        HorizontalScrollView categories=add(content,new HorizontalScrollView(app));categories.setHorizontalScrollBarEnabled(false);
+        boolean inline=app.windowLayout().shortLandscape&&app.windowLayout().wideHome;
+        LinearLayout tools=inline?add(content,row()):content;
+        LinearLayout searchBox=inline?flex(tools,col()):content;
+        EditText query=search(searchBox,app.query,"搜索节点名称或地址");query.setContentDescription("搜索节点");
+        gap(tools,12);
+        HorizontalScrollView categories=new HorizontalScrollView(app);
+        if(inline)flex(tools,categories);else add(tools,categories);
+        categories.setHorizontalScrollBarEnabled(false);
         LinearLayout chips=row();categories.addView(chips);
         for(Map.Entry<String,String> group:groups.entrySet()){
             String key=group.getKey();boolean selected=key.equals(app.filter);
@@ -125,6 +134,7 @@ final class Nodes extends Panel {
             if(selected)categories.post(()->categories.scrollTo(Math.max(0,chip.getLeft()-dp(45)),0));
         }
         LinearLayout summary=add(content,row(),M,51,0);count=flex(summary,heading(""));
+        add(summary,link("按用途选线",()->new LineQuality(this).open()));
         probe=add(summary,link("延迟测试",()->test(filtered())));
         results=add(content,new Motion.Slot(this));
         watcher(query,t->{

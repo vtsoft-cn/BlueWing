@@ -70,7 +70,10 @@ function prepare(work, verifySources) {
   };
   notice('BlueWing Connect','LICENSE');
   notice('Lucide / Feather','LICENSES/npm/lucide-react_0.475.0/LICENSE');
+  notice('ZXing Core 3.5.3 · Copyright ZXing authors · https://github.com/zxing/zxing','LICENSES/upstream/zxing-core.txt');
   notice('SoftEther VPN','native/vpn/client/softether/LICENSE-MIT');
+  notice('Domestic domains · v2fly/domain-list-community','LICENSES/upstream/v2fly-domain-list-community.txt');
+  notice('Domestic IP addresses · gaoyifan/china-operator-ip','LICENSES/upstream/china-operator-ip.txt');
   for (const [label,dirName] of local) notice(label,dirName+'/LICENSE');
   for (const license of require('../LICENSES/inventory.json').goRuntimeLicenses) notice(report.go,license);
   for (const [key, dep] of [...modules].sort(([a],[b])=>a.localeCompare(b))) {

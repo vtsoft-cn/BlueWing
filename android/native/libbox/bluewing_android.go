@@ -2,6 +2,7 @@ package libbox
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"github.com/mythologyli/zju-connect/mobile/traffic"
 	"sync"
@@ -9,6 +10,7 @@ import (
 
 	box "github.com/sagernet/sing-box"
 	"github.com/sagernet/sing-box/adapter"
+	"github.com/sagernet/sing-box/experimental/bluewingquality"
 	"github.com/sagernet/sing-box/option"
 	tun "github.com/sagernet/sing-tun"
 	"github.com/sagernet/sing/common/logger"
@@ -69,6 +71,8 @@ func (p *blueWingPlatform) OpenInterface(options *tun.Options, _ option.TunPlatf
 }
 
 type BlueWingProxy struct {
+	resolver blueWingResolver
+	dns      adapter.DNSRouter
 	mu       sync.Mutex
 	instance *box.Box
 	meter    *traffic.Meter
@@ -78,18 +82,15 @@ type BlueWingProxy struct {
 
 func NewBlueWingProxy() *BlueWingProxy { return &BlueWingProxy{} }
 
-func (p *BlueWingProxy) Start(profile, resolvers string, android BlueWingAndroidPlatform) error {
+func (p *BlueWingProxy) Start(profile, resolvers string, directCN bool, android BlueWingAndroidPlatform) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.closed || p.instance != nil || android == nil {
 		return errors.New("proxy session unavailable")
 	}
-	config, err := blueWingProxyConfig(profile, resolvers)
-	if err != nil {
-		return err
-	}
 	ctx, cancel := context.WithCancel(baseContext(nil))
-	options, err := parseConfig(ctx, config)
+	p.resolver.register(ctx)
+	options, err := blueWingProxyOptions(ctx, profile, resolvers, directCN)
 	if err != nil {
 		cancel()
 		return err
@@ -108,7 +109,41 @@ func (p *BlueWingProxy) Start(profile, resolvers string, android BlueWingAndroid
 		return err
 	}
 	p.instance, p.cancel = instance, cancel
+	p.dns = service.FromContext[adapter.DNSRouter](ctx)
 	return nil
+}
+
+func (p *BlueWingProxy) NetworkChanged(resolvers string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.closed || p.instance == nil {
+		return
+	}
+	p.resolver.update(resolvers)
+	if p.dns != nil {
+		p.dns.ClearCache()
+	}
+	p.instance.CloseIdleConnections()
+}
+
+// Each measurement gets a separate registry, without opening a second TUN.
+func BlueWingMeasure(parent context.Context, profile, resolvers, kind string, platform BlueWingAndroidPlatform) (string, error) {
+	ctx, cancel := context.WithCancel(baseContext(nil))
+	defer cancel()
+	stop := context.AfterFunc(parent, cancel)
+	defer stop()
+	if parent.Err() != nil {
+		return "", parent.Err()
+	}
+	options, err := blueWingProxyOptions(ctx, profile, resolvers, false)
+	if err != nil {
+		return "", err
+	}
+	options.Inbounds = nil
+	ctx = service.ContextWith[adapter.PlatformInterface](ctx, &blueWingPlatform{android: platform})
+	result := bluewingquality.Measure(ctx, options, kind, nil)
+	data, err := json.Marshal(result)
+	return string(data), err
 }
 
 func (p *BlueWingProxy) Stats() string {
@@ -118,7 +153,7 @@ func (p *BlueWingProxy) Stats() string {
 	if m == nil {
 		return "{}"
 	}
-	return m.Snapshot()
+	return m.PublicSnapshot()
 }
 func (p *BlueWingProxy) Close() {
 	p.mu.Lock()

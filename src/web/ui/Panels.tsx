@@ -1,9 +1,11 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { ArrowDownToLine, ArrowRight, Check, ChevronRight, ClipboardList, Globe2, ListFilter,
   Pencil, Plus, RotateCcw, Search, Server, Trash2, X } from 'lucide-react';
 import { Segment } from '../../renderer/components/Segment';
 import { useListMotion } from '../../renderer/hooks/motion';
 import { Sheet, Switch } from './Controls';
+import { inspectTransfer, sync } from './client';
+import { SyncButton } from '../../renderer/components/sync/SyncButton';
 import type { Command, Event, Mode, Preferences, PublicNode, Site, Snapshot } from '../contract';
 
 export type Run = (command: Command) => Promise<Snapshot>;
@@ -32,17 +34,32 @@ function NodeSearch({term, filter}: { term:string; filter:(text:string)=>void })
     aria-label="搜索节点" value={term} onChange={e => filter(e.target.value)} /></label>;
 }
 
-export function Nodes({ data, open, act, busy, more, children }: {
+export function Nodes({ data, open, act, busy, more, children, refreshed }: {
+  refreshed?: () => void;
   data: Snapshot; open: Open; act: (cmd: Command) => void; busy: boolean; more?: () => void; children?: React.ReactNode;
 }) {
   const [term, filter] = useState('');
   const matching = search(data.nodes, term);
+  const [forget,confirmForget] = useState(false);
   const nodes = more ? matching.sort((a,b) => Number(b.id === data.selected) - Number(a.id === data.selected)).slice(0,3) : matching;
   const rows = useListMotion<HTMLDivElement>(nodes.map(node => node.id).join(','));
   return <section className="bw-card panel node-panel">
     <div className="bw-line"><h3>代理节点 <small>{data.nodes.length}</small></h3>
       {more ? <button className="bw-link" onClick={more}>管理节点<ChevronRight size={14}/></button> :
-        <button className="bw-primary" onClick={() => open({ type: 'import' })}><Plus size={16}/>导入节点</button>}</div>
+        <div className="bw-sync-entry">
+          <SyncButton api={sync} web disabled={busy} done={()=>{filter('');refreshed?.();}}/>
+          <button className="bw-primary" onClick={() => open({ type: 'import' })}><Plus size={16}/>导入节点</button>
+        </div>}</div>
+    {!more && data.savedSync && !!(data.savedSync.groups || data.savedSync.pairs) && <div className="bw-sync-saved">
+      <p>已保留 {data.savedSync.groups} 个订阅和 {data.savedSync.pairs} 组主备，供再次扫码同步。网页端使用独立节点。</p>
+      <button className="bw-link" onClick={()=>confirmForget(true)}>清除保留信息</button>
+      {forget && <Sheet close={()=>confirmForget(false)}>{dismiss=><>
+        <h2 id="dialog-title">清除保留信息？</h2><p>将移除所有保留的订阅地址和主备关系，保留节点与分流设置。</p>
+        <div className="bw-sync-actions"><button className="bw-button" onClick={dismiss}>取消</button>
+          <button className="bw-primary" disabled={busy} onClick={()=>{dismiss();act({op:'forgetSync'});}}>确认清除</button>
+        </div>
+      </>}</Sheet>}
+    </div>}
     {!more && data.nodes.length > 0 && <NodeSearch term={term} filter={filter}/>}
     {data.mode === 'direct' && !more && <p>目前为直连模式。切换到规则分流或全局代理后，将使用已选节点。</p>}
     {!nodes.length && <div className="empty"><Server /><strong>{data.nodes.length ? '没有匹配的节点' : '还没有代理节点'}</strong>
@@ -71,8 +88,8 @@ export function Rules({ data, open, act, busy }: {data: Snapshot; open: Open; ac
         <ModePicker mode={data.mode} busy={busy} set={mode => act({op:'mode', mode})}/></div>
       <p>{{
         rule: '局域网优先直连，再按下方规则从上到下匹配。国内域名和 IP 默认直连，其余走代理。',
-        direct: '公网流量经服务器本机直连。自定义规则已暂停。',
-        global: '除局域网外，流量默认经所选节点转发。自定义规则已暂停。',
+        direct: '公网流量经服务器直连，拦截规则仍然生效。',
+        global: '默认经所选节点转发，局域网直连，自定义直连和拦截仍然生效。',
       }[data.mode]}{data.prefs.blockAds && ' 已启用内置广告拦截规则。'}</p>
       {data.companies.length > 0 && <p>企业接入的资源优先走对应 VPN。{data.vpnOnly && '当前仅启用企业接入，启动公网代理后才会应用以上模式。'}</p>}
     </section>
@@ -145,7 +162,7 @@ type EditorProps = {dialog: Edit | {type:'outlet'}; data: Snapshot; close: () =>
 export function Editor({dialog, data, close, run, busy}: EditorProps) {
   return <Sheet close={close} busy={busy}>
     {dismiss => dialog.type === 'outlet' ? <Outlet data={data} run={run} busy={busy} close={dismiss}/> :
-      <EditForm dialog={dialog} run={run} busy={busy} close={dismiss}/>}
+      <EditForm dialog={dialog} data={data} run={run} busy={busy} close={dismiss}/>}
   </Sheet>;
 }
 
@@ -175,8 +192,22 @@ function Outlet({data, run, close, busy}: Omit<EditorProps, 'dialog'>) {
   </>;
 }
 
-function EditForm({dialog, close, run, busy}: Omit<EditorProps,'data'> & {dialog: Edit}) {
+function EditForm({dialog, data, close, run, busy}: EditorProps & {dialog: Edit}) {
   const [error, report] = useState('');
+  const [content, setContent] = useState('');
+  const [review, show] = useState<Awaited<ReturnType<typeof inspectTransfer>>>();
+  const [checking, check] = useState(false);
+  const chooser = useRef<HTMLInputElement>(null);
+  async function inspect(raw:string | File) {
+    check(true); show(undefined); report(''); setContent('');
+    try {
+      if (raw instanceof File && raw.size > 131072) throw new Error('请选择 128 KiB 以内的配置文件。');
+      const text = typeof raw === 'string' ? raw : await raw.text();
+      const summary = await inspectTransfer(text);
+      setContent(text); show(summary);
+    } catch (e) { report((e as Error).message); }
+    finally { check(false); }
+  }
   return <>
     <div className="row"><h2 id="dialog-title">{{import:'导入节点',rename:'重命名节点',remove:'删除节点',rule:'添加规则'}[dialog.type]}</h2>
       <button className="icon" aria-label="关闭" disabled={busy} onClick={close}><X /></button></div>
@@ -186,17 +217,34 @@ function EditForm({dialog, close, run, busy}: Omit<EditorProps,'data'> & {dialog
       const value = String(form.get('value') || '').trim();
       let command: Command;
       switch (dialog.type) {
-        case 'import': command = { op:'import', links:value }; break;
+        case 'import':
+          if (checking) return;
+          if (review && review.revision !== data.revision) return void inspect(content);
+          if (!review && value.startsWith('{')) return void inspect(value);
+          command = { op:'import', links:review ? content : value }; break;
         case 'rename': command = { op:'rename', id:dialog.node.id, name:value }; break;
         case 'remove': command = { op:'remove', id:dialog.node.id }; break;
         case 'rule': command = { op:'rule', pattern:value, action:form.get('action') as Site['action'] }; break;
       }
       try { await run(command); close(); } catch (e) { report((e as Error).message); }
     }}>
-      {dialog.type === 'import' && <>
+      {dialog.type === 'import' && (review ? <div className="stack">
+        <strong>换机检查 · 可新增 {review.added} 个节点</strong>
+        <p>{review.duplicate} 项重复 · {review.unsupported} 项不支持</p>
+        {!!(review.pairs || review.subscriptions) && <p>网页端仅使用独立节点，将跳过 {review.pairs} 组配对、{review.subscriptions} 个订阅。</p>}
+        <p>保留现有节点、分流和企业接入。应用分流请在原设备管理。</p>
+        {review.revision !== data.revision && <p role="alert">配置已变化，请重新检查。</p>}
+        <button type="button" className="bw-link" onClick={() => {show(undefined); setContent(''); report('');}}>重新选择</button>
+      </div> : <>
+        <button type="button" className="bw-button" disabled={checking || busy}
+          onClick={() => chooser.current?.click()}>
+          <ArrowDownToLine size={16}/>{checking ? '检查中…' : '选择 BlueWing 配置文件'}</button>
+        <input ref={chooser} hidden style={{display:'none'}} type="file" accept=".json" onChange={e => {
+          const file = e.currentTarget.files?.[0]; e.currentTarget.value=''; if (file) void inspect(file);
+        }}/>
         <label>节点分享链接<textarea name="value" rows={6} maxLength={131072} placeholder="每行粘贴一个链接，如 vless://…" required
           autoComplete="off" spellCheck={false} /></label>
-        <p>支持 VLESS、VMess、Trojan、Shadowsocks、Hysteria 2 等。节点凭据保存在这台 Linux 机器的私有配置文件中。</p></>}
+        <p>支持 VLESS、VMess、Trojan、Shadowsocks、Hysteria 2 等。节点凭据保存在这台 Linux 机器的私有配置文件中。</p></>)}
       {dialog.type === 'rename' && <label>节点名称<input name="value" defaultValue={dialog.node.name} required maxLength={100}/></label>}
       {dialog.type === 'remove' && <p>确认删除「{dialog.node.name}」？删除后需要重新导入分享链接。</p>}
       {dialog.type === 'rule' && <>
@@ -205,8 +253,8 @@ function EditForm({dialog, close, run, busy}: Omit<EditorProps,'data'> & {dialog
         <p>保存后置于自定义规则首位，相同地址的旧规则会被替换。</p></>}
       {error && <p role="alert">{error}</p>}
       <div className="buttons"><button type="button" className="bw-button" disabled={busy} onClick={close}>取消</button>
-        <button className={dialog.type === 'remove' ? 'bw-primary danger' : 'bw-primary'} disabled={busy}>
-          {{import:'确认导入',rename:'保存名称',remove:'删除',rule:'保存规则'}[dialog.type]}<ArrowRight size={16}/></button></div>
+        <button className={dialog.type === 'remove' ? 'bw-primary danger' : 'bw-primary'} disabled={busy || checking || review?.added === 0}>
+          {review && review.revision !== data.revision ? '重新检查' : {import:'确认导入',rename:'保存名称',remove:'删除',rule:'保存规则'}[dialog.type]}<ArrowRight size={16}/></button></div>
     </form>
   </>;
 }

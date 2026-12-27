@@ -17,6 +17,7 @@ if (!process.versions.electron) {
   fs.mkdirSync(work, { recursive: true });
   app.setPath('userData', fs.mkdtempSync(path.join(work,'window-')));
   app.disableHardwareAcceleration();
+  if(process.argv.includes('--public-tools')) require('./sync-ui.cjs').fakeCamera(app,work);
   app.commandLine.appendSwitch('force-device-scale-factor','1');
   const { ProcessScanner } = require('../dist/main/system/ProcessScanner');
   const { appName } = require('../dist/utils/appNames');
@@ -77,6 +78,10 @@ if (!process.versions.electron) {
     }))},
   };
   const calls = [];
+  const policy=()=>({mode:settings.routingMode||'rule',sites:values['routing:getRules'],apps:values['routing:getAppRules'],
+    adaptive:!!settings.adaptivePublicRouting,dns:values['dns:get']});
+  ipcMain.handle('routing:policy',()=>({live:policy(),saved:policy(),hasProxy:true,names:Object.fromEntries(nodes.map(n=>[n.id,n.name]))}));
+  ipcMain.handle('care:retryNetwork',()=>true);
   for (const key of Object.keys(values)) ipcMain.handle(key,()=>values[key]);
   const update={version:'1.1.0',notes:require('./github-release.cjs').releaseBody(require('../docs/versions/v1.1.0.json')).replaceAll('**',''),size:165200000};
   const publishUpdate=(sender,next)=>{
@@ -139,10 +144,10 @@ if (!process.versions.electron) {
     }
     const geometry=()=>js('(()=>{const nav=document.querySelector(".bw-nav-marker").getBoundingClientRect(), target=document.querySelector("nav [aria-current=page]").getBoundingClientRect(), main=document.querySelector("main");return {y:nav.y,ty:target.y,w:nav.width,tw:target.width,top:main.getBoundingClientRect().top,over:main.scrollWidth-main.clientWidth,scroll:main.scrollHeight-main.clientHeight,tab:main.dataset.page}})()');
     async function tab(label) {
-      const sub = {'故障回看':'history','连接诊断':'diagnostics','流量路径':'paths','测速':'speedtest','备份':'backup','关于':'about','主题':'appearance','高级':'advanced','系统代理':'system-proxy','TUN':'tun'}[label];
+      const sub = {'故障回看':'history','连接诊断':'diagnostics','网站实测':'website','流量路径':'paths','测速':'speedtest','备份':'backup','关于':'about','主题':'appearance','高级':'advanced','系统代理':'system-proxy','TUN':'tun'}[label];
       if (sub) {
         if (!await js('!!document.querySelector("[data-target='+sub+']")')) {
-          await press(['diagnostics','speedtest','paths','history'].includes(sub)?'网络工具':'设置');
+          await press(['diagnostics','speedtest','website','paths','history'].includes(sub)?'网络工具':'设置');
         }
         await click('[data-target='+sub+']');
       } else await press(label);
@@ -163,6 +168,16 @@ if (!process.versions.electron) {
     // The offscreen renderer starts hidden. Simulate a visible window and
     // drive the very same Page Visibility handlers used when restoring it.
     await js('Object.defineProperty(document,"hidden",{value:false, configurable:true});document.dispatchEvent(new Event("visibilitychange"));void 0');
+    if (process.argv.includes('--public-tools')) {
+      await require('./public-tools-ui.cjs')({ipcMain,values,page,win,capture,js,tab,ready,press,click,fill,geometry,policy});
+      assert.deepEqual(errors, []);
+      return app.exit(0);
+    }
+    if (process.argv.includes('--website')) {
+      await require('./website-ui.cjs')({ipcMain,values,win,capture,js,tab,ready,press,click,fill,geometry});
+      assert.deepEqual(errors, []);
+      return app.exit(0);
+    }
     if (process.argv.includes('--network-care')) {
       await require('./network-care-ui.cjs')({ipcMain,values,page,win,capture,js,tab,ready,press,click,fill,geometry});
       assert.deepEqual(errors, []);
@@ -325,15 +340,23 @@ if (!process.versions.electron) {
     assert.equal(await js('document.querySelectorAll(".bw-app-list button").length'), 1);
     await tab('首页');
     console.log('PASS header, app names, live scene and dashboard');
+    async function applyPreview(){
+      await ready('!!document.querySelector(".bw-care-dialog .bw-route-preview")');
+      await click('.bw-care-dialog footer .bw-primary');
+      await ready('!document.querySelector(".bw-care-dialog")');
+    }
     async function glide(label, index=1) {
       const frames=await js(`new Promise(resolve=>{
         const group=document.querySelector('[aria-label="'+${JSON.stringify(label)}+'"].bw-sliding');
         const start=performance.now(), frames=[];
+        let confirmed=false;
         function frame(){
           const style=getComputedStyle(group,"::before");
           frames.push([parseFloat(style.left),parseFloat(style.width)]);
           if(frames.length===1) group.querySelectorAll('button')[${index}].click();
-          if (performance.now()-start<520) requestAnimationFrame(frame); else resolve(frames);
+          const dialog=document.querySelector('.bw-care-dialog[aria-label=分流预览] footer .bw-primary');
+          if(dialog&&!confirmed){confirmed=true;dialog.click();}
+          if (performance.now()-start<650) requestAnimationFrame(frame); else resolve(frames);
         }
         frame();
       })`);
@@ -347,7 +370,7 @@ if (!process.versions.electron) {
     await wait(270); await glide('统计时段');
     await click('[aria-labelledby=traffic-title] [aria-label=关闭]');await wait(250);
 
-    await require('./desktop-motion-checks.cjs')({page,js,ready,click,press,tab,geometry,apps});
+    await require('./desktop-motion-checks.cjs')({page,js,ready,click,press,tab,geometry,apps,applyPreview});
     page.send('core:traffic',lastTraffic);
     await tab('首页');
     await ready('document.body.innerText.includes("Google Chrome")');
@@ -429,7 +452,7 @@ if (!process.versions.electron) {
       if (g.tab === 'dns') {
         await glide('解析模式');
         assert.equal(values['dns:get'].mode,'fakeip');
-        await click('[aria-label="国内域名使用直连 DNS"]');
+        await click('[aria-label="国内域名使用直连 DNS"]');await applyPreview();
         assert.equal(values['dns:get'].enableDnsRouting,false);
         await fill('[aria-label="直连 DNS"]','udp://1.1.1.1:0');
         await js('document.querySelector(\'[aria-label="直连 DNS"]\').dispatchEvent(new FocusEvent("focusout",{bubbles:true}))');
@@ -437,34 +460,38 @@ if (!process.versions.electron) {
         assert.equal(values['dns:get'].directDns,'192.0.2.1');
         await fill('[aria-label="直连 DNS"]','local');
         await js('document.querySelector(\'[aria-label="直连 DNS"]\').dispatchEvent(new FocusEvent("focusout",{bubbles:true}))');
+        await applyPreview();
         await ready('!document.querySelector(".bw-dns [role=alert]")');
         assert.equal(values['dns:get'].directDns,'local');
         await fill('[aria-label=映射域名]','intranet.example');
         await fill('[aria-label="映射 IP"]','192.0.2.111');
-        await click('.bw-dns .bw-dns-form .bw-primary');
+        await click('.bw-dns .bw-dns-form .bw-primary');await applyPreview();
         assert.equal(values['dns:get'].hosts[0].domain,'intranet.example');
         await fill('[aria-label=映射域名]','*.ExAmPlE.');
         await fill('[aria-label="映射 IP"]','192.0.2.112');
-        await click('.bw-dns .bw-dns-form .bw-primary');
+        await click('.bw-dns .bw-dns-form .bw-primary');await applyPreview();
         assert.equal(values['dns:get'].hosts[0].domain,'*.example');
         await fill('[aria-label=测试域名]','intranet.example');
         assert.match(await js('document.querySelector(".bw-dns-match").innerText'), /192\.0\.2\.111/);
         await fill('[aria-label=测试域名]','test.dev.example');
         assert.match(await js('document.querySelector(".bw-dns-match").innerText'), /\*\.example.+192\.0\.2\.112/);
         await capture('dns-mapped');
-        await click('.bw-host [role=switch]');
+        await click('.bw-host [role=switch]');await applyPreview();
         assert.equal(await js('!!document.querySelector(".bw-dns-match")'), false);
-        await click('.bw-host .bw-rule-button');
-        await click('.bw-host [role=switch]');
+        await click('.bw-host .bw-rule-button');await applyPreview();
+        await click('.bw-host [role=switch]');await applyPreview();
         assert.equal(values['dns:get'].hosts[0].enabled,false);
-        await click('.bw-host .bw-rule-button');
+        await click('.bw-host .bw-rule-button');await applyPreview();
         assert.equal(values['dns:get'].hosts.length,0);
       }
       if (g.tab === 'app-routing') {
         const movement = await js(`new Promise(resolve=>{
           const group=document.querySelector(".bw-app-policy .bw-policy"), frames=[];
           const start=performance.now();
+          let approved=false;
           const frame=()=>{
+            const dialog=document.querySelector('.bw-care-dialog[aria-label=分流预览] footer .bw-primary');
+            if(dialog&&!approved){approved=true;dialog.click();}
             const style=getComputedStyle(group,"::before");
             frames.push([parseFloat(style.left),parseFloat(style.width)]);
             if (frames.length===1) group.children[1].click();
@@ -483,9 +510,9 @@ if (!process.versions.electron) {
         await wait(180); await capture('app-chooser');
         await press('选择文件');
         await ready('document.querySelector(".bw-choose-list button")?.innerText.includes("client.exe")');
-        await click('.bw-choose-list button');await wait(250);
+        await click('.bw-choose-list button');await applyPreview();await wait(250);
         assert.equal(values['routing:getAppRules'].at(-1).exePath,'client.exe');
-        await click('.bw-app-policy:last-child .bw-app-delete');
+        await click('.bw-app-policy:last-child .bw-app-delete');await applyPreview();
         assert.equal(values['routing:getAppRules'].length,3);
       }
       if (g.tab==='tun') {

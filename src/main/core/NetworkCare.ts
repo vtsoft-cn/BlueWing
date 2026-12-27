@@ -36,6 +36,16 @@ export class NetworkCare {
   private generation = 0;
   private proxyRevision = 0;
   private previous?: CoreState;
+  private recovery?: NetworkSnapshot['recovery'];
+  recovered(status: NetworkSnapshot['recovery']){
+    this.recovery=status;
+    if(!status||status.retry||status.stage==='protected')return this.changed();
+    if(status.stage==='checking'){
+      if(status.reason==='manual')return this.changed();
+      return this.record('handover');
+    }
+    this.record(['ready','restored','partial'].includes(status.stage)?'link-ready':'link-failed');
+  }
 
   constructor(private io: CareIO) {}
 
@@ -45,7 +55,7 @@ export class NetworkCare {
   }
   snapshot(): NetworkSnapshot {
     this.prune();
-    return { proxy: this.proxy, pending: this.pending, events: this.events.slice(), revision: this.revision };
+    return { recovery:this.recovery, proxy: this.proxy, pending: this.pending, events: this.events.slice(), revision: this.revision };
   }
   private changed() {
     this.revision++;

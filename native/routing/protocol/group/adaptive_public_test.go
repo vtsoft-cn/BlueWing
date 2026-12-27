@@ -60,16 +60,16 @@ func (adaptiveTestTransports) Transport(string) (adapter.DNSTransport, bool) {
 
 func TestAdaptivePublicRejectsNonPublicTargets(t *testing.T) {
 	for _, name := range []string{"nas", "vpn.corp.local", "service.internal", "hidden.onion", "169.254.169.254", "host/path.com"} {
-		if eligiblePublicHost(name) {
+		if EligiblePublicHost(name) {
 			t.Errorf("ineligible host accepted: %s", name)
 		}
 	}
 	for _, raw := range []string{"10.108.148.195", "::ffff:192.168.1.1", "100.64.1.1", "198.18.1.1", "fc00::1", "127.0.0.1", "169.254.169.254"} {
-		if publicAnswers([]netip.Addr{netip.MustParseAddr("1.1.1.1"), netip.MustParseAddr(raw)}) {
+		if PublicAnswers([]netip.Addr{netip.MustParseAddr("1.1.1.1"), netip.MustParseAddr(raw)}) {
 			t.Errorf("public/private mixed answer accepted: %s", raw)
 		}
 	}
-	if !eligiblePublicHost("github.com") || !publicAnswers([]netip.Addr{netip.MustParseAddr("1.1.1.1"), netip.MustParseAddr("2606:4700::1111")}) {
+	if !EligiblePublicHost("github.com") || !PublicAnswers([]netip.Addr{netip.MustParseAddr("1.1.1.1"), netip.MustParseAddr("2606:4700::1111")}) {
 		t.Fatal("public origin rejected")
 	}
 }

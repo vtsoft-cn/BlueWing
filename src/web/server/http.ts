@@ -75,8 +75,48 @@ export function handler(manager: Manager, access: Access, hosts: string[], schem
       if (req.method === 'GET' && resources) return json(manager.resources(resources[1], Number(resources[2])));
       if (req.method === 'GET' && (url === '/api/state' || url === '/api/logs')) return json(manager.snapshot(url === '/api/logs', owner));
       if (req.method === 'POST' && url === '/api/logout') {
+        manager.endSession(owner);
         access.logout(token);
         return json({ ok: true });
+      }
+      const quality = /^\/api\/quality\/(start|read|cancel)$/.exec(url);
+      if (req.method === 'POST' && quality) {
+        const input = await body(req,8192);
+        access.require(auth,quality[1]!=='read');
+        return json(manager.quality(owner,quality[1],input));
+      }
+      const website = /^\/api\/website\/(start|read|cancel)$/.exec(url);
+      if (req.method === 'POST' && website) {
+        const input = await body(req, 8192);
+        access.require(auth, website[1] !== 'read');
+        return json(manager.website(owner, website[1], input));
+      }
+      if (req.method === 'POST' && url === '/api/lookup') {
+        const input = await body(req,1024);
+        access.require(auth);
+        return json(await manager.lookup(input?.host));
+      }
+      if (req.method === 'POST' && url === '/api/preview') {
+        const {command,revision}=await body(req,8192);
+        access.require(auth,true);
+        return json(manager.preview(command,revision));
+      }
+      if (req.method === 'POST' && url === '/api/sync/generate') {
+        const input = await body(req,1024);
+        access.require(auth,true);
+        await access.verifyPassword(req.socket.remoteAddress || '',input.password);
+        access.require(auth);
+        return json(manager.generateCode(input.scope));
+      }
+      if (req.method === 'POST' && url === '/api/sync/receive') {
+        const input = await body(req,48*1024);
+        access.require(auth,true);
+        return json(await manager.receiveCode(input.packet,input.choice,()=>access.require(auth)));
+      }
+      if (req.method === 'POST' && url === '/api/transfer') {
+        const input = await body(req, 160 * 1024);
+        access.require(auth, true);
+        return json(manager.inspectTransfer(input.text));
       }
       if (req.method === 'POST' && url === '/api/command') {
         const { command, revision } = await body(req, 160 * 1024);

@@ -1,20 +1,34 @@
-import React, { useState } from 'react';
-import { Activity, ArrowRight, CheckCircle2, ChevronRight, CircleAlert, Globe2, Plus, Search } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { ArrowRight, CheckCircle2, ChevronRight, CircleAlert, Plus } from 'lucide-react';
 import type { AppRule, AppSettings, DnsConfig, ProxyNode, RouteRule } from '../../types';
 import type { NavTab } from '../components/Sidebar';
 import { matchingRecords } from '../../utils/hostMappings';
 import { useVpnSnapshot } from '../vpn/useVpnSnapshot';
-import { configuredMatches, type Destination, parseDestination, vpnMatches } from './diagnosis';
+import { configuredMatches, type Destination, vpnMatches } from './diagnosis';
 
-export function Diagnostics({ nodes, rules, settings, activeNodeId, coreState, appRules, dns, onAccess, onNavigate, onRule }: {
+import { ConnectionReport } from './ConnectionReport';
+import type { NetworkSnapshot,LogFocus } from '../../types/networkCare';
+import type { PublicPolicy } from '../../types/publicPolicy';
+import type { ApplicationTraffic } from '../../types';
+import { toast } from '../components/Toast';
+import { modeIncludesRule } from '../../utils/sitePatterns';
+
+export function Diagnostics({ network,apps,focus,paths,logs,nodes, rules, settings, activeNodeId, coreState, appRules, dns, onAccess, onNavigate, onRule, onTest }: {
+  network:NetworkSnapshot;apps:ApplicationTraffic[];focus?:string;paths:(name?:string)=>void;logs:(event?:LogFocus)=>void;
   nodes: ProxyNode[]; rules: RouteRule[]; settings: AppSettings; activeNodeId: string; coreState: string;
   appRules: AppRule[]; dns: DnsConfig; onAccess: (id?: string, website?: string) => void;
   onNavigate: (tab: NavTab) => void; onRule: (host: string) => void;
+  onTest: (origin: string) => void;
 }) {
   const {snapshot, error, loading} = useVpnSnapshot();
-  const [query, setQuery] = useState('');
+  const [live,setLive]=useState<PublicPolicy>();
+  useEffect(()=>{
+    let stale=false;
+    void window.electronAPI?.routing?.policy?.().then(p=>{if(!stale)setLive(p.live);}).catch(()=>{if(!stale)setLive(undefined);});
+    return ()=>{stale=true;};
+  },[coreState,rules,appRules,dns,settings.routingMode,network.pending?.phase]);
+  const policy=live??(!network.pending?{mode:settings.routingMode,sites:rules,apps:appRules,dns,adaptive:!!settings.adaptivePublicRouting}:undefined);
   const [result, setResult] = useState<Destination>();
-  const [invalid, setInvalid] = useState(false);
   const [selected, setSelected] = useState('');
   const profile = snapshot.profiles.find(p => p.id === selected) || snapshot.profiles[0];
   const active = nodes.find(n => n.id === activeNodeId) || nodes[0];
@@ -23,9 +37,9 @@ export function Diagnostics({ nodes, rules, settings, activeNodeId, coreState, a
   const nodeLabel = (r: RouteRule) => r.outbound === 'block' ? '阻止'
     : r.outbound === 'direct' || direct ? '本机直连' : r.outbound === 'proxy' ? active.name
     : nodes.find(n => n.id === r.outbound)?.name || '未找到指定节点';
-  const hits = result ? configuredMatches(result, rules) : [];
+  const hits = result ? configuredMatches(result, policy?.sites??[]).filter(r=>modeIncludesRule(policy!.mode,r.id)) : [];
   const profiles = result ? vpnMatches(result, snapshot) : [];
-  const hosts = matchingRecords(dns.hosts, result?.host || '');
+  const hosts = matchingRecords(policy?.dns.hosts, result?.host || '');
   const checks = [
     [running, '分流服务', running ? '正在运行' : '尚未启动', 'dashboard'],
     [settings.systemProxyEnabled || settings.tunEnabled, '接管方式', settings.tunEnabled ? 'TUN 模式' : settings.systemProxyEnabled ? '系统代理' : '应用手动配置', 'settings'],
@@ -37,31 +51,17 @@ export function Diagnostics({ nodes, rules, settings, activeNodeId, coreState, a
     [true, 'DNS 策略', dns.mode === 'fakeip' ? 'Fake IP' : '标准解析', 'dns'],
   ] as const;
   return <div className="bw-insights">
-    <div className="bw-titlebar">
-      <p>检查本机设置和分流规则，不会访问网站或发起 VPN 连接。</p>
-      <button className="bw-button" onClick={() => onNavigate('logs')}><Activity size={16}/>查看日志</button>
-    </div>
+    <ConnectionReport policy={policy} lookup={window.electronAPI?.routing?.lookup} running={running} recovery={network.recovery} logs={logs}
+      ctx={{hasProxy:!!active,names:Object.fromEntries(nodes.map(n=>[n.id,n.name]))}}
+      desktop={{apps,nodes,network,vpn:snapshot,focus,paths}} onCheck={setResult} onTest={onTest}
+      retry={()=>void window.electronAPI.care.retryNetwork().then(ok=>{if(!ok)toast.warn('请确认公网代理正在运行，企业接入期间暂停自检。');}).catch(()=>toast.warn('暂时无法复查网络。'))}/>
     <div className="bw-diagnostics">
       <section className="bw-card bw-test">
         <h3>网站和 IP 分流</h3>
-        <form className="bw-test-form" onSubmit={e => {
-          e.preventDefault();
-          const target = parseDestination(query);
-          setInvalid(!target);
-          setResult(target);
-          if (target) setQuery(target.origin);
-        }}>
-          <label className="bw-search"><Globe2 size={17}/><input aria-label="网站或 IP 地址" autoComplete="off" spellCheck={false}
-            type="text" value={query} onChange={e => { setResult(undefined); setQuery(e.target.value); setInvalid(false); }}
-            aria-invalid={invalid} placeholder="粘贴网址、域名或 IP 地址"/></label>
-          <button className="bw-primary" type="submit" disabled={!query.trim()}><Search size={16}/>检查</button>
-        </form>
-        {invalid && <p className="bw-caution" role="alert">请输入有效的 HTTP 或 HTTPS 地址、域名或 IP，请勿包含账号或密码。</p>}
         {!result ? <div className="bw-test-hint">
           <h4>网站打不开时</h4>
-          <p>粘贴地址，查看是否已有对应规则、固定解析或企业 VPN 资源。</p>
+          <p>在上方粘贴地址并检查，查看是否已有对应规则、固定解析或企业 VPN 资源。</p>
           <p>检查结果可以带入路由或 VPN 配置，确认后再保存。</p>
-          <button className="bw-link" onClick={() => onNavigate('paths')}>查看应用实际使用的出口 <ArrowRight size={14}/></button>
         </div> : <>
           <h4 role="status">{result.host} · TCP {result.port}</h4>
           <div className="bw-match-list">
@@ -79,7 +79,7 @@ export function Diagnostics({ nodes, rules, settings, activeNodeId, coreState, a
             </button>)}
             {!hits.length && !profiles.length && !hosts?.length && <p>已读取的配置中没有匹配的显式地址规则。</p>}
           </div>
-          <p className="bw-fine">本地检查域名、网段及端口。未解析域名，也未匹配在线规则集、地理库、正则和进程条件。实际出口以流量路径为准。</p>
+          <p className="bw-fine">这里列出显式地址规则，地区规则见上方推算。未解析域名，实际出口请在流量路径核对。</p>
           <div className="bw-send">
             <button className="bw-button" type="button" onClick={() => onRule(result.host)}><Plus size={15}/>新建分流规则</button>
             {!result.ip && profile && <div>

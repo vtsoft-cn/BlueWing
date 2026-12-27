@@ -23,14 +23,14 @@ function Elapsed({duration}: {duration: number}) {
 }
 
 const shortcuts = [
-  ['routing', GitFork, '网站分流', '配置域名与网段规则'],
+  ['routing', GitFork, '网站分流', '配置规则与实测网站访问'],
   ['logs', Terminal, '运行日志', '查看连接与异常'],
   ['settings', Settings, '服务设置', '管理端口、DNS 与启动'],
 ] as const;
 
-export function Dashboard({data, act, operation, busy, open, navigate, info, theme, prompt, showCompany}: {
+export function Dashboard({data, act, operation, busy, open, navigate, info, theme, prompt, showCompany, inspect}: {
   data: Snapshot; act: (cmd: Command) => void; operation?: Command['op']; busy: boolean; open: Open;
-  navigate: Navigate; info: (text:string) => void; theme: Theme;
+  inspect:()=>void; navigate: Navigate; info: (text:string) => void; theme: Theme;
   prompt:Prompt; showCompany:(id?:string)=>void;
 }) {
   const active = data.nodes.find(n => n.id === data.selected);
@@ -62,6 +62,7 @@ export function Dashboard({data, act, operation, busy, open, navigate, info, the
         </button>
         {running && <button type="button" disabled={busy} onClick={() => act({op:'restart'})}><RotateCw size={15}/>重启</button>}
         {data.vpnOnly && <button className="bw-link" onClick={() => showCompany()}>仅企业接入</button>}
+        <button type="button" className="bw-link" onClick={inspect}>排查<ChevronRight size={14}/></button>
         <button type="button" className="bw-link" onClick={() => navigate('routing')}>
           {modes[data.mode]}<ChevronRight size={14}/>
         </button>

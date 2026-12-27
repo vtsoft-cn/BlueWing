@@ -3,7 +3,7 @@ import { localRuleFile, ruleUrls, STATIC_RULES } from './RuleSources';
 import { attachProtocolPairs } from './ProtocolPair';
 import { coreApiSecret } from '../security/CoreApiAuth';
 import { ProxyNode, RouteRule, AppRule, DnsConfig, AppSettings, WireGuardSplitConfig } from '../../types';
-import { addressPattern, isSiteOnly, validSiteRule } from '../../utils/sitePatterns';
+import { addressPattern, isSiteOnly, modeIncludesRule, validSiteRule } from '../../utils/sitePatterns';
 import { parseDnsAddress } from '../../utils/dnsAddress';
 import { isValidIpLiteral } from '../../utils/ip';
 import { activeHostMappings, mappingBase } from '../../utils/hostMappings';
@@ -15,6 +15,9 @@ import { canBackUpUpload, smuxOptions, supportsIndependentConnection } from '../
 export class ConfigGenerator {
   // Keep rule IDs outside the core's JSON and bind them to this exact generation.
   static readonly rulePaths = new WeakMap<object, Map<string, { ruleId: string; nodeId: string }>>();
+  // A cloned independent outbound has an opaque tag. Retain the source name
+  // for diagnostics without adding private labels to the native JSON.
+  static readonly independentNames = new WeakMap<object, string>();
   /**
    * Generates the configuration for BlueWing's maintained sing-box core.
    */
@@ -379,7 +382,7 @@ export class ConfigGenerator {
     for (const r of rules) {
       if (!r.enabled || !validSiteRule(r)) continue;
       if (r.id === 'rule-lan') { addLan(); continue; }
-      if (settings.routingMode !== 'rule' && (r.id === 'rule-cn-domains' || r.id === 'rule-cn-ips')) continue;
+      if (!modeIncludesRule(settings.routingMode, r.id)) continue;
       const ruleObj: any = {};
       if (r.outbound === 'block') {
         ruleObj.action = 'reject';
@@ -397,11 +400,16 @@ export class ConfigGenerator {
           const mode = !managed ? 'reuse' : r.independentMode === 'fresh' ? 'fresh'
             : r.independentMode === 'reuse' || settings.clashApiEnabled === false ? 'reuse' : 'auto';
           ruleObj.outbound = pooled;
-          if (mode !== 'fresh') outbounds.push({ ...source, tag: pooled });
+          if (mode !== 'fresh') {
+            const pool = { ...source, tag: pooled };
+            outbounds.push(pool);
+            if (target) this.independentNames.set(pool, target.name);
+          }
           if (mode === 'fresh' || mode === 'auto') {
             const fresh = { ...source, tag: `rule-fresh-${index}` };
             delete fresh.multiplex;
             outbounds.push(fresh);
+            if (target) this.independentNames.set(fresh, target.name);
             ruleObj.outbound = fresh.tag;
             if (mode === 'auto') {
               ruleObj.outbound = `rule-path-${index}`;

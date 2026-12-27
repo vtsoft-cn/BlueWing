@@ -3,7 +3,6 @@
 package libbox
 
 import (
-	"context"
 	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
@@ -13,10 +12,8 @@ import (
 	"net/http/httptest"
 	"strconv"
 	"testing"
-	"time"
 
 	box "github.com/sagernet/sing-box"
-	M "github.com/sagernet/sing/common/metadata"
 )
 
 func TestBlueWingPublicProxyConfig(t *testing.T) {
@@ -25,7 +22,7 @@ func TestBlueWingPublicProxyConfig(t *testing.T) {
 		"security=tls&type=ws&sni=node.example&path=%2Fws",
 		"security=reality&type=tcp&flow=xtls-rprx-vision&sni=example.org&pbk=YQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA&sid=01",
 	} {
-		config, err := blueWingProxyConfig(node+"?"+params, "192.0.2.53")
+		config, err := blueWingProxyConfig(node+"?"+params, "192.0.2.53", false)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -34,7 +31,7 @@ func TestBlueWingPublicProxyConfig(t *testing.T) {
 		}
 	}
 	for _, params := range []string{"security=none", "security=tls&type=xhttp", "security=reality&type=tcp"} {
-		if _, err := blueWingProxyConfig(node+"?"+params, ""); err == nil {
+		if _, err := blueWingProxyConfig(node+"?"+params, "", false); err == nil {
 			t.Fatalf("accepted unsupported options %q", params)
 		}
 	}
@@ -91,34 +88,17 @@ func TestBlueWingVLESSCarriesTraffic(t *testing.T) {
 		}},
 		"outbounds": []any{map[string]any{"type": "direct"}},
 	})
-	generated, err := blueWingProxyConfig("vless://"+id+"@127.0.0.1:"+strconv.Itoa(port)+"?security=tls", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var config map[string]any
-	if err := json.Unmarshal([]byte(generated), &config); err != nil {
-		t.Fatal(err)
-	}
-	// Use the same generated outbound without requiring a host TUN adapter.
-	delete(config, "inbounds")
-	config["route"].(map[string]any)["auto_detect_interface"] = false
-	config["outbounds"].([]any)[0].(map[string]any)["tls"].(map[string]any)["certificate"] = cert
-	outbound, found := start(config).Outbound().Outbound("proxy")
-	if !found {
-		t.Fatal("generated proxy outbound missing")
-	}
-	client := &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{
-		DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
-			return outbound.DialContext(ctx, network, M.ParseSocksaddr(address))
-		},
-	}}
-	response, err := client.Get(target.URL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer response.Body.Close()
-	body, err := io.ReadAll(response.Body)
-	if err != nil || string(body) != "BlueWing proxy fixture" {
-		t.Fatalf("unexpected proxied response %q: %v", body, err)
+	profile := "vless://" + id + "@127.0.0.1:" + strconv.Itoa(port) + "?security=tls"
+	for _, mode := range []struct {
+		name, resolvers string
+		directCN        bool
+	}{
+		{"global", "192.0.2.53", false},
+		{"split", "172.19.0.2 127.0.0.1 192.0.2.53", true},
+		{"no-local-dns", "172.19.0.2 127.0.0.1 invalid", true},
+	} {
+		t.Run(mode.name, func(t *testing.T) {
+			checkBlueWingRoutes(t, profile, cert, target.URL, mode.resolvers, mode.directCN)
+		})
 	}
 }

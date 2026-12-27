@@ -101,7 +101,8 @@ function LineUsage({ paths = [], nodes, live }: { paths?: OutletTraffic[]; nodes
   </div>;
 }
 
-export function PathExplorer({ traffic, nodes, running, initialApp, initialCompany = false }: {
+export function PathExplorer({ traffic, nodes, running, initialApp, inspect, initialCompany = false }: {
+  inspect:(name:string)=>void;
   traffic: TrafficStats; nodes: ProxyNode[]; running: boolean; initialApp?: string; initialCompany?: boolean;
 }) {
   const [live, setLive] = useState(true);
@@ -224,6 +225,7 @@ export function PathExplorer({ traffic, nodes, running, initialApp, initialCompa
             <div><h3 title={identity.detail}>{identity.label}</h3>
               <small>{company ? '企业 VPN 流量' : '本次连接'} · {app.paths?.length ? app.paths.length + ' 条线路' : '应用流量'}</small>
             </div>
+            <button className="bw-link" onClick={()=>inspect(app.name)}>排查</button>
             {identity.process && <details><summary>进程信息 <ChevronDown size={14}/></summary>
               <div><strong>{identity.process}</strong>
                 {identity.paths.length > 1 && ' · 同名进程已合并'}

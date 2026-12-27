@@ -8,6 +8,7 @@ import './appearance/studio.css';
 import './overview/overview.css';
 import './overview/insights.css';
 import './components/import.css';
+import './components/sync/sync.css';
 import './motion.css';
 import './appearance/matrix.css';
 import './appearance/materials.css';

@@ -183,7 +183,10 @@ module.exports = async function testNetworkCare({ipcMain,values,page,win,capture
   await click('.bw-care-dialog footer .bw-button');await ready('!('+opened+')');
   assert.equal(levelChoice,undefined);
   await tab('网站分流');
-  await press('全局代理');await confirm(false);
+  await press('全局代理');await ready(opened);
+  await ready('document.querySelector(".bw-route-preview")?.innerText.includes("全局代理")');
+  await shot('mode-review');
+  await click('.bw-care-dialog footer .bw-button');await ready('!('+opened+')');
   assert.equal(await js('document.querySelector("[aria-label=分流模式] [aria-pressed=true]").innerText.trim()'),'规则分流');
   const rule = '[aria-label^=启用规则]';
   const before = await js('document.querySelector("[aria-label^=启用规则]").getAttribute("aria-checked")');
@@ -210,6 +213,9 @@ module.exports = async function testNetworkCare({ipcMain,values,page,win,capture
   await ready('!!document.querySelector("[aria-label=待应用配置]")');
   await tab('应用分流');
   await click('.bw-app-policy .bw-policy button:nth-child(2)');
+  await ready(opened);
+  assert.equal(appChoice,undefined);
+  await press('继续暂存');
   assert.equal(appChoice.when,'continue');
   await tab('高级');
   await chooseDebug();

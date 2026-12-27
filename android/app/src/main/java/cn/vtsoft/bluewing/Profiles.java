@@ -43,7 +43,11 @@ final class Profiles {
     static String id(){return UUID.randomUUID().toString();}
     static String str(JSONObject o,String k){return o==null||o.isNull(k)?"":o.optString(k,"");}
     static JSONObject current() { return snapshot==null ? empty() : snapshot; }
-    static JSONObject empty(){return obj("v",1,NODES,new JSONArray(),SUBS,new JSONArray(),VPN,new JSONArray());}
+    static JSONObject empty(){
+        // Only a fresh installation opts in by default. An existing profile
+        // without this switch keeps its previous public proxy behavior.
+        return obj("v",1,NODES,new JSONArray(),SUBS,new JSONArray(),VPN,new JSONArray(),ProxyRouting.DOMESTIC,true);
+    }
     static List<JSONObject> list(JSONObject o,String name){
         List<JSONObject> values=new ArrayList<>();
         JSONArray a=o.optJSONArray(name);
@@ -122,6 +126,7 @@ final class Profiles {
         load(context);
         JSONObject next=copy(snapshot);
         action.apply(next);
+        SyncProfiles.prune(next);
         if(next.getJSONArray(NODES).length()>5000||next.getJSONArray(SUBS).length()>128||next.getJSONArray(VPN).length()>64)
             throw new IOException("配置数量超出上限");
         for(String array:new String[]{NODES,VPN}){

@@ -8,6 +8,11 @@
 .bw-import p, .bw-backups p, .bw-restore p { margin-top: 3px; font-size: 12px; color: var(--bw-muted); line-height: 1.65; }
 .bw-import-actions, .bw-cloud-controls { flex-wrap: wrap; }
 .bw-import-text { display: grid; justify-items: end; gap: 10px; }
+.bw-import-review { display:grid; gap:10px; font-size:13px; min-width:0; }
+.bw-import-diff { max-height: min(28vh,240px); overflow:auto; overflow-wrap:anywhere; }
+.bw-import-diff label { display:flex; gap:10px; align-items:center; padding:9px; border-radius:10px; cursor:pointer; }
+.bw-import-diff label:hover { background:var(--bw-base); }
+.bw-import-diff:empty { display:none; }
 .bw-import-result { font-size: 12px; color: var(--bw-accent); flex-wrap: wrap; }
 .bw-import-result.error, .bw-backups .error, .bw-restore .error { color: var(--bw-danger,#dc5754); }
 .bw-import input[type=file] { display: none; }

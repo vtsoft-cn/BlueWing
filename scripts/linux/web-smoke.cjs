@@ -10,6 +10,7 @@ const https = require('node:https');
 const net = require('node:net');
 const { once } = require('node:events');
 const { setTimeout: delay } = require('node:timers/promises');
+const { websiteFixture } = require('../website-fixture.cjs');
 const root = path.resolve(process.env.BLUEWING_WEB_ROOT || 'dist-web');
 const app = path.join(root, 'bluewing-web');
 
@@ -148,9 +149,11 @@ async function proxyGet(port, target) {
 // service and its API tests don't require Electron on the target host.
 if (process.env.BLUEWING_TEST_BROWSER) test('Linux web UI on wide and compact screens', {timeout:60000}, async t => {
   const c = await client(t);
-  await c.login();
+  const site = await websiteFixture(t);
+  const initial = await c.login();
+  await c.send({op:'save',prefs:{...initial.prefs,port:await unused(t),remoteDns:'1.1.1.1'}});
   await c.send({op:'import', links:[
-    'http://127.0.0.1:17805#Tokyo',
+    'socks5://127.0.0.1:' + site.port + '#Tokyo',
     'socks5://127.0.0.1:17806#Singapore',
     'socks5://127.0.0.1:17807#Hong-Kong-' + 'A'.repeat(90),
   ].join('\n')});
@@ -161,6 +164,8 @@ if (process.env.BLUEWING_TEST_BROWSER) test('Linux web UI on wide and compact sc
   const closed = once(viewer, 'exit');
   viewer.stdin.on('error', () => {}).end(c.password);
   assert.equal((await closed)[0], 0);
+  assert.equal(site.requests.length,4);
+  assert.ok(site.requests.every(req => req.startsWith('HEAD /screen HTTP/1.1')));
 });
 
 function publicProxy(t, onConnect = () => {}) {
@@ -172,6 +177,201 @@ function publicProxy(t, onConnect = () => {}) {
   });
   return fixture(upstream,t);
 }
+
+test('website tests use isolated Linux workers, respect session ownership and preserve the live proxy', {timeout:35000}, async t => {
+  const site = await websiteFixture(t), c = await client(t);
+  const input = { url:'http://probe.example.org/page?secret=never-send', seconds:0 };
+  const call = (op, args, headers) => c.raw('/api/website/' + op,args,headers);
+  assert.equal((await call('start',input)).status,401);
+  const initial = await c.login(), port = await unused(t);
+  assert.equal((await call('start',input)).status,400);
+  await c.send({op:'save',prefs:{...initial.prefs,port,remoteDns:'1.1.1.1'}});
+  await c.send({op:'import',links:'socks5://127.0.0.1:' + site.port + '#Sample'});
+  await c.send({op:'rule',pattern:'probe.example.org',action:'block'});
+  const before = await c.send({op:'start'});
+  const stored = fs.readFileSync(path.join(c.dir,'profile.json'),'utf8');
+  const other = JSON.parse((await c.raw('/api/login',{password:c.password})).body).token;
+  assert.equal((await call('start',{...input,url:'http://127.0.0.1'})).status,400);
+  const start = await call('start', {...input,seconds:60});
+  assert.equal(start.status,200,start.body);
+  assert.ok(!start.body.includes('never-send'));
+  const {id} = JSON.parse(start.body);
+  for (const op of ['read','cancel']) assert.equal((await call(op,{id},{Authorization:'Bearer ' + other})).status,400);
+  let run;
+  for (let i=0; i<150; i++) {
+    const response = await call('read',{id});
+    assert.equal(response.status,200);
+    assert.equal(response.headers['cache-control'],'no-store');
+    run = JSON.parse(response.body);
+    if (run.rule.failure && (run.global.status || run.global.failure)) break;
+    await delay(40);
+  }
+  assert.equal(run.rule.failure,'blocked', JSON.stringify(run));
+  assert.equal(run.global.failure,'blocked', JSON.stringify(run));
+  assert.equal(site.requests.length,0,'global must respect an explicit block too');
+  const second = await call('start',{...input,url:'http://other.example.org/page',seconds:60});
+  assert.equal(second.status,200,second.body);
+  const open = JSON.parse(second.body).id;
+  for(let i=0;i<150;i++){
+    run=JSON.parse((await call('read',{id:open})).body);
+    if(run.rule.status&&run.global.status)break;
+    await delay(40);
+  }
+  for(const key of ['rule','global']){
+    assert.equal(run[key].status,204,JSON.stringify(run));
+    assert.equal(run[key].stage,'idle');
+  }
+  assert.equal(site.requests.length,2);
+  assert.match(site.requests[0], /^HEAD \/page HTTP/);
+  assert.equal(JSON.parse((await call('cancel',{id:open})).body).global.failure,'cancelled');
+  const after = await c.state();
+  for (const key of ['startedAt','mode','selected','revision']) assert.equal(after[key],before[key]);
+  assert.equal(fs.readFileSync(path.join(c.dir,'profile.json'),'utf8'),stored);
+  assert.ok(!JSON.stringify(after).includes('never-send'));
+  await c.send({op:'stop'});
+  assert.equal((await call('start',{...input,seconds:300})).status,200);
+  assert.equal((await c.raw('/api/logout',{})).status,200);
+  await c.login();
+  assert.equal((await call('start',input)).status,200);
+});
+
+test('QR sync reauthenticates export, checks revisions and preserves live routing and private data',async t=>{
+  const c=await client(t);
+  const file={format:'bluewing-profiles-v1',nodes:[
+    {id:'n0',type:'vless',name:'QR',groupId:'g0',server:'qr.example.invalid',port:443,
+      uuid:'deadbeef-1111-4111-9111-222222222222',tls:true,protocolFallbackId:'n1'},
+    {id:'n1',type:'hysteria2',name:'备用',server:'qr.example.invalid',port:443,password:'qr-fixture-only'}
+  ],subscriptions:[{id:'g0',name:'Daily',url:'https://feed.example.invalid/private-feed'}]};
+  const data=require('node:zlib').gzipSync(JSON.stringify(file)).toString('base64url');
+  const expires=Math.floor(Date.now()/1000)+300;
+  const hash=require('node:crypto').createHash('sha256').update('BW1:'+expires+':'+data).digest('hex').slice(0,24);
+  const packet={expires,data,hash};
+  const scan=choice=>c.raw('/api/sync/receive',{packet,choice});
+  const generate=password=>c.raw('/api/sync/generate',{scope:'all',password});
+  assert.equal((await scan()).status,401);
+  assert.equal((await generate(c.password)).status,401);
+  const initial=await c.login();
+  assert.equal((await generate('wrong')).status,401);
+  assert.equal((await c.raw('/api/sync/receive',{packet:{...packet,hash:'broken'}})).status,400);
+  const first=await scan();
+  assert.equal(first.status,200,first.body);
+  const stale=JSON.parse(first.body);
+  assert.equal(stale.pairs,1);
+  assert.equal(stale.groups,1);
+  assert.equal(stale.nodes,2);
+  assert.equal((await c.state()).nodes.length,0);
+  await c.send({op:'save',prefs:{...initial.prefs,port:await unused(t)}});
+  await c.send({op:'mode',mode:'global'});
+  await c.send({op:'import',links:'socks5://127.0.0.1:17805#QR'});
+  const before=await c.send({op:'start'});
+  const revised=JSON.parse((await scan({revision:stale.revision,mode:'overwrite'})).body);
+  assert.ok(revised.changed);
+  assert.equal(revised.conflicts.length,1);
+  assert.equal((await c.state()).nodes.length,1);
+  const imported=await scan({revision:revised.revision,mode:'merge'});
+  assert.equal(imported.status,200,imported.body);
+  assert.equal(JSON.parse(imported.body).state,'done');
+  const after=await c.state();
+  assert.equal(after.nodes.length,3);
+  assert.deepEqual(after.savedSync,{groups:1,pairs:1});
+  for(const k of ['mode','rules','prefs','selected','startedAt','companies'])assert.deepEqual(after[k],before[k]);
+  assert.doesNotMatch(JSON.stringify([after,revised,imported]),/qr-fixture-only|private-feed|deadbeef/);
+  const send=await generate(c.password);
+  assert.equal(send.status,200);
+  assert.match(send.headers['cache-control'],/no-store/);
+  const exported=JSON.parse(send.body);
+  assert.equal(exported.nodes,3);
+  assert.equal(exported.groups,1);
+  assert.equal(exported.pairs,1);
+  const out=JSON.parse(require('node:zlib').gunzipSync(Buffer.from(exported.packet.data,'base64url')));
+  assert.equal(out.subscriptions[0].url,file.subscriptions[0].url);
+  assert.equal(out.nodes.find(n=>n.type==='hysteria2').password,'qr-fixture-only');
+  await c.send({op:'stop'});
+  await c.stop();await c.launch();await c.login();
+  assert.deepEqual((await c.state()).savedSync,after.savedSync);
+  const cleared=await c.send({op:'forgetSync'});
+  assert.equal(cleared.savedSync,undefined);
+  assert.equal(cleared.nodes.length,3);
+  assert.doesNotMatch(fs.readFileSync(path.join(c.dir,'profile.json'),'utf8'),/private-feed/);
+});
+
+test('handoff, previews and undo are revision-bound and preserve unrelated state',async t=>{
+  const c=await client(t);
+  const node={id:'portable',type:'socks',name:'Demo',server:'127.0.0.1',port:17805};
+  const links=JSON.stringify({format:'bluewing-profiles-v1',nodes:[
+    {...node,protocolFallbackId:'gone'},node,{...node,type:'unknown'}
+  ],subscriptions:[{url:'https://private.invalid/feed'}]});
+  const mode={op:'mode',mode:'global'};
+  const examine=()=>c.raw('/api/transfer',{text:links});
+  const preview=(revision,command=mode)=>c.raw('/api/preview',{command,revision});
+  for(const result of [await examine(),await preview(''),await c.raw('/api/quality/start',{}),await c.raw('/api/lookup',{host:'www.baidu.com'})])
+    assert.equal(result.status,401);
+  const original=await c.login();
+  const local=await c.raw('/api/lookup',{host:'www.baidu.com'});
+  assert.equal(local.status,200,local.body);
+  assert.equal(JSON.parse(local.body)['geosite-cn'],true);
+  assert.equal((await c.raw('/api/lookup',{host:'https://test.example.org/private'})).status,400);
+  const review=await examine();
+  assert.equal(review.status,200,review.body);
+  assert.deepEqual(JSON.parse(review.body),{revision:original.revision,added:1,duplicate:1,unsupported:1,subscriptions:1,pairs:1});
+  assert.deepEqual((await c.state()).nodes,[]);
+  const imported=await c.send({op:'import',links});
+  assert.equal(imported.nodes.length,1);
+  assert.equal(JSON.parse((await examine()).body).added,0);
+  assert.equal((await preview(original.revision)).status,409);
+  const view=await preview(imported.revision);
+  assert.equal(view.status,200,view.body);
+  const {before,after}=JSON.parse(view.body);
+  assert.equal(before.mode,'rule');
+  assert.equal(after.mode,'global');
+  assert.deepEqual((await c.state()).publicPolicy,before);
+  const applied=await c.send(mode);
+  assert.ok(applied.undoId);
+  const updated=await c.send({op:'rename',id:imported.selected,name:'Test B'});
+  assert.equal(updated.undoId,applied.undoId);
+  const undo={op:'undo',id:applied.undoId};
+  assert.deepEqual(JSON.parse((await preview(updated.revision,undo)).body).after,before);
+  const restored=await c.send(undo);
+  assert.equal(restored.nodes[0].name,'Test B');
+  assert.equal(restored.selected,imported.selected);
+  assert.equal(restored.undoId,undefined);
+  assert.equal(restored.mode,'rule');
+  await c.send(undo,409);
+  assert.ok(!fs.readFileSync(path.join(c.dir,'profile.json'),'utf8').includes('private.invalid'));
+});
+
+test('quality samples cannot change the live exit or cross a web session', {timeout:20000},async t=>{
+  const c=await client(t),site=await websiteFixture(t);
+  const original=await c.login();
+  await c.send({op:'save',prefs:{...original.prefs,port:await unused(t),remoteDns:'1.1.1.1'}});
+  await c.send({op:'import',links:'socks5://127.0.0.1:'+site.port+'#Quality'});
+  const live=await c.send({op:'start'});
+  const call=(op,input,headers)=>c.raw('/api/quality/'+op,input,headers);
+  const other=JSON.parse((await c.raw('/api/login',{password:c.password})).body).token;
+  const args={ids:[live.selected],kind:'download'};
+  assert.equal((await call('start',{...args,kind:'invalid'})).status,400);
+  const result=await call('start',args);
+  assert.equal(result.status,200,result.body);
+  const {id}=JSON.parse(result.body);
+  for(const action of ['cancel','read'])
+    assert.equal((await call(action,{id},{Authorization:'Bearer '+other})).status,400);
+  let status;
+  for(let i=0;i<120;i++){
+    status=JSON.parse((await call('read',{id})).body);
+    if(status.endedAt)break;
+    await delay(50);
+  }
+  assert.ok(status.endedAt,JSON.stringify(status));
+  assert.equal(status.rows[0].samples.length,2);
+  assert.ok(status.rows[0].samples.every(s=>s.failure),'the fixture never terminates TLS');
+  assert.ok(site.dns.includes('speed.cloudflare.com'));
+  const after=await c.state();
+  for(const key of ['startedAt','mode','selected','revision'])assert.equal(after[key],live[key]);
+  assert.equal((await c.raw('/api/logout',{})).status,200);
+  await c.login();
+  assert.equal((await call('read',{id})).status,400);
+  await c.send({op:'stop'});
+});
 
 test('real Linux core, route changes, persistence, collision recovery and stop', {timeout:55000}, async t => {
   const upstreamPort = await publicProxy(t);

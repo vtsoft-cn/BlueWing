@@ -89,6 +89,10 @@ export function addressPattern(entry: string): SitePattern {
   return result;
 }
 
+export function modeIncludesRule(mode: 'rule'|'global'|'direct', id: string) {
+  return mode === 'rule' || (id !== 'rule-cn-domains' && id !== 'rule-cn-ips');
+}
+
 export function validSiteRule(rule: RouteRule) {
   try {
     for (const d of rule.domains ?? []) {
@@ -153,4 +157,29 @@ export function windowsBypass(rules: RouteRule[], apps: AppRule[], fallback = tr
     if (rule.enabled && rule.outbound !== 'direct') { lan = false; break; }
   }
   return [lan, windowsExclusions(rules, apps, hosts)];
+}
+
+function ipParts(addr: string) {
+  if (!isValidIpLiteral(addr)) return;
+  if (!addr.includes(':')) return addr.split('.').map(Number);
+  const [a,b] = addr.replace(/^\[|\]$/g, '').split('::');
+  const hi = a ? a.split(':') : [];
+  const lo = b ? b.split(':') : [];
+  const groups: string[] = [...hi, ...Array(8 - hi.length - lo.length).fill('0'), ...lo];
+  return groups.flatMap(group => [parseInt(group, 16) >> 8, parseInt(group, 16) & 255]);
+}
+
+export function containsAddress(cidr: string, address: string) {
+  if (cidr.endsWith('.*')) {
+    try { cidr = addressPattern(cidr).value; } catch { return false; }
+  }
+  const [base, prefix, ...extra] = cidr.split('/');
+  const lhs = ipParts(base);
+  const rhs = ipParts(address);
+  if (!lhs || !rhs || lhs.length !== rhs.length || extra.length || (prefix !== undefined && !/^\d+$/.test(prefix))) return false;
+  const bits = prefix === undefined ? lhs.length * 8 : Number(prefix);
+  return bits <= lhs.length * 8 && lhs.every((octet, i) => {
+    const rightShift = Math.min(8, Math.max(0, 8 * (i + 1) - bits));
+    return (octet >>> rightShift) === (rhs[i] >>> rightShift);
+  });
 }

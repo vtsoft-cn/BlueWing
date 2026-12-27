@@ -17,8 +17,10 @@ final class Traffic {
     static final int SAMPLES=61;
     static final class Row {
         final int uid;
-        final long up,down,upload,download;
-        Row(int uid,long up,long down,long upload,long download){
+        final long up,down,upload,download,directAt,proxyAt;
+        Row(int uid,long up,long down,long upload,long download){this(uid,up,down,upload,download,0,0);}
+        Row(int uid,long up,long down,long upload,long download,long directAt,long proxyAt){
+            this.directAt=directAt;this.proxyAt=proxyAt;
             this.uid=uid;this.up=up;this.down=down;this.upload=upload;this.download=download;
         }
         long amount(boolean sending,boolean total){
@@ -58,7 +60,7 @@ final class Traffic {
             long up=bytes.getLong(0),down=bytes.getLong(1);
             Row old=last.get(uid);
             long incUp=old==null||up<old.up?up:up-old.up,incDown=old==null||down<old.down?down:down-old.down;
-            Row row=new Row(uid,up,down,incUp*1000/duration,incDown*1000/duration);
+            Row row=new Row(uid,up,down,incUp*1000/duration,incDown*1000/duration,bytes.optLong(2),bytes.optLong(3));
             rows.add(row);
             u+=up;d+=down;deltaU+=incUp;deltaD+=incDown;
         }

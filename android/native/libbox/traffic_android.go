@@ -14,7 +14,7 @@ import (
 
 type appMeter struct{ *traffic.Meter }
 
-func (m appMeter) get(proto byte, md adapter.InboundContext) *traffic.Counter {
+func (m appMeter) get(proto byte, md adapter.InboundContext, out adapter.Outbound) *traffic.Counter {
 	dst := md.OriginDestination
 	if !dst.Addr.IsValid() {
 		dst = md.RouteOriginalDestination
@@ -22,22 +22,26 @@ func (m appMeter) get(proto byte, md adapter.InboundContext) *traffic.Counter {
 	if !dst.Addr.IsValid() {
 		dst = md.Destination
 	}
-	return m.Resolve(proto, netip.AddrPortFrom(md.Source.Addr, md.Source.Port), netip.AddrPortFrom(dst.Addr, dst.Port))
+	c := m.Resolve(proto, netip.AddrPortFrom(md.Source.Addr, md.Source.Port), netip.AddrPortFrom(dst.Addr, dst.Port))
+	if out != nil {
+		c.Routed(out.Tag())
+	}
+	return c
 }
-func (m appMeter) RoutedConnection(_ context.Context, conn net.Conn, md adapter.InboundContext, _ adapter.Rule, _ adapter.Outbound) net.Conn {
-	c := m.get(6, md)
+func (m appMeter) RoutedConnection(_ context.Context, conn net.Conn, md adapter.InboundContext, _ adapter.Rule, out adapter.Outbound) net.Conn {
+	c := m.get(6, md, out)
 	return bufio.NewInt64CounterConn(conn, []*atomic.Int64{&c.Up}, []*atomic.Int64{&c.Down})
 }
-func (m appMeter) RoutedPacketConnection(_ context.Context, conn N.PacketConn, md adapter.InboundContext, _ adapter.Rule, _ adapter.Outbound) N.PacketConn {
-	c := m.get(17, md)
+func (m appMeter) RoutedPacketConnection(_ context.Context, conn N.PacketConn, md adapter.InboundContext, _ adapter.Rule, out adapter.Outbound) N.PacketConn {
+	c := m.get(17, md, out)
 	return bufio.NewInt64CounterPacketConn(conn, []*atomic.Int64{&c.Up}, nil, []*atomic.Int64{&c.Down}, nil)
 }
-func (m appMeter) RoutedFlow(_ context.Context, md adapter.InboundContext, _ adapter.Rule, _ adapter.Outbound) tun.FlowTracker {
+func (m appMeter) RoutedFlow(_ context.Context, md adapter.InboundContext, _ adapter.Rule, out adapter.Outbound) tun.FlowTracker {
 	proto := byte(6)
 	if md.Network == "udp" {
 		proto = 17
 	}
-	return appFlow{m.get(proto, md)}
+	return appFlow{m.get(proto, md, out)}
 }
 
 type appFlow struct{ *traffic.Counter }

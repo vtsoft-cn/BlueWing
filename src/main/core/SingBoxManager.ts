@@ -111,6 +111,8 @@ export class SingBoxManager extends EventEmitter {
     return this.process?.pid;
   }
 
+  get executable(): string { return this.binaryPath; }
+
   public isAdmin(): boolean {
     return isRunningAsAdmin();
   }

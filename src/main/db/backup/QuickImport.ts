@@ -47,8 +47,8 @@ export function parseQuickInput(content: string, decode: (content: string) => Ra
 const vpnKey = (p: VpnProfile) => JSON.stringify([p.protocol, p.gateway.host.toLowerCase(),
   p.gateway.port, p.username, p.authMethod, p.loginDomain]);
 
-/** Additive import. Never updates an existing row, pairs an imported rule with
- * a coincident local ID, starts a subscription job or changes system settings. */
+/** Additive plan. Existing rows are read-only. Resolve references only from
+ * the file. A repair needs explicit consent and can only fill an empty link. */
 export function planQuickImport(current: Existing, incoming: RawParsedBackupData, local: boolean) {
   const added: Existing = { nodes: [], subscriptions: [], rules: [], appRules: [], corporateVpn: [] };
   let duplicate = 0, skipped = incoming.unparseableCount || 0;
@@ -69,10 +69,17 @@ export function planQuickImport(current: Existing, incoming: RawParsedBackupData
   }
 
   const seen = new Map(current.nodes.map(n => [nodeKey(n), n.id]));
-  const ids = new Map<string, string>(), pending = new Map<ProxyNode, string>();
+  const ids = new Map<string, string>(), pending = new Map<string, Set<string>>();
+  const localIds = new Set(current.nodes.map(n => n.id));
+  const repairs = new Map<string, ProxyNode>();
+  const pairNotes: string[] = [];
+  let linked = 0;
   const byId = new Map(current.nodes.map(n => [n.id, n]));
   for (const n of array(incoming.nodes)) {
-    if (!validNode(n)) { skipped++; continue; }
+    if (!validNode(n)) {
+      if (visible(n?.id)) ids.set(n.id, '');
+      skipped++; continue;
+    }
     const key = nodeKey(n);
     let id = seen.get(key);
     if (id) duplicate++;
@@ -80,16 +87,32 @@ export function planQuickImport(current: Existing, incoming: RawParsedBackupData
       id = randomUUID();
       seen.set(key, id);
       const next = { ...n, id, name: visible(n.name) ? n.name : n.server, groupId: groupIds.get(n.groupId) || 'default' };
-      if (next.protocolFallbackId) pending.set(next, next.protocolFallbackId);
       delete next.protocolFallbackId;
       added.nodes.push(next);
       byId.set(id, next);
     }
     if (visible(n.id)) ids.set(n.id, ids.has(n.id) && ids.get(n.id) !== id ? '' : id);
+    if (visible(n.protocolFallbackId)) {
+      const refs = pending.get(id) || new Set<string>();
+      refs.add(n.protocolFallbackId);
+      pending.set(id, refs);
+    }
   }
-  for (const [node, ref] of pending) {
-    const udp = byId.get(ids.get(ref) || '');
-    if (udp && canPairUdp(node, udp)) node.protocolFallbackId = udp.id;
+  for (const [id, refs] of pending) {
+    const node = byId.get(id)!;
+    const candidates = new Set(Array.from(refs, ref => ids.get(ref)));
+    const udp = byId.get(candidates.values().next().value || '');
+    if (candidates.size !== 1 || !udp || !canPairUdp(node, udp)) {
+      pairNotes.push(node.name + ' 的备用线路缺失、冲突或不兼容，已跳过配对。');
+    } else if (!localIds.has(id)) {
+      node.protocolFallbackId = udp.id;
+      linked++;
+    } else if (!node.protocolFallbackId) {
+      repairs.set(id, udp);
+    } else if (node.protocolFallbackId !== udp.id) {
+      pairNotes.push(node.name + ' 已配对「' + (byId.get(node.protocolFallbackId)?.name || '待检查') +
+        '」，将保留本机设置，跳过「' + udp.name + '」。');
+    }
   }
   const totals = new Map<string, number>();
   for (const n of added.nodes) totals.set(n.groupId,(totals.get(n.groupId) || 0) + 1);
@@ -121,5 +144,5 @@ export function planQuickImport(current: Existing, incoming: RawParsedBackupData
     vpns.add(key);
     added.corporateVpn.push({ ...p, id: randomUUID(), rememberPassword: false, rememberSession: false });
   }
-  return { added, duplicate, skipped };
+  return { added, duplicate, skipped, repairs, pairNotes, linked };
 }

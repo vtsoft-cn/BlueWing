@@ -12,7 +12,33 @@ import (
 )
 
 type Lookup func(protocol int32, local string, lport int32, remote string, rport int32) int32
-type Counter struct{ Up, Down atomic.Int64 }
+type Counter struct{ Up, Down, directAt, proxyAt atomic.Int64 }
+
+// Store only the last selection of each public path per UID. An assigned
+// route is evidence of a routing decision, not proof a web request succeeded.
+func (c *Counter) Routed(tag string) {
+	switch tag {
+	case "direct":
+		c.directAt.Store(time.Now().UnixMilli())
+	case "proxy":
+		c.proxyAt.Store(time.Now().UnixMilli())
+	}
+}
+
+func (m *Meter) PublicSnapshot() string {
+	m.mu.Lock()
+	data := make(map[int32][4]int64, len(m.counters))
+	for k, v := range m.counters {
+		row := [4]int64{v.Up.Load(), v.Down.Load(), v.directAt.Load(), v.proxyAt.Load()}
+		if row != [4]int64{} {
+			data[k] = row
+		}
+	}
+	m.mu.Unlock()
+	out, _ := json.Marshal(data)
+	return string(out)
+}
+
 type tuple struct {
 	proto         byte
 	local, remote netip.AddrPort

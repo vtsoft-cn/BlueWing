@@ -21,10 +21,20 @@ function licenses(dir, category, name) {
 const npm = [];
 const seen = new Set();
 function npmPackage(name, parent) {
-  const metadata = require.resolve(name + '/package.json', {paths:[parent]});
+  // qrcode-generator exports only its dist entry, and puts its MIT notice
+  // in the source header. Keep the full license in our distribution.
+  const metadata = name === 'qrcode-generator'
+    ? path.resolve(path.dirname(require.resolve(name, {paths:[parent]})), '../package.json')
+    : require.resolve(name + '/package.json', {paths:[parent]});
   if (seen.has(metadata)) return; seen.add(metadata);
   const pkg = JSON.parse(fs.readFileSync(metadata));
-  npm.push({name:pkg.name,version:pkg.version,license:pkg.license,licenseFiles:licenses(path.dirname(metadata),'npm',pkg.name+'@'+pkg.version)});
+  const licenseFiles = licenses(path.dirname(metadata),'npm',pkg.name+'@'+pkg.version);
+  if (name === 'qrcode-generator' && !licenseFiles.length) {
+    const file = 'LICENSES/npm/qrcode-generator_' + pkg.version + '/LICENSE';
+    fs.accessSync(path.join(root,file));
+    licenseFiles.push(file);
+  }
+  npm.push({name:pkg.name,version:pkg.version,license:pkg.license,licenseFiles});
   for (const dep of Object.keys(pkg.dependencies || {})) npmPackage(dep, path.dirname(metadata));
 }
 for (const name of Object.keys(require('../package.json').dependencies)) npmPackage(name, root);

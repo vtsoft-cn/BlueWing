@@ -13,6 +13,7 @@ import '../../renderer/appearance/shell.css';
 import '../../renderer/appearance/scene.css';
 import '../../renderer/appearance/studio.css';
 import '../../renderer/overview/overview.css';
+import '../../renderer/components/sync/sync.css';
 import '../../renderer/motion.css';
 import '../../renderer/appearance/matrix.css';
 import '../../renderer/appearance/materials.css';

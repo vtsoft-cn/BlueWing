@@ -3,10 +3,16 @@ import { isDeepStrictEqual } from 'node:util';
 import { windowPalette } from './tray/ThemeIcon';
 import { app, BrowserWindow, dialog, ipcMain as electronIpcMain, nativeTheme, powerMonitor, screen, session, shell } from 'electron';
 import { guardedIpc } from './security/IpcSecurity';
+import { PublicRecovery } from './net/PublicRecovery';
+import { describeRecovery } from '../types/recovery';
 import { ConnectionIntent } from './core/ConnectionIntent';
 import { NetworkCare } from './core/NetworkCare';
 import { readTasks } from './core/TaskInspection';
 import type { ApplyChoice, RoutingArea } from '../types/networkCare';
+import type { PublicPolicy, PolicyView } from '../types/publicPolicy';
+import { lookupRules } from './net/LocalRules';
+import { PolicyHistory } from './core/PolicyHistory';
+import { QualityTests } from './net/QualityTests';
 import { canBackUpUpload, canPairUdp } from '../utils/routingPools';
 import { affectsLiveExit, sameNodeConfig } from './core/NodeRuntime';
 import { fetchTrafficSnapshot, TrafficSampler } from './core/TrafficSampler';
@@ -36,8 +42,12 @@ import { ProcessScanner } from './system/ProcessScanner';
 import { AppUpdates, cleanOldUpdates, updateRequestAllowed } from './net/AppUpdates';
 import { TcpPing } from './net/TcpPing';
 import { SpeedTestRunner } from './net/SpeedTestRunner';
+import { WebsiteTests } from './net/WebsiteTests';
+import { WebsiteError } from './net/WebsitePlan';
 import { WebDAVSyncService } from './net/WebDAVSyncService';
 import { BackupService, type BeforeRestore } from './db/backup/BackupService';
+import { installScanPermissions } from './security/ScanPermissions';
+import { SyncError } from './net/SyncPacket';
 import { captureRestore, restoreNeedsReload } from './db/backup/RestoreRuntime';
 import { randomUUID } from 'node:crypto';
 import { subscriptionUrl } from './net/Profiles';
@@ -54,6 +64,10 @@ import { applyCorporateConfig } from './vpn/CorporateConfig';
 import { VpnEngineManager } from './system/vpn/VpnEngineManager';
 
 const coreConnectionIntent = new ConnectionIntent();
+const websites = new WebsiteTests();
+const qualityTests = new QualityTests();
+function closePublicTests() {websites.clear(desktopOwner); qualityTests.clear(desktopOwner);}
+const desktopOwner = Symbol('desktop');
 let liveMixedPort: number | undefined;
 const care = new NetworkCare({
   now: Date.now, tasks: readTasks, proxy: port => SystemProxy.inspect(port),
@@ -64,11 +78,36 @@ const care = new NetworkCare({
     }
   },
 });
+const recovery=new PublicRecovery({
+  target:()=>{
+    if(quitState!=='running'||coreConnectionIntent.isStopping)return;
+    const db=Database.getInstance(),settings=db.getSettings();
+    if(settings.routingMode==='direct')return;
+    const node=db.getNodes().find(n=>n.id===db.getActiveNodeId());
+    if(!node||node.credentialsUnavailable||node.rawOutbound)return;
+    const sessions=existingCorporateVpn()?.snapshot().states??{};
+    const protectedByVpn=Object.values(sessions).some(s=>s.state!=='idle'&&s.state!=='failed');
+    return {id:node.id,server:node.server,port:node.port,type:node.type,
+      listener:liveMixedPort??settings.mixedPort,protected:protectedByVpn};
+  },
+  publish:status=>{
+    if(status)LogManager.getInstance().detail('公网自检 · '+status.reason+' · 第 '+status.attempt+' 次 · '+describeRecovery(status),'info','core');
+    care.recovered(status);
+  },
+  restore:async current=>{
+    if(!current()||Database.getInstance().pendingAreas.length||Database.getInstance().getSettings().tunEnabled||
+        SingBoxManager.getInstance().getState()!=='crashed')return false;
+    return handleCoreStart({shouldContinue:current});
+  },
+});
 let mainWindow: BrowserWindow | null = null;
-const ipcMain = guardedIpc(electronIpcMain, () => mainWindow, () =>
+const rendererPage = () =>
   !app.isPackaged && process.env.VITE_DEV_SERVER_URL
     ? new URL(process.env.VITE_DEV_SERVER_URL).href
-    : pathToFileURL(path.join(__dirname, '../renderer/index.html')).href);
+    : pathToFileURL(path.join(__dirname, '../renderer/index.html')).href;
+const ipcMain = guardedIpc(electronIpcMain, () => mainWindow, rendererPage);
+let armCamera: ((enabled:boolean)=>void) | undefined;
+ipcMain.handle('sync:camera', (_,enabled) => armCamera?.(enabled));
 let trafficTimer: NodeJS.Timeout | null = null;
 let trafficSampler: TrafficSampler | undefined;
 let corporateEventsBound = false;
@@ -263,7 +302,12 @@ function createWindow(): void {
   });
 
   mainWindow.webContents.on('will-attach-webview', event => event.preventDefault());
-  mainWindow.webContents.session.setPermissionRequestHandler((contents, permission, callback) => callback(contents === mainWindow?.webContents && permission === 'clipboard-sanitized-write'));
+  mainWindow.webContents.on('did-start-navigation', event => {
+    if (event.isMainFrame && !event.isSameDocument) closePublicTests();
+  });
+  mainWindow.webContents.on('destroyed', closePublicTests);
+  mainWindow.webContents.on('render-process-gone', closePublicTests);
+  armCamera = installScanPermissions(mainWindow.webContents,rendererPage);
   if (!app.isPackaged && process.env.VITE_DEV_SERVER_URL) {
     mainWindow.loadURL(process.env.VITE_DEV_SERVER_URL);
   } else {
@@ -415,6 +459,7 @@ app.whenReady().then(async () => {
   });
   powerMonitor.on('resume', () => {
     care.record('wake');
+    recovery.request('resume');
     void care.checkProxy();
   });
 
@@ -483,8 +528,11 @@ app.on('before-quit', async (event) => {
   event.preventDefault();
   if (quitState === 'cleaning') return;
   quitState = 'cleaning';
+  websites.dispose();
+  qualityTests.dispose();
   updates.cancel();
   refresh.reset();
+  recovery.stop();
   coreConnectionIntent.cancel();
   proxyLifecycle.invalidate();
   cancelTunAutoRecovery('应用退出');
@@ -524,6 +572,7 @@ app.on('before-quit', async (event) => {
 async function handleCoreStop(): Promise<boolean> {
   const trace = LogManager.getInstance().operation('系统恢复', 'system');
   trace.step('开始断开，先恢复系统代理');
+  recovery.stop();
   const finishStopping = coreConnectionIntent.beginStop();
   cancelTunAutoRecovery('停止核心');
   try {
@@ -1130,6 +1179,7 @@ async function toggleCore(connect: boolean) {
       } finally { confirmingStop = false; }
     }
   }
+  recovery.stop();
   cancelTunAutoRecovery(connect ? '用户手动连接' : '用户手动断开');
   return connect ? handleCoreStart({ userInitiated: true }) : handleCoreStop();
 }
@@ -1195,14 +1245,21 @@ SingBoxManager.getInstance().on('configured', config => {
     'info', 'core');
   liveMixedPort = config.inbounds?.find((i: any) => i.type === 'mixed')?.listen_port;
   getCorporateVpn().publicCoreStarted(getCorporateVpn().policy.runtime());
+  recovery.start();
   void proxyLifecycle.configured(config).then(syncProxyCheck, syncProxyCheck);
 });
 SingBoxManager.getInstance().on('stateChange', (state) => {
   if (quitState !== 'running') return;
+  if(!recovery.restarting){
+    if(state==='crashed'&&!lastCoreStartHadTun)recovery.crashed();
+    else if(state!=='running')recovery.stop();
+  }
   care.state(state);
   if (state !== 'running') liveMixedPort = undefined;
   if (state === 'stopped') {
-    Database.getInstance().releaseRouting();
+    const db = Database.getInstance();
+    if (db.pendingAreas.length) routingHistory.remember(db.publicPolicy(true),db.publicPolicy());
+    db.releaseRouting();
     care.finish('reset');
   }
   trafficSampler = state === 'running' ? new TrafficSampler() : undefined;
@@ -1336,12 +1393,16 @@ async function selectPublicExit(id?: string, allowReload = false) {
   const res = id === undefined ? await ProxySelectionService.selectDirect(allowReload) :
     await ProxySelectionService.selectNode(id, allowReload);
   if (res.requiresReload) return 'confirm' as const;
-  if (res.hotSwitched) care.record('hot-switch');
+  if (res.hotSwitched){care.record('hot-switch');recovery.start();}
+  else if(res.success&&!publicCoreActive())recovery.stop();
   mainWindow?.webContents.send('node:changed', Database.getInstance().getActiveNodeId());
   broadcastSettingsChanged();
   return res.success;
 }
-ipcMain.handle('nodes:setActiveId', (_, id, confirmed) => selectPublicExit(id, confirmed === true));
+ipcMain.handle('nodes:setActiveId', (_, id, confirmed, comparison) => {
+  if (comparison!==undefined && !qualityTests.accepts(desktopOwner,comparison,id,Database.getInstance().getNodes())) return 'stale';
+  return selectPublicExit(id, confirmed === true);
+});
 ipcMain.handle('nodes:selectDirect', (_, confirmed) => selectPublicExit(undefined, confirmed === true));
 ipcMain.handle('nodes:ping', (_, host, port) => TcpPing.ping(host, port));
 ipcMain.handle('nodes:batchPing', (_, list) => TcpPing.batchPing(list, 10));
@@ -1416,6 +1477,8 @@ function syncProxyCheck() {
 }
 
 ipcMain.handle('care:get', () => care.snapshot());
+ipcMain.handle('care:retryNetwork', () =>
+  SingBoxManager.getInstance().getState()==='running'&&recovery.request());
 ipcMain.handle('care:clear', () => care.clear());
 ipcMain.handle('care:inspect', () => care.inspect());
 ipcMain.handle('care:check', async () => {
@@ -1441,12 +1504,56 @@ function publishRouting() {
 }
 
 let applyingRouting = false;
+const routingHistory = new PolicyHistory<PublicPolicy>();
+
+ipcMain.handle('routing:lookup', (_,host) => lookupRules(SingBoxManager.getInstance().executable,host,{
+  companies:getCorporateVpn(), wireguard:VpnEngineManager.getInstance().getSplitConfig(),
+}));
+ipcMain.handle('routing:policy', ():PolicyView => {
+  const db=Database.getInstance(), nodes=db.getNodes(), saved=db.publicPolicy();
+  const previous=db.pendingAreas.length ? undefined : routingHistory.read(saved);
+  return {live:db.publicPolicy(true), saved, previous, hasProxy:nodes.some(n => !n.credentialsUnavailable),
+    names:Object.fromEntries(nodes.map(n=>[n.id,n.name]))};
+});
+
+ipcMain.handle('routing:undo', async (_, id:string) => {
+  const db=Database.getInstance(), state=SingBoxManager.getInstance().getState();
+  const current=db.publicPolicy(), previous=routingHistory.read(current);
+  if (!previous || previous.id !== id || applyingRouting || db.pendingAreas.length ||
+      state === 'starting' || state === 'stopping') return false;
+  const ids = new Set(db.getNodes().map(n => n.id));
+  if (previous.before.sites.some(r => r.enabled &&
+    ((!['proxy','direct','block'].includes(r.outbound) && !ids.has(r.outbound)) ||
+      (r.uploadFallbackId && !ids.has(r.uploadFallbackId))))) return false;
+  applyingRouting = true;
+  try {
+    db.replacePolicy(previous.before);
+    if (state === 'running' && !await handleCoreStart({applySavedRouting:true})) {
+      db.replacePolicy(current);
+      return false;
+    }
+    routingHistory.clear();
+    care.record('applied');
+    publishRouting();
+    broadcastSettingsChanged();
+    TrayManager.getInstance().updateMenu();
+    return true;
+  } catch {
+    if (!db.pendingAreas.length) db.replacePolicy(current);
+    return false;
+  } finally { applyingRouting=false; }
+});
+
 async function applySavedRouting(area?: RoutingArea) {
   const db = Database.getInstance();
+  const before = db.publicPolicy(true);
   applyingRouting = true;
   try {
     const ok = await handleCoreStart({ applySavedRouting: true });
-    if (ok) care.record('applied', { area });
+    if (ok) {
+      routingHistory.remember(before,db.publicPolicy());
+      care.record('applied', { area });
+    }
     return ok;
   } finally {
     applyingRouting = false;
@@ -1465,6 +1572,7 @@ async function saveRouting(area: RoutingArea, value: Parameters<Database['saveRo
   const delayed = state === 'running' && (choice?.when === 'next' || choice?.when === 'remind' || choice?.when === 'continue');
   LogManager.getInstance().detail('配置变更 · ' + area + ' · 核心=' + state + ' · 生效方式=' +
     (choice?.when || 'now') + ' · 内容=' + JSON.stringify(value), 'info');
+  const before = db.publicPolicy();
   db.saveRouting(area, value, state === 'running');
   if (state === 'running' && !db.pendingAreas.length) {
     // Editing a field back to its running value needs no reload.
@@ -1476,6 +1584,7 @@ async function saveRouting(area: RoutingArea, value: Parameters<Database['saveRo
     return true;
   }
   if (state === 'running') return applySavedRouting(area);
+  routingHistory.remember(before,db.publicPolicy());
   care.finish();
   return true;
 }
@@ -1494,6 +1603,7 @@ ipcMain.handle('care:pending', async (_, action: 'apply' | 'discard') => {
     return true;
   }
   if (state === 'running') return applySavedRouting();
+  routingHistory.remember(db.publicPolicy(true),db.publicPolicy());
   db.releaseRouting();
   care.finish('applied');
   return true;
@@ -1573,6 +1683,33 @@ ipcMain.handle('dns:testResolve', async (_, domain: string) => {
   }
 });
 
+// A public probe reads the effective routing snapshot, never pending changes.
+function publicTestContext() {
+    const db = Database.getInstance(), core = SingBoxManager.getInstance();
+    const { sites, dns } = db.liveRouting;
+    const settings = db.getSettings();
+    const tunEnabled = settings.tunEnabled && core.getState() === 'running' && !core.wasTunStrippedLastStart();
+    return {
+      binary: core.executable, selected: db.getActiveNodeId(), nodes: db.getNodes(),
+      routing: () => ({ settings: { ...settings, tunEnabled }, dns, rules: sites }),
+      companies: getCorporateVpn(), wireguard: VpnEngineManager.getInstance().getSplitConfig(),
+      health: core.getRuleHealth(),
+    };
+}
+ipcMain.handle('quality:start', (_,input) => qualityTests.start(desktopOwner,input,publicTestContext()));
+ipcMain.handle('quality:read', (_,id) => qualityTests.read(desktopOwner,id));
+ipcMain.handle('quality:cancel', (_,id) => qualityTests.read(desktopOwner,id,true));
+ipcMain.handle('website:start', (_, input) => {
+  try {
+    return websites.start(desktopOwner, input, publicTestContext());
+  } catch (error) {
+    if (error instanceof WebsiteError) throw error;
+    throw Error('无法读取实测配置，请检查节点、DNS 和分流规则。');
+  }
+});
+ipcMain.handle('website:read', (_, id) => websites.read(desktopOwner, id));
+ipcMain.handle('website:cancel', (_, id) => websites.read(desktopOwner, id, true));
+
 // Speed Test
 ipcMain.handle('speedtest:latency', (_, url, nodeId) => {
   const db = Database.getInstance();
@@ -1646,7 +1783,8 @@ ipcMain.handle('webdav:restore', async () => {
 });
 
 // Backup
-ipcMain.handle('backup:saveFile', async (_, kind: 'transfer' | 'local') => {
+ipcMain.handle('backup:reviewTransfer', (_, target) => BackupService.reviewTransfer(target));
+ipcMain.handle('backup:saveFile', async (_, kind: 'transfer' | 'local', target, revision) => {
   if (!mainWindow || (kind !== 'transfer' && kind !== 'local')) return false;
   const trace = LogManager.getInstance().operation('导入');
   const local = kind === 'local';
@@ -1659,7 +1797,7 @@ ipcMain.handle('backup:saveFile', async (_, kind: 'transfer' | 'local') => {
   if (canceled || !filePath) return false;
   const tmp = filePath + '.' + trace.attempt + '.tmp';
   try {
-    const content = local ? await BackupService.exportWindowsBackup(undefined, { local: true }) : BackupService.transferFile();
+    const content = local ? await BackupService.exportWindowsBackup(undefined, { local: true }) : BackupService.transferFile(target,revision);
     await fs.promises.writeFile(tmp, content, { flag: 'wx', mode: 0o600 });
     await fs.promises.rename(tmp, filePath);
     trace.step(label + '已保存 · ' + Buffer.byteLength(content) + ' 字节');
@@ -1685,15 +1823,15 @@ ipcMain.handle('backup:import', (_, content) =>
     BackupService.importWithTransaction(content, { profiles: true, rules: true, settings: true }, 'merge', undefined, prepare)
   )
 );
-function quickImport(text: string) {
+function quickImport(text: string, decision?: 'review' | import('../types').ImportDecision) {
   const db = Database.getInstance();
   const trace = LogManager.getInstance().operation('导入');
   const previous = db.getActiveNodeId();
-  const result = BackupService.quickImport(text, trace);
+  const result = BackupService.quickImport(text, trace, decision);
   if (result.state === 'done') {
     const { counts } = result;
     if (counts.corporateVpn) existingCorporateVpn()?.reloadProfiles();
-    if (counts.nodes) {
+    if (counts.nodes || result.repaired) {
       TrayManager.getInstance().updateMenu();
       broadcastNodesChanged();
       if (previous !== db.getActiveNodeId()) mainWindow?.webContents.send('node:changed', db.getActiveNodeId());
@@ -1704,7 +1842,25 @@ function quickImport(text: string) {
   }
   return result;
 }
-ipcMain.handle('backup:quickImport', (_, text) => quickImport(text));
+ipcMain.handle('backup:quickImport', (_, text, decision) => quickImport(text, decision));
+ipcMain.handle('sync:generate', (_, scope) => {
+  try { return BackupService.generateCode(scope); }
+  catch (err) { return {error:err instanceof SyncError ? err.message : '生成失败，请检查本机节点与订阅。'}; }
+});
+ipcMain.handle('sync:receive', (_, packet, choice) => {
+  const db = Database.getInstance(), previous = db.getActiveNodeId();
+  try {
+    const review = BackupService.receiveCode(packet,choice);
+    if (review.state === 'done') {
+      TrayManager.getInstance().updateMenu();
+      broadcastNodesChanged();
+      broadcastSubscriptions();
+      if (previous !== db.getActiveNodeId()) mainWindow?.webContents.send('node:changed', db.getActiveNodeId());
+      LogManager.getInstance().operation('导入').step('扫码同步完成 · 新增 ' + review.added.length + ' · 冲突 ' + review.conflicts.length);
+    }
+    return review;
+  } catch (err) { return {error:err instanceof SyncError ? err.message : '同步失败，请检查本机配置和存储权限。'}; }
+});
 ipcMain.handle('backup:importLinks', (_, text) => {
   const before = Database.getInstance().getNodes().length;
   const result = quickImport(text);
@@ -1725,6 +1881,9 @@ async function saveSettings(s: Partial<AppSettings>) {
     throw new Error('当前桌面不支持自动设置代理，请使用首页显示的本机代理地址');
   const db = Database.getInstance();
   const prevSettings = { ...db.getSettings() };
+  const policyEdit = s.routingMode !== undefined || s.adaptivePublicRouting !== undefined;
+  if (policyEdit && applyingRouting) throw new Error('请等待分流更改完成');
+  const previousPolicy = policyEdit ? db.publicPolicy() : undefined;
 
   // TUN↔系统代理互斥联动(二选一):用户切换开关的这次保存,落库前归一化另一侧,
   // 后续既有的 proxyChanged/coreConfigChanged 分支自然完成注册表开关与核心重载;
@@ -1829,6 +1988,7 @@ async function saveSettings(s: Partial<AppSettings>) {
   }
 
   TrayManager.getInstance().updateMenu();
+  if (previousPolicy && applied) routingHistory.remember(previousPolicy,db.publicPolicy());
   return applied;
 }
 

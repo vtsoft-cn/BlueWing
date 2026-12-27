@@ -3,11 +3,27 @@
   "scope": "npm production dependencies and both complete Go module build graphs (includes test/build-only modules)",
   "npm": [
     {
+      "name": "jsqr",
+      "version": "1.4.0",
+      "license": "Apache-2.0",
+      "licenseFiles": [
+        "LICENSES/npm/jsqr_1.4.0/LICENSE"
+      ]
+    },
+    {
       "name": "lucide-react",
       "version": "0.475.0",
       "license": "ISC",
       "licenseFiles": [
         "LICENSES/npm/lucide-react_0.475.0/LICENSE"
+      ]
+    },
+    {
+      "name": "qrcode-generator",
+      "version": "2.0.4",
+      "license": "MIT",
+      "licenseFiles": [
+        "LICENSES/npm/qrcode-generator_2.0.4/LICENSE"
       ]
     },
     {
@@ -4700,8 +4716,8 @@
     },
     {
       "file": "bin/sing-box.exe",
-      "sha256": "5359246b6b6a8374c0f81222b32133a26ad8163b7aa1e3253b67351da8f7d403",
-      "bytes": 82256384
+      "sha256": "a8f5412b11d4a1ac70e3c36bc8dad0145876cbeac76b2c5669ad1bce06b996ad",
+      "bytes": 82308608
     },
     {
       "file": "bin/wintun.dll",

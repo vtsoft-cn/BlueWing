@@ -2,13 +2,16 @@
 <resources>
     <string name="app_name">BlueWing</string>
     <string name="config_read_error">暂时无法读取 BlueWing 配置\n\n%1$s\n\n点此重新加载</string>
-    <string name="excluded_app_count">已排除 %1$d 个应用</string>
+    <string name="excluded_app_count">直连应用 · %1$d</string>
     <string name="node_count">节点 · %1$d</string>
     <string name="probing">测速中 %1$d</string>
     <string name="atrust_line_summary">%1$s · %2$d / %3$d 组可达%4$s</string>
     <string name="atrust_session_retry">\n会话检查将自动重试</string>
     <string name="probe_latency">延迟测试</string>
     <string name="busy_label">%1$s…</string>
+    <string name="sync_progress">已识别 %1$d / %2$d 张 · 重新扫描</string>
+    <string name="sync_missing">还缺第 %1$d 张，可继续扫描或从图片补齐。</string>
+    <string name="sync_carousel">%1$s · %2$d / %3$d</string>
     <string name="download_total">下载\u0020\u0020%1$s</string>
     <string name="upload_total">上传\u0020\u0020%1$s</string>
     <string name="download_rate">下载\u0020\u0020%1$s/s</string>
@@ -18,4 +21,11 @@
     <string name="code_remaining">%1$s\u0020\u0020·\u0020\u0020剩余 %2$d 秒</string>
     <string name="release_available">发现新版本 %1$s</string>
     <string name="subscription_count">%1$d 个订阅</string>
+    <string name="migration_export_count">可导出 %1$d 个节点 · %2$d 个订阅</string>
+    <string name="migration_web_limit">网页端仅导入节点，最多 200 个、128 KiB。将跳过 %1$d 个订阅。</string>
+    <string name="migration_skipped">%1$d 个节点的名称或字段过长，已跳过。</string>
+    <string name="migration_reselect">%1$d 个直连应用需要在新设备上重新选择。</string>
+    <string name="quality_candidates">候选节点 · %1$d/3</string>
+    <string name="report_timestamp">%1$s · %2$s</string>
+    <string name="report_invalid_target">请输入单个域名或 IP 地址</string>
 </resources>

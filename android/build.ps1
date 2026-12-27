@@ -39,6 +39,11 @@ try {
     Copy-Item -LiteralPath (Join-Path $mobileSources 'androidbridge') -Destination $staging -Recurse
     Get-ChildItem -LiteralPath (Join-Path $mobileSources 'libbox') -File |
         ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $staging 'experimental/libbox') }
+    # Embed the two reviewed desktop rule snapshots in the mobile core. No
+    # downloading lists on the phone or watching writable external files.
+    foreach ($name in 'geosite-cn.srs','geoip-cn.srs') {
+        Copy-Item -LiteralPath (Join-Path $root "bin/rules/$name") -Destination (Join-Path $staging 'experimental/libbox')
+    }
     Push-Location $staging
     $savedGoFlags = $env:GOFLAGS
     try {

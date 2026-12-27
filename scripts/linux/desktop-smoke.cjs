@@ -8,6 +8,7 @@ const os = require('node:os');
 const path = require('node:path');
 const assert = require('node:assert/strict');
 const { setTimeout: wait } = require('node:timers/promises');
+const { websiteFixture } = require('../website-fixture.cjs');
 
 assert.equal(process.env.GSETTINGS_BACKEND, 'keyfile');
 assert.ok(process.env.DBUS_SESSION_BUS_ADDRESS && process.getuid() !== 0);
@@ -122,8 +123,69 @@ async function main() {
   await capture('connected');
   await call('core.stop()');
   await until(() => mode() === "'none'", 'GNOME proxy did not restore');
+  // Exercise the installed desktop entry point with a real, loopback-only
+  // SOCKS + DNS fixture. Standalone tests must not start the system proxy.
+  const cleanup = [];
+  const site = await websiteFixture({after:fn => cleanup.push(fn)});
+  try {
+    const dns = await call('dns.get()');
+    const node = {id:'local-test',groupId:'',name:'本地测试节点',type:'socks',server:'127.0.0.1',port:site.port};
+    await call('nodes.add(' + JSON.stringify(node) + ')');
+    await call('dns.save(' + JSON.stringify({...dns,remoteDns:'1.1.1.1',enableDnsRouting:false}) + ')');
+    await evaluate('document.querySelector("[data-nav=paths]").click()');
+    await until(() => evaluate('!!document.querySelector("[data-target=website]")'), 'Website tab missing');
+    await evaluate('document.querySelector("[data-target=website]").click()');
+    const target = 'document.querySelector(".wt-input input")';
+    await until(() => evaluate('!!'+target), 'Website field missing');
+    await evaluate(target+'.focus();'+target+'.select()');
+    await cdp('Input.insertText',{text:'http://probe.example.org/desktop?discard=1'});
+    await evaluate('document.querySelector(".wt-input button[type=submit]").click()');
+    await until(() => evaluate('document.querySelectorAll(".wt-status[data-ok=true]").length === 2'), 'Website requests failed');
+    assert.equal(site.requests.length,2);
+    assert.ok(site.requests.every(r => r.startsWith('HEAD /desktop HTTP/1.1')));
+    assert.equal(mode(),"'none'");
+    await capture('website-test');
+    await call('dns.save(' + JSON.stringify(dns) + ')');
+  } finally {
+    cleanup.forEach(fn => fn());
+  }
   assert.equal(await call('core.start()'),true);
   await until(() => mode() === "'manual'", 'Second connection failed');
+  // Exercise the packaged preload, Secret Service, lazy-loaded QR chunks and
+  // real image picker callback while the loopback proxy is still running.
+  const liveConfig=await call('core.getLiveConfig()');
+  const selector=q=>'document.querySelector('+JSON.stringify(q)+')';
+  const click=async q=>{
+    await until(()=>evaluate('!!'+selector(q)),q+' missing');
+    await evaluate(selector(q)+'.click()');
+  };
+  await click('[data-nav=nodes]');
+  const entry='[...document.querySelectorAll("button")].find(b=>b.textContent.trim()==="导入")';
+  await until(()=>evaluate('!!'+entry),'Node import entry missing');
+  await evaluate(entry+'.click()');
+  await click('.bw-import-modal .bw-sync-button');
+  await click('.bw-sync .bw-segment button:nth-child(2)');
+  await click('.bw-sync form .bw-primary');
+  await until(()=>evaluate('document.querySelector(".bw-sync-code")?.width>310'),'Desktop code missing');
+  await capture('desktop-qr-send');
+  const pixels=await evaluate('document.querySelector(".bw-sync-code").toDataURL().split(",")[1]');
+  await click('.bw-sync .bw-segment button:first-child');
+  await until(()=>evaluate('!!document.querySelector("[data-sync-images]")'),'Receiver missing');
+  await evaluate(`(()=>{
+    const input=document.querySelector("[data-sync-images]");
+    const transfer=new DataTransfer();
+    transfer.items.add(new File([Uint8Array.from(atob("${pixels}"),c=>c.charCodeAt(0))],"sync.png",{type:"image/png"}));
+    input.files=transfer.files;
+    input.dispatchEvent(new Event("change",{bubbles:true}));
+  })()`);
+  await until(()=>evaluate('document.querySelector(".bw-sync")?.innerText.includes("重复 1 项")'),'QR read back failed');
+  await capture('desktop-qr-review');
+  assert.equal((await call('nodes.getAll()')).length,1);
+  assert.equal(await call('core.getLiveConfig()'),liveConfig);
+  assert.equal(mode(),"'manual'");
+  await click('.bw-sync-close');
+  await wait(300);
+  console.log('Packaged Linux desktop QR round trip passed with the original live configuration.');
   await call('window.close()').catch(()=>{});
   await Promise.race([closed,wait(14000,undefined,{ref:false}).then(()=>{throw Error('Desktop failed to quit');})]);
   assert.equal(mode(),"'none'");

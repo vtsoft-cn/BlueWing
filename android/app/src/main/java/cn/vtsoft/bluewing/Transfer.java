@@ -86,7 +86,7 @@ final class Transfer {
 
     private static final class Batch {
         final List<JSONObject> nodes=new ArrayList<>(), groups=new ArrayList<>(), companies=new ArrayList<>();
-        int skipped;
+        int skipped,pairs;
     }
     private static Batch parse(String raw,boolean fromSubscription)throws Exception{
         Batch result=new Batch();
@@ -111,7 +111,9 @@ final class Transfer {
                 }catch(IOException e){result.skipped++;}
             }
             for(JSONObject row:list(data,NODES)){
+                if(!str(row,"protocolFallbackId").isEmpty())result.pairs++;
                 try{
+                    if(row.has("rawOutbound")||row.optBoolean("insecure"))throw new IOException("不支持的节点参数");
                     JSONObject n=node(link(row,true));
                     n.put("groupId",str(row,"groupId")).put("starred",row.optBoolean("starred"));
                     result.nodes.add(n);
@@ -138,7 +140,8 @@ final class Transfer {
             }
             if(result.nodes.isEmpty()&&result.groups.isEmpty()&&!reason.isEmpty())throw new IOException("节点参数有误 · "+reason);
         }
-        if(result.nodes.isEmpty()&&result.groups.isEmpty()&&result.companies.isEmpty())
+        if(result.nodes.isEmpty()&&result.groups.isEmpty()&&result.companies.isEmpty()&&
+                (fromSubscription||!text.startsWith("{")||result.skipped==0))
             throw new IOException("没有可用的节点。支持 VLESS · TLS / Reality"+(fromSubscription?" 的分享链接或 Base64 列表":"、HTTPS 订阅和 BlueWing 配置文件"));
         return result;
     }
@@ -152,50 +155,109 @@ final class Transfer {
             target.put("skipped",source.optInt("skipped"));
         }
     }
-    static String merge(Context context,String text)throws Exception{
+    record Review(JSONObject base,String summary,boolean changes){}
+
+    static Review inspect(String text)throws Exception{
+        JSONObject base=current();
         Batch incoming=parse(text,false);
+        int[] added=combine(copy(base),incoming);
+        int duplicate=incoming.groups.size()+incoming.nodes.size()+incoming.companies.size()-added[0]-added[1]-added[2];
+        if(list(base,NODES).size()+added[0]>5000||list(base,SUBS).size()+added[1]>128||list(base,VPN).size()+added[2]>64)
+            throw new IOException("导入后配置将超出上限，请先整理已有配置");
+        String summary="可新增 "+added[0]+" 个节点、"+added[1]+" 个订阅"+(added[2]>0?"、"+added[2]+" 个企业接入":"")+
+            "\n"+duplicate+" 项重复 · "+incoming.skipped+" 项不支持"+
+            (incoming.pairs>0?"\n"+incoming.pairs+" 组主备配对无法迁移，Android 仅使用兼容的 VLESS 节点。":"")+
+            "\n\n保留本机设置和当前连接。换机后请重新选择分流应用。";
+        boolean changes=added[0]+added[1]+added[2]>0||incoming.groups.stream().anyMatch(g->g.has("updated"));
+        return new Review(base,summary,changes);
+    }
+
+    private static int[] combine(JSONObject root,Batch incoming)throws Exception{
         int[] added={0,0,0};
+        Map<String,String> groups=new HashMap<>(), translated=new HashMap<>();
+        for(JSONObject g:list(root,SUBS))groups.put(str(g,"url"),str(g,"id"));
+        for(JSONObject g:incoming.groups){
+            String source=str(g,"id"),url=str(g,"url"), target=groups.get(url);
+            if(target==null){
+                target=id();
+                g.put("id",target);
+                root.getJSONArray(SUBS).put(g);
+                added[1]++;groups.put(url,target);
+            }else copyUsage(g,find(root,SUBS,target));
+            if(!source.isEmpty())translated.put(source,target);
+        }
+        Set<String> known=new HashSet<>();
+        for(JSONObject entry:list(root,NODES))known.add(link(entry,false));
+        for(JSONObject entry:incoming.nodes)if(known.add(link(entry,false))){
+            entry.put("groupId",translated.getOrDefault(str(entry,"groupId"),""));
+            root.getJSONArray(NODES).put(entry);added[0]++;
+        }
+        for(JSONObject entry:incoming.companies)if(find(root,VPN,str(entry,"id"))==null){
+            root.getJSONArray(VPN).put(entry);added[2]++;
+        }
+        return added;
+    }
+
+    static String merge(Context context,String text)throws Exception{return merge(context,text,null);}
+    static String merge(Context context,String text,Review review)throws Exception{
+        Batch incoming=parse(text,false);
+        int[] added=new int[3];
         update(context,root->{
-            Map<String,String> groups=new HashMap<>(), translated=new HashMap<>();
-            for(JSONObject g:list(root,SUBS))groups.put(str(g,"url"),str(g,"id"));
-            for(JSONObject g:incoming.groups){
-                String source=str(g,"id"),url=str(g,"url"), target=groups.get(url);
-                if(target==null){
-                    target=id();
-                    g.put("id",target);
-                    root.getJSONArray(SUBS).put(g);
-                    added[1]++;groups.put(url,target);
-                }else copyUsage(g,find(root,SUBS,target));
-                if(!source.isEmpty())translated.put(source,target);
-            }
-            Set<String> known=new HashSet<>();
-            for(JSONObject entry:list(root,NODES))known.add(link(entry,false));
-            for(JSONObject entry:incoming.nodes)if(known.add(link(entry,false))){
-                entry.put("groupId",translated.getOrDefault(str(entry,"groupId"),""));
-                root.getJSONArray(NODES).put(entry);added[0]++;
-            }
-            for(JSONObject entry:incoming.companies)if(find(root,VPN,str(entry,"id"))==null){
-                root.getJSONArray(VPN).put(entry);added[2]++;
-            }
+            if(review!=null&&review.base()!=current())throw new IOException("配置已变化，请重新选择文件检查");
+            System.arraycopy(combine(root,incoming),0,added,0,3);
         });
         int count=added[0]+added[1]+added[2], duplicate=incoming.groups.size()+incoming.nodes.size()+incoming.companies.size()-count;
         return (count==0?"没有新增配置":"已导入 "+added[0]+" 个节点、"+added[1]+" 个订阅"+(added[2]>0?"、"+added[2]+" 个企业接入":""))
             +(duplicate>0?" · "+duplicate+" 项重复":"")+(incoming.skipped>0?" · "+incoming.skipped+" 项不支持":"");
     }
 
-    static String exportFile(boolean local)throws Exception{
-        final JSONObject root=current();
+    // The web manager imports individual nodes only. Check against its size
+    // and field limits here so what the user approves is what will arrive.
+    static boolean webCompatible(JSONObject node){
+        if(str(node,"name").length()>100||str(node,"server").length()>255)return false;
+        for(String[] key:FIELDS){
+            String field=str(node,key[0]);
+            if(field.length()>8192||field.chars().anyMatch(c->c<32||c==127))return false;
+        }
+        JSONArray protocols=node.optJSONArray("alpn");
+        if(protocols!=null)for(int i=0;i<protocols.length();i++){
+            String item=protocols.optString(i);
+            if(item.trim().isEmpty()||item.length()>255||item.chars().anyMatch(c->c<32||c==127))return false;
+        }
+        return true;
+    }
+    private static String revision(String text)throws Exception{
+        return Base64.encodeToString(java.security.MessageDigest.getInstance("SHA-256")
+            .digest(text.getBytes(StandardCharsets.UTF_8)),Base64.NO_WRAP);
+    }
+    static String checkExport(JSONObject base,boolean web)throws Exception{
+        if(base!=current())throw new IOException("配置已变化，请重新打开换机检查");
+        return revision(exportFile(base,false,web));
+    }
+    static String checkedExport(boolean web,String expected)throws Exception{
+        String text=exportFile(false,web);
+        if(!revision(text).equals(expected))throw new IOException("配置已变化，请重新检查后导出");
+        return text;
+    }
+    static String exportFile(boolean local)throws Exception{return exportFile(local,false);}
+    static String exportFile(boolean local,boolean web)throws Exception{return exportFile(current(),local,web);}
+    private static String exportFile(JSONObject root,boolean local,boolean web)throws Exception{
         JSONArray groups=new JSONArray();
-        for(JSONObject g:list(root,SUBS)){
+        if(!web)for(JSONObject g:list(root,SUBS)){
             JSONObject row=obj("id",str(g,"id"),"name",str(g,"name"),"url",str(g,"url"));
             if(local)copyUsage(g,row);
             groups.put(row);
         }
-        if(groups.length()==0&&root.getJSONArray(NODES).length()==0&&(!local||root.getJSONArray(VPN).length()==0))
-            throw new IOException("还没有可导出的配置");
-        JSONObject file=obj("format",FORMAT,NODES,root.getJSONArray(NODES),SUBS,groups);
+        JSONArray nodes=web?new JSONArray():root.getJSONArray(NODES);
+        if(web)for(JSONObject node:list(root,NODES))if(webCompatible(node))nodes.put(node);
+        if(groups.length()==0&&nodes.length()==0&&(!local||root.getJSONArray(VPN).length()==0))
+            throw new IOException("没有可导出的兼容节点或订阅");
+        if(web&&nodes.length()>200)throw new IOException("网页端一次最多支持 200 个节点，请分批导入分享链接");
+        JSONObject file=obj("format",FORMAT,NODES,nodes,SUBS,groups);
         if(local)file=obj("format",LOCAL,"content",Vault.encode(LOCAL,file.put(VPN,root.getJSONArray(VPN)).toString()));
         String result=file.toString();
+        if(web&&result.getBytes(StandardCharsets.UTF_8).length>128*1024)
+            throw new IOException("网页端一次最多支持 200 个节点、128 KiB，请分批导入分享链接");
         if(result.getBytes(StandardCharsets.UTF_8).length>LIMIT)throw new IOException("备份超过 12 MiB，请先减少订阅数量");
         return result;
     }

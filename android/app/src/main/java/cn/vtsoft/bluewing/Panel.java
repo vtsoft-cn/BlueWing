@@ -42,20 +42,23 @@ abstract class Panel {
     int height(){return app.overviewHeight();}
     int space(){return embedded()?WindowLayout.INSET:app.windowLayout().sidePadding;}
     boolean columns(){return !embedded()&&app.windowLayout().columns;}
+    private static final Object SPLIT_SHEET=new Object();
     static void fitDialog(Dialog dialog,MainActivity app){
         Window w=dialog.getWindow();
         WindowLayout layout=app.windowLayout();
         boolean centered=layout.width>=600;
         w.setGravity(centered?Gravity.CENTER:Gravity.BOTTOM|Gravity.CENTER_HORIZONTAL);
-        w.setLayout(centered?app.dp(Math.min(560,layout.width-32)):M,W);
+        int maximum=560;
         View container=dialog.findViewById(android.R.id.content);
         if(container instanceof ViewGroup group&&group.getChildCount()>0&&group.getChildAt(0) instanceof LinearLayout sheet){
+            if(sheet.getTag()==SPLIT_SHEET&&layout.width>layout.height)maximum=800;
             if(sheet.getBackground() instanceof GradientDrawable bg){
                 float r=app.dp(Math.max(12,app.skin.radius+4)),b=centered?r:0;
                 bg.setCornerRadii(new float[]{r,r,r,r,b,b,b,b});
             }
             sheet.getChildAt(0).setVisibility(centered?View.GONE:View.VISIBLE);
         }
+        w.setLayout(centered?app.dp(Math.min(maximum,layout.width-32)):M,W);
     }
     void pad(View v,int l,int t,int r,int b){v.setPadding(dp(l),dp(t),dp(r),dp(b));}
     LinearLayout line(boolean vertical){
@@ -398,6 +401,34 @@ abstract class Panel {
             add(container,footer);pad(footer,20,0,20,18);
             add(footer,error);error.setVisibility(View.GONE);pad(error,0,5,0,7);
             add(footer,message);message.setVisibility(View.GONE);pad(message,0,5,0,8);
+        }
+        /** Rotate the same controls in place. A resize must not cancel a
+         * measurement, reset the keyboard focus or duplicate click handlers. */
+        View pair(LinearLayout first,LinearLayout second){
+            return pair(first,second,596);
+        }
+        View pair(LinearLayout first,LinearLayout second,int minWidth){
+            container.setTag(SPLIT_SHEET);
+            LinearLayout group=new LinearLayout(app){
+                @Override protected void onMeasure(int widthSpec,int heightSpec){
+                    float scale=getResources().getConfiguration().fontScale;
+                    boolean split=app.windowLayout().width>app.windowLayout().height&&
+                        MeasureSpec.getSize(widthSpec)>=dp(Math.max(minWidth,(minWidth-40)*scale));
+                    setOrientation(split?HORIZONTAL:VERTICAL);
+                    for(int i=0;i<2;i++){
+                        LayoutParams params=(LayoutParams)getChildAt(i).getLayoutParams();
+                        params.width=split?0:M;
+                        params.weight=split?1:0;
+                        params.leftMargin=i>0&&split?dp(22):0;
+                        params.topMargin=i>0&&!split?dp(14):0;
+                    }
+                    super.onMeasure(widthSpec,heightSpec);
+                }
+            };
+            group.setGravity(Gravity.TOP|Gravity.START);
+            group.addView(first,new LinearLayout.LayoutParams(M,W));
+            group.addView(second,new LinearLayout.LayoutParams(M,W));
+            return group;
         }
         Sheet secure(){
             dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);

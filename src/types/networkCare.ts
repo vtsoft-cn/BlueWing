@@ -28,7 +28,7 @@ export interface DeferredStatus {
 export type TimelineKind = CoreState | RuleHealth['reason'] | 'proxy-conflict' | 'proxy-restored' |
   'proxy-unknown' | 'proxy-retry' | 'deferred' | 'applied' | 'discarded' | 'ready' |
   'control-offline' | 'control-online' | 'task-seen' | 'task-ended' | 'task-at-stop' | 'sleep' | 'wake' |
-  'hot-switch' | 'review' | 'subscription' | 'reset';
+  'handover' | 'link-ready' | 'link-failed' | 'hot-switch' | 'review' | 'subscription' | 'reset';
 export interface NetworkEvent {
   seq: number;
   at: number;
@@ -56,10 +56,12 @@ export const timelineLabels: Record<TimelineKind, string> = {
   'control-offline': '暂时无法读取连接列表', 'control-online': '连接采样已恢复',
   'task-seen': '进入保护范围', 'task-ended': '连接离开采样列表', 'task-at-stop': '核心停止前仍有连接',
   sleep: '系统进入休眠', wake: '系统恢复运行',
+  handover:'网络变化，开始公网自检', 'link-ready':'公网自检完成', 'link-failed':'公网自检未通过',
   'hot-switch': '已切换公网节点，核心保持运行', review: '订阅更新等待确认', subscription: '订阅更新完成', reset: '已结束暂存',
 };
 
 export interface NetworkSnapshot {
+  recovery?: import('./recovery').RecoveryStatus;
   proxy: ProxyCheck;
   pending?: DeferredStatus;
   events: NetworkEvent[];

@@ -32,7 +32,8 @@ var nonPublicRanges = []netip.Prefix{
 	netip.MustParsePrefix("2001:db8::/32"),
 }
 
-func eligiblePublicHost(host string) bool {
+// EligiblePublicHost screens a normalized hostname before a public DNS query.
+func EligiblePublicHost(host string) bool {
 	if len(host) > 253 || !strings.Contains(host, ".") {
 		return false
 	}
@@ -54,7 +55,8 @@ func eligiblePublicHost(host string) bool {
 	return net.ParseIP(host) == nil
 }
 
-func publicAnswers(answers []netip.Addr) bool {
+// PublicAnswers requires every address in a nonempty answer set to be public.
+func PublicAnswers(answers []netip.Addr) bool {
 	if len(answers) == 0 {
 		return false
 	}
@@ -84,7 +86,7 @@ func (a *AdaptivePublic) compare(ctx context.Context, host string, proxy adapter
 	dnsCtx, cancel := context.WithTimeout(ctx, 900*time.Millisecond)
 	local, err := net.DefaultResolver.LookupNetIP(dnsCtx, "ip", host)
 	cancel()
-	if err != nil || !publicAnswers(local) {
+	if err != nil || !PublicAnswers(local) {
 		return netip.Addr{}
 	}
 	return a.comparePublic(ctx, host, local, proxy)
@@ -170,7 +172,7 @@ func (a *AdaptivePublic) sampleDirect(ctx context.Context, host string, local []
 			return
 		}
 		answers, err := a.dns.Lookup(ctx, host, adapter.DNSQueryOptions{Transport: transport, Strategy: C.DomainStrategyPreferIPv4})
-		if err != nil || !publicAnswers(answers) {
+		if err != nil || !PublicAnswers(answers) {
 			results <- adaptiveSample{}
 			return
 		}

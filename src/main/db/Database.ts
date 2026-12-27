@@ -10,6 +10,7 @@ import { storedNode, storedWireGuard, storedSettings } from '../security/SecretF
 import { ImportJournal } from './backup/ImportJournal';
 import type { RoutingArea } from '../../types/networkCare';
 
+import type { PublicPolicy } from '../../types/publicPolicy';
 type RoutingValues = { sites: RouteRule[]; apps: AppRule[]; dns: DnsConfig; logLevel: AppSettings['logLevel'] };
 
 export class UnsupportedDatabaseVersion extends Error {}
@@ -471,6 +472,21 @@ export class Database {
 
   public get liveRouting(): RoutingValues {
     return { ...this.savedRouting, ...this.held };
+  }
+
+  public publicPolicy(live = false): PublicPolicy {
+    const {sites,apps,dns} = live ? this.liveRouting : this.savedRouting;
+    return {sites,apps,dns,mode:this.settings.routingMode,adaptive:!!this.settings.adaptivePublicRouting};
+  }
+
+  public replacePolicy(policy:PublicPolicy) {
+    if (this.pendingAreas.length) throw new Error('请先处理待应用的分流更改');
+    const old = { rules:this.rules, appRules:this.appRules, dns:this.dns, settings:this.settings };
+    this.rules = policy.sites;
+    this.appRules = policy.apps;
+    this.dns = policy.dns;
+    try { this.saveSettings({routingMode:policy.mode, adaptivePublicRouting:policy.adaptive}); }
+    catch (error) { Object.assign(this,old); throw error; }
   }
 
   public get pendingAreas() { return Object.keys(this.held) as RoutingArea[]; }

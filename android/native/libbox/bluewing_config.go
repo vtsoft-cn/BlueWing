@@ -5,7 +5,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"net/netip"
 	"net/url"
 	"strconv"
 	"strings"
@@ -14,11 +13,11 @@ import (
 )
 
 func BlueWingValidateProfile(profile string) error {
-	_, err := blueWingProxyConfig(profile, "")
+	_, err := blueWingProxyConfig(profile, "", false)
 	return err
 }
 
-func blueWingProxyConfig(profile, resolvers string) (string, error) {
+func blueWingProxyConfig(profile, resolvers string, directCN bool) (string, error) {
 	link, err := url.Parse(strings.TrimSpace(profile))
 	if err != nil || link.Scheme != "vless" || link.User == nil || link.Hostname() == "" {
 		return "", errors.New("expected a VLESS share link")
@@ -99,12 +98,30 @@ func blueWingProxyConfig(profile, resolvers string) (string, error) {
 		return "", errors.New("only VLESS TLS and Reality are supported")
 	}
 	outbound["tls"] = tls
-	bootstrap := "1.1.1.1"
-	for _, candidate := range strings.Fields(resolvers) {
-		if ip, err := netip.ParseAddr(candidate); err == nil && !ip.IsUnspecified() && !ip.IsLoopback() {
-			bootstrap = ip.String()
-			break
+	address, hasNetworkDNS := blueWingServer(resolvers)
+	bootstrap := address.String()
+	outbounds := []any{outbound}
+	dns := map[string]any{
+		"servers": []any{
+			map[string]any{"type": "udp", "tag": "bootstrap", "server": bootstrap},
+			map[string]any{"type": "https", "tag": "proxy-dns", "server": "1.1.1.1", "detour": "proxy"},
+		},
+		"final": "proxy-dns",
+	}
+	rules := []any{map[string]any{"port": 53, "action": "hijack-dns"}}
+	if directCN {
+		outbounds = append(outbounds, map[string]any{"type": "direct", "tag": "direct", "domain_resolver": "bootstrap"})
+		// Android's TUN supplies IP destinations. Keep the domain from regular
+		// DNS answers, and check the destination IP even for cached/DoH results.
+		dns["reverse_mapping"] = true
+		if hasNetworkDNS {
+			dns["rules"] = []any{map[string]any{"rule_set": "geosite-cn", "action": "route", "server": "bootstrap"}}
 		}
+		rules = append(rules,
+			map[string]any{"rule_set": "geoip-cn", "action": "route", "outbound": "direct"},
+			map[string]any{"port": []int{80, 443}, "action": "sniff", "sniffer": []string{"http", "tls", "quic"}, "timeout": "200ms"},
+			map[string]any{"rule_set": "geosite-cn", "action": "route", "outbound": "direct"},
+		)
 	}
 	config := map[string]any{
 		"log": map[string]any{"disabled": true},
@@ -112,17 +129,11 @@ func blueWingProxyConfig(profile, resolvers string) (string, error) {
 			"type": "tun", "tag": "android", "stack": "gvisor", "mtu": 1400, "auto_route": true,
 			"address": []string{"172.19.0.1/30", "fdfe:dcba:9876::1/126"}, "dns_address": []string{"172.19.0.2"},
 		}},
-		"outbounds": []any{outbound},
-		"dns": map[string]any{
-			"servers": []any{
-				map[string]any{"type": "udp", "tag": "bootstrap", "server": bootstrap},
-				map[string]any{"type": "https", "tag": "proxy-dns", "server": "1.1.1.1", "detour": "proxy"},
-			},
-			"final": "proxy-dns",
-		},
+		"outbounds": outbounds,
+		"dns":       dns,
 		"route": map[string]any{
 			"auto_detect_interface": true,
-			"rules":                 []any{map[string]any{"port": 53, "action": "hijack-dns"}},
+			"rules":                 rules,
 			"final":                 "proxy",
 		},
 	}
