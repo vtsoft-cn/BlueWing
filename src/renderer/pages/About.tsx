@@ -1,6 +1,6 @@
 import { desktopLabel, linux } from '../platform';
 import React, { useEffect, useRef, useState } from 'react';
-import { ArrowUpRight, BookOpen, CheckCircle2, Download, Github, RefreshCw, ShieldCheck, Tag, X } from 'lucide-react';
+import { ArrowUpRight, BookOpen, CheckCircle2, ChevronRight, Download, Github, RefreshCw, ShieldCheck, Tag, X } from 'lucide-react';
 import { BrandMark } from '../components/BrandMark';
 import { ModalCloseX, ModalShell } from '../components/ModalShell';
 import { Portal } from '../components/Portal';
@@ -31,6 +31,12 @@ function Updates({ autoCheck, onAutoCheck }: { autoCheck: boolean; onAutoCheck: 
   const checking = phase === 'checking';
   const loading = phase === 'downloading';
   const ready = phase === 'ready' || phase === 'installing' || phase === 'opened';
+  useEffect(() => {
+    if (autoCheck) window.electronAPI?.updates?.check('auto').catch(() => {});
+  }, [autoCheck]);
+  useEffect(() => {
+    if (!version) setDetails(false);
+  }, [version]);
   const run = (action: 'check' | 'download' | 'cancel' | 'install') => () => {
     window.electronAPI.updates[action]().catch(() => toast.error('更新操作未完成，请重试'));
   };
@@ -38,27 +44,39 @@ function Updates({ autoCheck, onAutoCheck }: { autoCheck: boolean; onAutoCheck: 
   const title = checking ? '正在检查更新…' : ready ? 'v' + version + ' 已下载'
     : loading ? '正在下载 v' + version : version ? '新版本 v' + version
     : phase === 'current' ? '已是最新版本' : '应用更新';
-  const action = loading ? <button className="bw-update-action" aria-label="取消下载" onClick={run('cancel')}>
-          <X size={14}/>取消</button>
-        : ready ? <button className="bw-update-action" aria-label="安装更新" disabled={phase === 'installing'} onClick={run('install')}>
-          {phase === 'installing' ? '校验中…' : phase === 'opened' ? '重新打开' : '安装'}</button>
-        : version && !checking ? <button className="bw-update-action" aria-label="下载更新" onClick={run('download')}>
-          <Download size={14}/>{error ? '重试' : '下载'}</button>
-        : <button className="bw-update-action" onClick={run('check')} disabled={checking}>
-          <RefreshCw size={13} className={checking ? 'animate-spin' : ''}/>{error ? '重试' : '检查更新'}</button>;
+  const action = (location: 'summary' | 'dialog') => {
+    if (loading) return <button className="bw-update-action" aria-label="取消下载" onClick={run('cancel')}>
+      <X size={14}/>取消</button>;
+    if (ready) return <button className="bw-update-action" aria-label="安装更新" disabled={phase === 'installing'} onClick={run('install')}>
+      {phase === 'installing' ? '校验中…' : phase === 'opened' ? '重新打开' : '安装'}</button>;
+    const compact = location === 'summary';
+    if (version && (compact || !checking)) return <button type="button" className={compact ? 'bw-primary' : 'bw-update-action'}
+      aria-label="下载更新" title={'下载 v' + version} disabled={checking} onClick={run('download')}>
+      <Download size={compact ? 17 : 14} aria-hidden/>{!compact && '下载'}</button>;
+    return <button className="bw-update-action" onClick={run('check')} disabled={checking}>
+      <RefreshCw size={13} className={checking ? 'animate-spin' : ''}/>{error ? '重试' : '检查更新'}</button>;
+  };
   const percent = size ? Math.min(100, Math.floor(received / size * 100)) : 0;
   const progress = loading && <progress aria-label="下载进度" value={received} max={size}/>;
   const detail = ready ? 'SHA-256 校验通过' : loading
     ? <><b className="bw-update-percent">{percent}%</b>{mb(received)} / {mb(size ?? 0)}</> : size ? mb(size) : '';
   return <div className="bw-app-update">
     <div className="bw-update-summary">
-      <div>
+      <div className="bw-update-info">
         <h3 role="status">{phase === 'current' && <CheckCircle2 size={16}/>}{title}</h3>
-        {detail && <p>{detail}</p>}
-        {version && <button type="button" className="bw-link" aria-haspopup="dialog" ref={trigger}
-          onClick={() => setDetails(true)}>更新详情</button>}
+        {version && <div className="bw-update-meta">
+          {detail && <span>{detail}</span>}
+          <button type="button" className="bw-link" aria-haspopup="dialog" ref={trigger}
+            onClick={() => setDetails(true)}>更新详情<ChevronRight size={12} aria-hidden/></button>
+        </div>}
       </div>
-      {action}
+      <div className="bw-update-actions" role="group" aria-label="更新操作">
+        {version && !loading && <button type="button" className="bw-button" aria-label="重新检查" title="重新检查更新"
+          disabled={checking || phase === 'installing'} onClick={run('check')}>
+          <RefreshCw size={16} aria-hidden className={checking ? 'animate-spin' : ''}/>
+        </button>}
+        {action('summary')}
+      </div>
     </div>
     {progress}
     {error && <p role="alert">{error}</p>}
@@ -79,13 +97,13 @@ function Updates({ autoCheck, onAutoCheck }: { autoCheck: boolean; onAutoCheck: 
           <span>v{version}</span>
           <ModalCloseX autoFocus/>
         </header>
-        <div className="bw-update-notes" tabIndex={0} role="region" aria-label="更新内容">
+        <div key={version} className="bw-update-notes" tabIndex={0} role="region" aria-label="更新内容">
           <ReleaseNotes notes={notes || '此版本暂无更新说明'}/>
         </div>
         <footer>
           {progress}
           {error && <p role="alert">{error}</p>}
-          <div><span>{!loading && desktopLabel + ' · '}{detail}</span>{action}</div>
+          <div><span>{!loading && desktopLabel + ' · '}{detail}</span>{action('dialog')}</div>
         </footer>
       </section>
     </ModalShell></Portal>}

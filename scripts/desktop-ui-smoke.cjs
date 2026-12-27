@@ -88,7 +88,11 @@ if (!process.versions.electron) {
     values['updates:get']=next;
     sender.send('updates:changed', next);
   };
-  ipcMain.handle('updates:check',({sender})=>publishUpdate(sender,{...update,phase:'available'}));
+  let automaticChecks=0;
+  ipcMain.handle('updates:check',({sender},mode)=>{
+    if(mode==='auto'){automaticChecks++;return;}
+    publishUpdate(sender,{...update,phase:'available'});
+  });
   ipcMain.handle('updates:download',({sender})=>publishUpdate(sender,{...update,phase:'downloading',received:update.size/2}));
   ipcMain.handle('updates:cancel',({sender})=>publishUpdate(sender,{...update,phase:'available'}));
   ipcMain.handle('updates:install',({sender})=>publishUpdate(sender,{...update,phase:'opened'}));
@@ -379,6 +383,7 @@ if (!process.versions.electron) {
       const g=await tab(label); await capture(g.tab);
       if (g.tab === 'about') {
         await checkBrandFlight('.bw-about');
+        assert.ok(automaticChecks>0,'Opening About checks for a newer release');
         assert.equal(await js('!!document.querySelector(".bw-update-badge")'), false);
         await press('检查更新');
         await ready('document.querySelector(".bw-update-badge")?.title.startsWith("新版本")');
@@ -391,7 +396,19 @@ if (!process.versions.electron) {
         await ready('Math.abs(document.querySelector(".bw-nav-marker").getBoundingClientRect().top-document.querySelector("[data-nav=settings]").getBoundingClientRect().top)<1');
         assert.ok(await js('!!document.querySelector("[data-target=about][aria-current] .bw-update-dot")'));
         await capture('about-update');
-        assert.ok(await js('(()=>{const actions=document.querySelectorAll(".bw-update-summary > button");const r=actions[0].getBoundingClientRect();return actions.length===1&&r.width<=68&&r.height<=30})()'), 'Keep update action compact');
+        const checkUpdateLayout=async()=>assert.ok(await js(`(()=>{
+          const summary=document.querySelector('.bw-update-summary');
+          const buttons=[...summary.querySelectorAll('.bw-update-actions button')];
+          if(buttons.length!==2||buttons[0].ariaLabel!=='重新检查'||buttons[1].ariaLabel!=='下载更新')return false;
+          const [refresh,download]=buttons.map(el=>el.getBoundingClientRect());
+          const meta=summary.querySelector('.bw-update-meta').getBoundingClientRect();
+          return buttons.every(el=>el.title&&el.querySelector('svg')&&!el.textContent.trim())&&
+            refresh.width===download.width&&refresh.height===download.height&&refresh.y===download.y&&
+            refresh.width>=32&&refresh.width<=40&&download.left-refresh.right>=6&&
+            meta.top>=summary.querySelector('h3').getBoundingClientRect().bottom&&meta.right<refresh.left&&
+            download.right<=summary.getBoundingClientRect().right+1&&summary.scrollWidth<=summary.clientWidth+1;
+        })()`),'Version info above details, two named icon buttons together on the right');
+        await checkUpdateLayout();
         assert.equal(await js('!!document.querySelector(".bw-update-notes")'),false);
         await press('更新详情');
         await ready('document.querySelector(".bw-update-notes")?.innerText.includes("EasyConnect")');
@@ -422,16 +439,35 @@ if (!process.versions.electron) {
           assert.equal(await detailsX(),startX,'Live byte counts must not move the update details link');
         }
         await click('.bw-update-action[aria-label=取消下载]');
-        await click('.bw-update-action[aria-label=下载更新]');
+        await click('.bw-update-actions [aria-label=下载更新]');
         await tab('首页');
         assert.ok(await js('!!document.querySelector(".bw-update-badge .bw-update-ring")'));
         publishUpdate(page,{...update,phase:'ready'});
         await ready('document.querySelector(".bw-update-badge")?.title.startsWith("待安装")');
+        const beforeOpen=automaticChecks;
         await click('.bw-update-badge');
+        assert.ok(automaticChecks>beforeOpen,'Refresh even if an installer is ready');
         await click('.bw-update-action[aria-label=安装更新]');
         assert.equal(values['updates:get'].phase,'opened');
         await click('[aria-label=自动检查更新]');assert.equal(settings.autoCheckUpdates,false);
+        const disabledChecks=automaticChecks;
+        await tab('首页');await click('.bw-update-badge');
+        assert.equal(automaticChecks,disabledChecks);
+        Object.assign(update,{version:'1.2.0',size:170376230,
+          notes:require('./github-release.cjs').releaseBody(require('../docs/versions/v1.2.0.json')).replaceAll('**','')});
+        await click('.bw-update-actions [aria-label=重新检查]');
+        await ready('document.body.innerText.includes("新版本 v1.2.0") && !!document.querySelector("[aria-label=下载更新]")');
+        assert.equal(await js('!!document.querySelector("[aria-label=安装更新]")'),false);
         await click('[aria-label=自动检查更新]');assert.equal(settings.autoCheckUpdates,true);
+        await checkUpdateLayout();
+        await capture('about-newer-release');
+        await press('更新详情');
+        await ready('document.querySelector(".bw-update-notes")?.textContent.includes("扫码同步")');
+        publishUpdate(page,{phase:'current'});
+        await ready('!document.querySelector(".bw-update-dialog")');
+        publishUpdate(page,{...update,phase:'available'});
+        await ready('document.body.innerText.includes("新版本 v1.2.0")');
+        assert.equal(await js('!!document.querySelector(".bw-update-dialog")'),false,'Do not reopen a dismissed update');
         publishUpdate(page,{phase:'current'});
         await ready('document.body.innerText.includes("已是最新版本") && !document.querySelector(".bw-update-badge")');
       }

@@ -391,10 +391,14 @@ const updates = new AppUpdates({
   },
   launch: file => quitState === 'running' ? shell.openPath(file) : Promise.resolve('quitting'),
 });
+function checkForUpdatesIfEnabled() {
+  if (app.isPackaged && process.platform === 'win32' && quitState === 'running'
+      && Database.getInstance().getSettings().autoCheckUpdates !== false) return updates.check('auto');
+}
 ipcMain.handle('updates:get', () => updates.snapshot());
 // This updater verifies Windows installers. Linux uses its package manager.
 if (!linux) {
-  ipcMain.handle('updates:check', () => updates.check());
+  ipcMain.handle('updates:check', (_, mode) => mode === 'auto' ? checkForUpdatesIfEnabled() : updates.check());
   ipcMain.handle('updates:download', () => updates.download());
   ipcMain.handle('updates:cancel', () => updates.cancel());
   ipcMain.handle('updates:install', () => updates.install());
@@ -444,11 +448,8 @@ app.whenReady().then(async () => {
   bootLog('main window created');
   if (app.isPackaged && process.platform === 'win32') {
     void cleanOldUpdates(updatesDir).catch(() => {});
-    const check = () => {
-      if (quitState === 'running' && Database.getInstance().getSettings().autoCheckUpdates !== false) void updates.check();
-    };
-    setTimeout(() => { if (updates.snapshot().phase === 'idle') check(); }, 10_000).unref();
-    setInterval(check, 8 * 60 * 60_000).unref();
+    setTimeout(checkForUpdatesIfEnabled, 10_000).unref();
+    setInterval(checkForUpdatesIfEnabled, 60 * 60_000).unref();
   }
 
   // A suspended transport cannot retain a truthful connected state. Require a fresh

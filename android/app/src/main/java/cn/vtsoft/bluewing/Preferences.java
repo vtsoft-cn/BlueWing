@@ -26,11 +26,9 @@ final class Preferences extends Panel {
             int width=page.columns()?page.app.windowLayout().primaryWidth:page.width()-2*page.space();
             float font=page.app.getResources().getConfiguration().fontScale;
             badge.setMaxWidth(page.dp(Math.max(112,width-Math.round(65*font))));
-            page.action(target,page.s.control,()->{
-                AppUpdates.Release release=page.app.updates.latest;
-                if(release!=null)new Preferences(page.app).details(release);
-            });
+            page.action(target,page.s.control,()->new Preferences(page.app).details());
             refresh();
+            toolbar.post(page.app.updates::refreshOnOpen);
         }
         void refresh(){
             AppUpdates.Release release=owner.app.updates.latest;
@@ -50,8 +48,9 @@ final class Preferences extends Panel {
             return badge;
         }
     }
-    private Runnable updateSheet;
+    private Runnable stopUpdates;
     Preferences(MainActivity app){super(app);}
+    @Override void dispose(){if(stopUpdates!=null)stopUpdates.run();}
     @Override View render(){
         if(embedded()){
             LinearLayout frame=frame("关于 BlueWing",false),content=page();
@@ -99,7 +98,7 @@ final class Preferences extends Panel {
     }
     void updateVersion(){
         if(notice!=null)notice.refresh();
-        if(versionItem==null){if(updateSheet!=null)updateSheet.run();return;}
+        if(versionItem==null)return;
         AppUpdates.Release next=app.updates.latest;
         versionItem.removeAllViews();
         LinearLayout row=item(versionItem,R.drawable.ic_info,next!=null?s.accent:s.icon,"关于 BlueWing",
@@ -108,7 +107,6 @@ final class Preferences extends Panel {
             row.addView(UpdateNotice.flag(this,"有更新"),row.getChildCount()-1);
             row.setContentDescription("关于 BlueWing，有更新 "+next.tag);
         }
-        if(updateSheet!=null)updateSheet.run();
     }
     private void open(String url){
         try{
@@ -117,16 +115,38 @@ final class Preferences extends Panel {
             copyText("下载地址",url,false);app.message("没有可用的浏览器，已复制链接");
         }
     }
-    private void details(AppUpdates.Release release){
+    private void downloadOrCheck(){
+        AppUpdates updates=app.updates;
+        if(updates.checking)return;
+        if(updates.latest!=null)open(updates.latest.download());
+        else updates.check();
+    }
+    private void details(){
+        AppUpdates updates=app.updates;
         Sheet sheet=new Sheet("更新详情");
-        add(sheet.form,heading("BlueWing "+release.tag));
+        LinearLayout line=add(sheet.form,row());
+        TextView title=heading("");flex(line,title);
+        TextView refresh=add(line,link("重新检查",updates::check));
         gap(sheet.form,6);
-        add(sheet.form,note("Android  ·  "+Math.round(release.bytes/1048576.0)+" MB"));
+        TextView size=add(sheet.form,note(""));
+        TextView error=add(sheet.form,txt("",13,s.bad,false));
         gap(sheet.form,16);
-        TextView body=add(sheet.form,txt(release.notes.isEmpty()?"此版本暂无更新说明":release.notes,14,s.ink,false));
+        TextView body=add(sheet.form,txt("",14,s.ink,false));
         body.setLineSpacing(dp(4),1);body.setTextIsSelectable(true);
-        sheet.primary("下载 APK",()->open(release.download()));
+        TextView action=sheet.primary("下载 APK",this::downloadOrCheck);
+        sheet.onClosed(updates.observe(()->{
+            AppUpdates.Release release=updates.latest;
+            title.setText(release==null?"已是最新版本":"BlueWing "+release.tag);
+            size.setText(release==null?"":"Android  ·  "+Math.round(release.bytes/1048576.0)+" MB");
+            error.setText(updates.error);
+            error.setVisibility(updates.error.isEmpty()?View.GONE:View.VISIBLE);
+            body.setText(release==null?"":release.notes.isEmpty()?"此版本暂无更新说明":release.notes);
+            refresh.setVisibility(release!=null&&!updates.checking?View.VISIBLE:View.GONE);
+            action.setEnabled(!updates.checking);
+            action.setText(updates.checking?"正在检查…":release==null?"检查更新":"下载 APK");
+        }));
         sheet.show();
+        updates.refreshOnOpen();
     }
     private void about(){
         Sheet sheet=new Sheet("关于 BlueWing");
@@ -152,29 +172,30 @@ final class Preferences extends Panel {
     private void updateControls(Sheet sheet,LinearLayout form){
         AppUpdates updates=app.updates;
         LinearLayout status=add(form,col());
-        Runnable check=()->{
-            if(updates.latest!=null)open(updates.latest.download());
-            else updates.check();
-        };
-        TextView action=sheet==null?add(form,button("检查更新",true,check)):sheet.primary("检查更新",check);
-        updateSheet=()->{
+        TextView action=sheet==null?add(form,button("检查更新",true,this::downloadOrCheck)):sheet.primary("检查更新",this::downloadOrCheck);
+        Runnable stop=updates.observe(()->{
             status.removeAllViews();
             AppUpdates.Release next=updates.latest;
             action.setEnabled(!updates.checking);
             action.setAlpha(updates.checking?.65f:1);
             action.setText(updates.checking?"正在检查…":next==null?"检查更新":"下载更新 · "+next.tag);
             if(next!=null){
-                LinearLayout line=add(status,row());
-                flex(line,heading("新版本 "+next.tag));
-                add(line,link("更新详情",()->details(next)));
+                add(status,heading("新版本 "+next.tag));
                 add(status,note("APK · "+Math.round(next.bytes/1048576.0)+" MB，下载后打开文件，按系统提示安装"));
+                LinearLayout line=add(status,row());
+                flex(line,link("更新详情",this::details));
+                TextView refresh=link("重新检查",updates::check);
+                refresh.setEnabled(!updates.checking);
+                refresh.setAlpha(updates.checking?.5f:1);
+                flex(line,refresh);
             }else if(updates.checked&&!updates.checking&&updates.error.isEmpty()){
                 add(status,mid(txt("已是最新版本",14,s.good,true)));
             }
             if(!updates.error.isEmpty())add(status,txt(updates.error,13,s.bad,false));
-        };
-        updateSheet.run();
-        if(sheet!=null)sheet.onClosed(()->updateSheet=null);
+        });
+        if(sheet!=null)sheet.onClosed(stop);
+        else stopUpdates=stop;
+        form.post(updates::refreshOnOpen);
         gap(form,12);
         LinearLayout auto=add(form,card());
         choice(auto,"自动检查更新","仅提示 GitHub 正式版",updates.automatic(),updates::automatic);

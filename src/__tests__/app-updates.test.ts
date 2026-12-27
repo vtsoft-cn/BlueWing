@@ -20,6 +20,8 @@ function release(v = '1.10.0') {
 }
 
 test('updates: numeric versions, previews, stable channel and no downgrade', () => {
+  for (const current of ['1.1.0', '1.1.1-preview.1', '1.1.1'])
+    assert.equal(parseRelease(release('1.2.0'), current)?.version, '1.2.0');
   assert.equal(parseRelease(release(), '1.9.99')?.version, '1.10.0');
   assert.equal(parseRelease(release(), '1.10.0-rc.1')?.notes, '更新\n\n- 改进体验');
   assert.equal(parseRelease(release(), '1.10.0+build.2'), undefined);
@@ -50,17 +52,18 @@ test('updates: accept only canonical assets, GitHub delivery URLs and valid dige
   }
 });
 
-async function fixture(t: TestContext, asset: (signal: AbortSignal) => Promise<Response>, confirm = async () => true) {
+async function fixture(t: TestContext, asset: (signal: AbortSignal) => Promise<Response>, confirm = async () => true,
+  feed = () => Response.json(release())) {
   const directory = await mkdtemp(path.join(tmpdir(), 'bluewing-updates-test-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const changes: AppUpdateState[] = [], launched: string[] = [], requests: string[] = [];
-  const manager = new AppUpdates({
+  const manager: AppUpdates = new AppUpdates({
     current: '1.0.0', directory, confirm,
     notify: state => changes.push(state),
     request: async (url, signal) => {
       requests.push(url);
-      if (url === latestRelease) return Response.json(release());
-      assert.equal(url, release().assets[0].browser_download_url);
+      if (url === latestRelease) return feed();
+      assert.equal(url, release(manager.snapshot().version).assets[0].browser_download_url);
       return asset(signal);
     },
     launch: async file => { launched.push(await readFile(file, 'utf8')); return ''; },
@@ -72,6 +75,64 @@ async function fixture(t: TestContext, asset: (signal: AbortSignal) => Promise<R
   assert.equal(manager.snapshot().phase, 'available');
   return { manager, directory, changes, launched, requests };
 }
+
+test('updates: refresh pending offers on About, coalescing automatic checks but not manual checks', async t => {
+  let now = Date.now();
+  t.mock.method(Date, 'now', () => now);
+  let offered = '1.1.1';
+  const { manager, requests } = await fixture(t, async () => new Response(bytes), undefined,
+    () => Response.json(release(offered)));
+  offered = '1.2.0';
+  await manager.check('auto');
+  assert.equal(requests.length, 1);
+  await manager.check();
+  assert.equal(manager.snapshot().version, '1.2.0');
+  offered = '1.2.1';
+  now += 60_000;
+  await Promise.all([manager.check('auto'), manager.check('auto')]);
+  assert.equal(manager.snapshot().version, '1.2.1');
+  assert.deepEqual(requests, [latestRelease, latestRelease, latestRelease]);
+});
+
+test('updates: recheck after downloading, keep the same verified asset on failure, never install it for a newer release', async t => {
+  let offered = '1.1.1';
+  const { manager, requests, launched } = await fixture(t, async () => new Response(bytes), undefined,
+    () => offered ? Response.json(release(offered)) : new Response(null, { status: 503 }));
+  await manager.download();
+  offered = '';
+  await manager.check();
+  assert.equal(manager.snapshot().phase, 'ready');
+  assert.match(manager.snapshot().error!, /503.*上次/);
+  offered = '1.1.1';
+  await manager.check();
+  assert.equal(manager.snapshot().phase, 'ready');
+  assert.equal(manager.snapshot().error, undefined);
+  offered = '1.2.0';
+  await manager.check();
+  assert.equal(manager.snapshot().version, '1.2.0');
+  assert.equal(manager.snapshot().phase, 'available');
+  await manager.install();
+  assert.equal(launched.length, 0);
+  assert.deepEqual(requests.filter(url => url !== latestRelease), [release('1.1.1').assets[0].browser_download_url]);
+  await manager.download();
+  assert.equal(requests.at(-1), release('1.2.0').assets[0].browser_download_url);
+  await manager.install();
+  assert.deepEqual(launched, [bytes]);
+});
+
+test('updates: invalidate a replaced installer under the same tag and clear a withdrawn offer', async t => {
+  let meta = release();
+  const { manager, launched } = await fixture(t, async () => new Response(bytes), undefined, () => Response.json(meta));
+  await manager.download();
+  meta.assets[0].digest = 'sha256:' + '0'.repeat(64);
+  await manager.check();
+  assert.equal(manager.snapshot().phase, 'available');
+  await manager.install();
+  assert.deepEqual(launched, []);
+  meta = release('1.0.0');
+  await manager.check();
+  assert.deepEqual(manager.snapshot(), { phase: 'current' });
+});
 
 test('updates: checking is metadata-only, stream once, keep ready across cancelled confirmation', async t => {
   let confirmed = false;

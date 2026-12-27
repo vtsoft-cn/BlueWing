@@ -278,7 +278,7 @@ export const api = {
 
   updates: {
     get: (): Promise<AppUpdateState> => ipcRenderer.invoke('updates:get'),
-    check: (): Promise<void> => ipcRenderer.invoke('updates:check'),
+    check: (mode?: 'auto'): Promise<void> => ipcRenderer.invoke('updates:check', mode),
     download: (): Promise<void> => ipcRenderer.invoke('updates:download'),
     cancel: (): Promise<void> => ipcRenderer.invoke('updates:cancel'),
     install: (): Promise<void> => ipcRenderer.invoke('updates:install'),

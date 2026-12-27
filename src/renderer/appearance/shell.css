@@ -198,22 +198,30 @@ html.dark {
 .bw-app-update { width: min(492px,100%); margin: 10px 0 6px; border-radius: var(--bw-control,12px);
   text-align: left; background: color-mix(in srgb,var(--bw-tint) 54%,transparent); padding: 0 17px;
   border: 1px solid color-mix(in srgb,var(--bw-accent) 15%,var(--bw-line)); }
-.bw-update-summary { display: flex; align-items: center; padding: 12px 0 10px; gap: 12px; }
+.bw-update-summary { display: flex; align-items: center; min-height: 68px; padding: 12px 0; gap: 16px; }
+.bw-update-info { flex: 1; min-width: 0; }
+.bw-update-info h3 { display: flex; align-items: center; gap: 6px; color: var(--bw-ink); line-height: 21px; }
+.bw-update-meta {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 2px 10px; margin-top: 3px;
+  color: var(--bw-muted); font-size: 12px; line-height: 18px; font-variant-numeric: tabular-nums;
+}
+.bw-update-meta .bw-link { gap: 2px; padding: 0; }
+.bw-update-meta span + .bw-link::before { content: ''; width: 1px; height: 10px; margin-right: 8px; background: var(--bw-line); }
+/* Keep the details link still as the received size gains digits. */
+.bw-update-meta span:has(.bw-update-percent) { min-width: 13em; white-space: nowrap; }
+.bw-update-actions { display: flex; flex: none; align-items: center; gap: 8px; }
+.bw-update-actions :is(.bw-button,.bw-primary) { width: 34px; height: 34px; padding: 0; }
+.bw-update-actions .bw-button { background: transparent; color: var(--bw-muted); }
+.bw-update-actions .bw-button:enabled:hover { color: var(--bw-accent); background: var(--bw-tint); }
 .bw-update-action {
-  position: relative; display: inline-flex; align-items: center; justify-content: center;
-  gap: 5px; flex: none; min-width: 58px; height: 27px; padding: 0 10px; border-radius: 8px;
+  display: inline-flex; align-items: center; justify-content: center;
+  gap: 5px; flex: none; min-width: 58px; height: 34px; padding: 0 12px; border-radius: 9px;
   font-size: 12px; line-height: 1; font-weight: 600; color: var(--bw-accent);
   background: color-mix(in srgb,var(--bw-accent) 12%,transparent);
   transition: color .14s, background-color .14s;
 }
-.bw-update-action::before { content: ''; position: absolute; inset: -4px; }
 .bw-update-action:enabled:hover { background: color-mix(in srgb,var(--bw-accent) 22%,transparent); }
 .bw-update-action:enabled:active { background: var(--bw-accent); color: var(--bw-on); }
-.bw-update-summary > div { flex: 1; display: flex; align-items: baseline; flex-wrap: wrap; gap: 3px 10px; }
-.bw-update-summary h3 { display: flex; align-items: center; gap: 6px; color: var(--bw-ink); }
-.bw-update-summary p { font-size: 12px; margin-top: 3px; font-variant-numeric: tabular-nums; }
-/* Keep the details target stationary as the received size gains digits. */
-.bw-update-summary p:has(.bw-update-percent) { min-width: 14em; white-space: nowrap; }
 :is(.bw-app-update,.bw-update-dialog) progress {
   appearance: none; display: block; width: 100%; height: 5px; margin-bottom: 13px; overflow: hidden;
   border: 0; border-radius: 4px; background: var(--bw-line); accent-color: var(--bw-accent);
@@ -223,7 +231,6 @@ html.dark {
   border-radius: 4px; background: var(--bw-accent); transition: width .16s linear;
 }
 .bw-app-update [role=alert] { color: var(--bw-ink); font-size: 13px; margin-bottom: 12px; }
-.bw-update-summary .bw-link { padding-block: 0; }
 .bw-update-dialog {
   display: flex; flex-direction: column; width: min(584px,94vw); max-height: min(620px,82vh); overflow: hidden;
   color: var(--bw-ink); background: var(--bw-card); box-shadow: 0 18px 70px #020b2040;

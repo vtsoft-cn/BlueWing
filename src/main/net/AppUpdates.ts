@@ -76,6 +76,7 @@ export class AppUpdates {
   private downloading?: AbortController;
   private packagePath?: string;
   private busy = false;
+  private lastAttempt?: number;
   constructor(private readonly options: Options) {}
 
   snapshot() { return { ...this.state }; }
@@ -85,8 +86,14 @@ export class AppUpdates {
     this.options.notify(this.snapshot());
   }
 
-  async check() {
-    if (this.busy || this.packagePath) return;
+  async check(mode: 'auto' | 'manual' = 'manual') {
+    if (this.busy) return;
+    const now = Date.now();
+    // Opening About and the background timer can coincide. Explicit checks
+    // always bypass this short cooldown, including after a network failure.
+    if (mode === 'auto' && this.lastAttempt !== undefined && now >= this.lastAttempt && now - this.lastAttempt < 60_000) return;
+    this.lastAttempt = now;
+    const previous = this.state.phase;
     this.busy = true;
     this.send('checking');
     const timeout = AbortSignal.timeout(20000);
@@ -95,12 +102,21 @@ export class AppUpdates {
       const chunks: Buffer[] = [];
       await read(response, 1024 * 1024, async b => { chunks.push(Buffer.from(b)); });
       const data = JSON.parse(Buffer.concat(chunks).toString('utf8'));
-      try { this.release = parseRelease(data, this.options.current); }
+      let next: WindowsRelease | undefined;
+      try { next = parseRelease(data, this.options.current); }
       catch (e) { throw new UpdateError((e as Error).message); }
-      this.send(this.release ? 'available' : 'current');
+      // A cached installer belongs to one exact release asset. Leave detached
+      // files to cleanOldUpdates, since an installer may already be running.
+      if (!next || next.url !== this.release?.url || next.size !== this.release.size || next.digest !== this.release.digest) {
+        this.packagePath = undefined;
+      }
+      this.release = next;
+      if (this.packagePath) this.send(previous === 'opened' ? 'opened' : 'ready');
+      else this.send(next ? 'available' : 'current');
     } catch (e) {
-      this.send(this.release ? 'available' : 'error', { error: message(e, timeout.aborted
-        ? '检查更新超时，请稍后重试' : '未能检查更新，请检查网络或前往 GitHub 查看') });
+      const error = message(e, timeout.aborted
+        ? '检查更新超时，请稍后重试' : '未能检查更新，请检查网络或前往 GitHub 查看');
+      this.send(this.release ? previous : 'error', { error: this.release ? error + '。仍显示上次检查的版本。' : error });
     } finally { this.busy = false; }
   }
 

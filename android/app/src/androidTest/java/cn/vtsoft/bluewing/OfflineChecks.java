@@ -816,6 +816,7 @@ public final class OfflineChecks extends Instrumentation {
         JSONObject data=obj("tag_name",version,"draft",false,"prerelease",false,
             "body","**优化**\n\n- 改进应用分流体验","assets",new JSONArray().put(apk));
         check(AppUpdates.newer("v1.10.0","1.9.9")&&AppUpdates.newer("v1.2.0","1.2.0-rc.1"),"numeric stable version");
+        check(AppUpdates.newer("v1.2.0","1.1.0")&&AppUpdates.newer("v1.2.0","1.1.1"),"skip intermediate stable releases");
         check(AppUpdates.parse(data,"209.99.0")==null&&AppUpdates.parse(data,"209.98.1")==null,"no Android downgrade");
         AppUpdates.Release next=AppUpdates.parse(data,"1.0.0");
         check(next!=null&&next.download().endsWith("/"+version+"/"+file),"direct Android download URL");
@@ -836,6 +837,15 @@ public final class OfflineChecks extends Instrumentation {
             screenshot("update-top");
             tap("查看新版本 "+version);
             ui(()->check(locate(next.notes)!=null&&locate("下载 APK")!=null,"header opens notes, no automatic download"));
+            AppUpdates.Release newer=new AppUpdates.Release("v209.99.0","新版更新说明",46000000);
+            ui(()->{
+                activity.updates.accept(newer);
+                check(locate("BlueWing "+newer.tag)!=null&&locate(newer.notes)!=null&&locate(next.notes)==null,
+                    "open release notes follow the newest offer");
+                check(locate("查看新版本 "+newer.tag)!=null&&new AppUpdates(activity).latest.tag.equals(newer.tag),
+                    "update badge and persisted offer refreshed together");
+                activity.updates.accept(next);
+            });
             tap("关闭");
             if(activity.windowLayout().columns){screenshot("update-badge");tap("设置 · 关于 BlueWing");}
             else{
@@ -844,6 +854,15 @@ public final class OfflineChecks extends Instrumentation {
                 rest(380);screenshot("update-badge");tap("关于 BlueWing");
             }
             ui(()->check(locate("下载更新 · "+version)!=null&&locate(next.notes)==null,"compact release summary"));
+            if(activity.windowLayout().columns)screenshot("update-about");
+            tap("重新检查");
+            awaitButton("重新检查");
+            ui(()->{
+                check(!activity.updates.error.isEmpty()&&locate("下载更新 · "+version)!=null,"offline refresh retains previous offer");
+                activity.updates.accept(newer);
+                check(locate("下载更新 · "+newer.tag)!=null&&locate("下载更新 · "+version)==null,"new APK replaces previous offer");
+                activity.updates.accept(next);
+            });
             tap("更新详情");
             ui(()->check(locate(next.notes)!=null&&locate("下载 APK")!=null,"separate release notes and APK action"));
             tap("关闭");
