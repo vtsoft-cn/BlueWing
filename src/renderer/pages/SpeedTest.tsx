@@ -1,6 +1,7 @@
 import { Segment } from '../components/Segment';
-import React, { useState, useEffect, useRef } from 'react';
-import {Zap,
+import React, { useState } from 'react';
+import {
+  Zap,
   Play,
   Square,
   Activity,
@@ -10,324 +11,85 @@ import {Zap,
   RotateCcw,
   LayoutGrid,
   List,
-  Download,} from 'lucide-react';
-import { ProxyNode } from '../../types';
+  Download,
+} from 'lucide-react';
+import type { ProxyNode } from '../../types';
+import { speedVerdict, supportsTcpPing, type SpeedMode, type NodeSample } from '../../utils/nodeSpeed';
+import { sameNodeConfig } from '../../utils/nodeIdentity';
+import { useNodeMeasurements } from '../hooks/useNodeMeasurements';
 import { detectRegion } from './Nodes';
 
 interface SpeedTestProps {
+  running: boolean;
   nodes: ProxyNode[];
   activeNodeId: string;
   onSelectNode: (id: string) => void;
 }
 
-interface TestRow {
-  node: ProxyNode;
-  tcpPing?: number;
-  httpLatency?: number;
-  httpError?: string; // HTTP 延迟探测失败原因(如 REALITY 握手失败)
-  httpViaFallback?: boolean; // 核心未运行时 HTTP 探测回退为 TCP 兜底时延(不代表代理可用)
-  downloadSpeed?: number; // bits/s
-  uploadSpeed?: number;
-  status: 'idle' | 'testing' | 'success' | 'timeout' | 'error';
+function TestStatus({ result, testing, hasHistory }: { result?: NodeSample; testing: boolean; hasHistory: boolean }) {
+  if (testing) return <span className="text-blue-500 flex items-center gap-1">
+    <Activity size={13} className="animate-pulse" /> 测速中
+  </span>;
+  if (!result) return <span className="text-slate-400">{hasHistory ? '上次记录' : '未测试'}</span>;
+  const { state, text } = speedVerdict(result.mode, result);
+  const Icon = state === 'ok' ? CheckCircle : AlertTriangle;
+  const tone = state === 'ok' ? 'text-emerald-600 dark:text-emerald-400' :
+    state === 'failed' ? 'text-rose-600 dark:text-rose-400' : 'text-amber-600 dark:text-amber-400';
+  return <span className={tone + ' inline-flex items-center gap-1 font-medium'} title={result.httpError || result.downloadSkipped}>
+    <Icon size={13} className="shrink-0" />{text}
+  </span>;
 }
+
+const guidance: Record<SpeedMode, string> = {
+  ping: '只检查 TCP 端口。判断代理能否访问网站，请测 HTTP 延迟。',
+  latency: '通过各节点请求同一测速网址，也适用于 UDP 节点。',
+  download: '通过各节点下载测试数据，每个节点最多约 5 MB。',
+  full: '分别检查端口、HTTP 和下载。UDP 节点自动跳过 TCP 检查。',
+};
 
 export const SpeedTest: React.FC<SpeedTestProps> = ({
   nodes,
+  running,
   activeNodeId,
   onSelectNode,
 }) => {
-  const [testMode, setTestMode] = useState<'ping' | 'latency' | 'download' | 'full'>('ping');
+  const [chosenMode, setTestMode] = useState<SpeedMode>('latency');
   const [viewMode, setViewMode] = useState<'table' | 'cards'>(() => {
     return (localStorage.getItem('bluewing_speedtest_view') as 'table' | 'cards') || 'cards';
   });
-  const [isRunning, setIsRunning] = useState(false);
-  const stopRequestedRef = useRef(false);
+  const [results, setResults] = useState<Map<string, NodeSample>>(new Map());
   const [searchQuery, setSearchQuery] = useState('');
-  // 核心运行态:HTTP/带宽测试依赖核心代理链路,未运行时需在 UI 上明确提示并禁用
-  const [coreState, setCoreState] = useState<string | null>(null);
-  const coreOff = coreState !== null && coreState !== 'running';
+  const coreOff = !running;
+  const { start, stop, progress, testing } = useNodeMeasurements(rows => {
+    setResults(previous => {
+      const next = new Map(previous);
+      for (const row of rows) next.set(row.node.id, row);
+      return next;
+    });
+  });
+  const isRunning = !!progress;
+  const testMode = progress?.mode ?? (coreOff ? 'ping' : chosenMode);
+  const startTest = (targets: ProxyNode[]) => start(targets, testMode);
 
-  useEffect(() => {
-    let mounted = true;
-    window.electronAPI?.core
-      .getState()
-      .then((s) => {
-        if (mounted) setCoreState(s);
-      })
-      .catch(() => {});
-    const unsub = window.electronAPI?.core.onStateChange((s) => setCoreState(s));
-    return () => {
-      mounted = false;
-      unsub?.();
+  const testRows = React.useMemo(() => nodes.map(node => {
+    const last = results.get(node.id);
+    const result = last && last.measuredAt >= (node.lastTested ?? 0) &&
+      (last.node === node || sameNodeConfig(last.node, node)) ? last : undefined;
+    // Never combine an old successful measurement with a new, failed check.
+    const sample = result ?? node;
+    const tcpPing = supportsTcpPing(node) ? sample.ping : undefined;
+    return {
+      node, result, testing: testing.includes(node.id), tcpPing,
+      httpLatency: sample.httpLatency, downloadSpeed: sample.downloadSpeed,
+      hasHistory: [tcpPing, sample.httpLatency, sample.downloadSpeed].some(value => value != null),
     };
-  }, []);
-
-  const [testRows, setTestRows] = useState<TestRow[]>(() =>
-    nodes.map((n) => ({
-      node: n,
-      tcpPing: n.ping && n.ping > 0 ? n.ping : undefined,
-      httpLatency: n.httpLatency && n.httpLatency > 0 ? n.httpLatency : undefined,
-      downloadSpeed: n.downloadSpeed && n.downloadSpeed > 0 ? n.downloadSpeed : undefined,
-      status: 'idle',
-    }))
-  );
-
-  // Sync testRows when nodes list changes (only when not running test)
-  useEffect(() => {
-    if (isRunning) return;
-    setTestRows((prev) =>
-      nodes.map((n) => {
-        const existing = prev.find((r) => r.node.id === n.id);
-        return {
-          node: n,
-          tcpPing: existing?.tcpPing ?? (n.ping && n.ping > 0 ? n.ping : undefined),
-          httpLatency: existing?.httpLatency ?? (n.httpLatency && n.httpLatency > 0 ? n.httpLatency : undefined),
-          httpViaFallback: existing?.httpViaFallback,
-          downloadSpeed: existing?.downloadSpeed ?? (n.downloadSpeed && n.downloadSpeed > 0 ? n.downloadSpeed : undefined),
-          status: existing?.status || 'idle',
-        };
-      })
-    );
-  }, [nodes, isRunning]);
+  }), [nodes, results, testing]);
 
   const handleToggleView = (mode: 'table' | 'cards') => {
     setViewMode(mode);
     try {
       localStorage.setItem('bluewing_speedtest_view', mode);
     } catch {}
-  };
-
-  // Full speed test runner (batch accelerated for ping, sequential isolated for throughput)
-  const handleStartTest = async () => {
-    if (!window.electronAPI || isRunning) return;
-    // HTTP/带宽测试依赖核心代理链路,核心未运行时仅允许 TCP Ping 模式
-    if (testMode !== 'ping' && coreOff) return;
-    setIsRunning(true);
-    stopRequestedRef.current = false;
-
-    // Filtered targets if user is searching, or all rows
-    const targets = (searchQuery.trim() ? filteredRows : testRows).map((r) => r);
-    if (targets.length === 0) {
-      setIsRunning(false);
-      return;
-    }
-
-    const targetIds = new Set(targets.map((r) => r.node.id));
-
-    // Reset status for targets
-    setTestRows((prev) =>
-      prev.map((r) => (targetIds.has(r.node.id) ? { ...r, status: 'testing' } : r))
-    );
-
-    // MODE 1: TCP PING (Parallel batch accelerated)
-    if (testMode === 'ping') {
-      const pingList = targets.map((r) => ({
-        id: r.node.id,
-        host: r.node.server,
-        port: r.node.port,
-      }));
-
-      const batchSize = 10;
-      for (let i = 0; i < pingList.length; i += batchSize) {
-        if (stopRequestedRef.current) break;
-        const chunk = pingList.slice(i, i + batchSize);
-        const resultsMap = await window.electronAPI.nodes.batchPing(chunk);
-
-        setTestRows((prev) =>
-          prev.map((r) => {
-            const res = resultsMap.get(r.node.id);
-            if (res) {
-              const ping = res.time;
-              return {
-                ...r,
-                tcpPing: ping,
-                status: ping > 0 ? 'success' : 'timeout',
-              };
-            }
-            return r;
-          })
-        );
-      }
-    } else {
-      // MODE 2, 3, 4: Latency / Download / Full progressive test
-      for (let i = 0; i < targets.length; i++) {
-        if (stopRequestedRef.current) break;
-
-        const row = targets[i];
-        const item = row.node;
-
-        setTestRows((prev) =>
-          prev.map((r) => (r.node.id === item.id ? { ...r, status: 'testing' } : r))
-        );
-
-        let tcpPing = row.tcpPing;
-        let httpLatency = row.httpLatency;
-        let httpError = row.httpError;
-        let httpViaFallback = false;
-        let downloadSpeed = row.downloadSpeed;
-
-        try {
-          // 1. TCP Ping first
-          const pingRes = await window.electronAPI.nodes.ping(item.server, item.port);
-          tcpPing = pingRes.time;
-          const isPingReachable = typeof tcpPing === 'number' && tcpPing > 0;
-
-          // 2. HTTP Latency test
-          if (testMode === 'latency' || testMode === 'full') {
-            if (isPingReachable) {
-              const res = await window.electronAPI.speedTest.testLatency(undefined, item.id);
-              httpLatency = res.latency > 0 ? res.latency : undefined;
-              httpError = res.reason;
-              httpViaFallback = res.via === 'tcp-fallback';
-            } else {
-              httpLatency = undefined;
-            }
-          }
-
-          // 3. Download Throughput test (pass item.id to switch isolated speedtest-selector)
-          if (testMode === 'download' || testMode === 'full') {
-            if (isPingReachable) {
-              const speed = await window.electronAPI.speedTest.testDownload(undefined, item.id);
-              downloadSpeed = speed > 0 ? speed : undefined;
-            } else {
-              downloadSpeed = undefined;
-            }
-          }
-
-          // Compute accurate status
-          // TCP 兜底时延不代表代理可用,不能作为 HTTP/综合模式的成功依据
-          const httpOk = Boolean(httpLatency && httpLatency > 0) && !httpViaFallback;
-          let isSuccess = false;
-          if (testMode === 'download') {
-            isSuccess = Boolean(downloadSpeed && downloadSpeed > 0);
-          } else if (testMode === 'latency') {
-            isSuccess = httpOk;
-          } else {
-            isSuccess = Boolean(isPingReachable) || httpOk;
-          }
-
-          const finalStatus = isSuccess ? 'success' : 'timeout';
-
-          // Update state reactively
-          setTestRows((prev) =>
-            prev.map((r) =>
-              r.node.id === item.id
-                ? {
-                    ...r,
-                    tcpPing,
-                    httpLatency,
-                    httpError,
-                    httpViaFallback,
-                    downloadSpeed,
-                    status: finalStatus,
-                  }
-                : r
-            )
-          );
-        } catch {
-          setTestRows((prev) =>
-            prev.map((r) => (r.node.id === item.id ? { ...r, status: 'error' } : r))
-          );
-        }
-      }
-    }
-
-    // Persist all results back to database
-    setTestRows((latestRows) => {
-      window.electronAPI?.nodes.bulkUpdate(
-        latestRows.map((r) => {
-          const cur = nodes.find((n) => n.id === r.node.id);
-          return {
-            id: r.node.id,
-            patch: {
-              // 未测出的项保留原值(与原全量回传语义一致)
-              ping: r.tcpPing !== undefined ? r.tcpPing : cur?.ping,
-              // TCP 兜底值不是真实 HTTP 时延,不落库以免节点页展示伪 HTTP 徽章
-              httpLatency: r.httpViaFallback ? cur?.httpLatency : (r.httpLatency !== undefined ? r.httpLatency : cur?.httpLatency),
-              downloadSpeed: r.downloadSpeed !== undefined ? r.downloadSpeed : cur?.downloadSpeed,
-              lastTested: Date.now(),
-            },
-          };
-        })
-      );
-      return latestRows;
-    });
-
-    setIsRunning(false);
-  };
-
-  // Alias for compatibility
-  const handleStartAllSpeedTest = handleStartTest;
-
-  const handleStopTest = () => {
-    stopRequestedRef.current = true;
-    setIsRunning(false);
-    window.electronAPI?.speedTest.cancel();
-  };
-
-  // Test single row
-  const handleTestSingleRow = async (targetNode: ProxyNode) => {
-    if (!window.electronAPI || isRunning) return;
-    if (testMode !== 'ping' && coreOff) return;
-    setTestRows((prev) =>
-      prev.map((r) => (r.node.id === targetNode.id ? { ...r, status: 'testing' } : r))
-    );
-
-    try {
-      const pingRes = await window.electronAPI.nodes.ping(targetNode.server, targetNode.port);
-      const isReachable = pingRes.time > 0;
-      let lat: number | undefined;
-      let httpErr: string | undefined;
-      let latFallback = false;
-      let dl: number | undefined;
-
-      if (isReachable) {
-        if (testMode === 'latency' || testMode === 'full') {
-          const res = await window.electronAPI.speedTest.testLatency(undefined, targetNode.id);
-          lat = res.latency > 0 ? res.latency : undefined;
-          httpErr = res.reason;
-          latFallback = res.via === 'tcp-fallback';
-        }
-        if (testMode === 'download' || testMode === 'full') {
-          const s = await window.electronAPI.speedTest.testDownload(undefined, targetNode.id);
-          dl = s > 0 ? s : undefined;
-        }
-      }
-
-      const httpOk = Boolean(lat && lat > 0) && !latFallback;
-      const isSuccess = Boolean(isReachable || httpOk || (dl && dl > 0));
-
-      setTestRows((prev) => {
-        const updated = prev.map((r) =>
-            r.node.id === targetNode.id
-              ? {
-                  ...r,
-                  tcpPing: pingRes.time,
-                  httpLatency: lat,
-                  httpError: httpErr,
-                  httpViaFallback: latFallback,
-                  downloadSpeed: dl,
-                  status: isSuccess ? ('success' as const) : ('timeout' as const),
-                }
-              : r
-        );
-
-        const cur = nodes.find((n) => n.id === targetNode.id);
-        window.electronAPI?.nodes.update(targetNode.id, {
-          ping: pingRes.time,
-          // TCP 兜底值不是真实 HTTP 时延,不落库以免节点页展示伪 HTTP 徽章
-          httpLatency: latFallback ? cur?.httpLatency : (lat !== undefined ? lat : cur?.httpLatency),
-          downloadSpeed: dl !== undefined ? dl : cur?.downloadSpeed,
-          lastTested: Date.now(),
-        });
-
-        return updated;
-      });
-    } catch {
-      setTestRows((prev) =>
-        prev.map((r) => (r.node.id === targetNode.id ? { ...r, status: 'error' } : r))
-      );
-    }
   };
 
   const formatSpeed = (bps?: number): string => {
@@ -355,11 +117,12 @@ export const SpeedTest: React.FC<SpeedTestProps> = ({
     return `${kbytePerSec.toFixed(0)} KB/s`;
   };
 
+  const query = searchQuery.trim().toLowerCase();
   const filteredRows = testRows.filter(
     (r) =>
-      r.node.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      r.node.server.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      r.node.type.toLowerCase().includes(searchQuery.toLowerCase())
+      r.node.name.toLowerCase().includes(query) ||
+      r.node.server.toLowerCase().includes(query) ||
+      r.node.type.toLowerCase().includes(query)
   );
 
   return (
@@ -373,23 +136,23 @@ export const SpeedTest: React.FC<SpeedTestProps> = ({
               <span>节点测速</span>
             </h3>
             <p className="text-xs text-slate-400 mt-0.5">
-              对比连接延迟和下载速度，选择合适的出口。
+              {guidance[testMode]}
             </p>
           </div>
 
           <div className="flex items-center space-x-3">
             {isRunning ? (
               <button
-                onClick={handleStopTest}
+                onClick={stop}
                 className="px-5 py-2.5 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-semibold flex items-center space-x-2 shadow-sm shadow-red-500/25 transition-colors"
               >
                 <Square className="w-4 h-4 fill-current" />
-                <span>停止测速</span>
+                <span>停止测速{progress.total > 1 && ` · ${progress.done}/${progress.total}`}</span>
               </button>
             ) : (
               <button
-                onClick={handleStartAllSpeedTest}
-                disabled={coreOff && testMode !== 'ping'}
+                onClick={() => startTest(filteredRows.map(row => row.node))}
+                disabled={!filteredRows.length || (coreOff && testMode !== 'ping')}
                 title={coreOff && testMode !== 'ping' ? '代理核心未运行,当前测试类型不可用' : undefined}
                 className={`px-6 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 dark:bg-blue-500 dark:hover:bg-blue-400 text-white text-xs font-semibold flex items-center space-x-2 shadow-sm shadow-blue-500/25 transition-colors ${
                   coreOff && testMode !== 'ping' ? 'opacity-50 cursor-not-allowed' : ''
@@ -413,7 +176,7 @@ export const SpeedTest: React.FC<SpeedTestProps> = ({
           <div className="flex items-start space-x-2 p-3 rounded-xl bg-amber-500/10 border border-amber-500/25 text-[11px] text-amber-600 dark:text-amber-400 leading-relaxed">
             <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
             <span>
-              当前可测 TCP 延迟。连接代理后可以测 HTTP 延迟和下载速度。
+              连接代理后可测 HTTP 和下载，支持 UDP 节点。
             </span>
           </div>
         )}
@@ -453,7 +216,7 @@ export const SpeedTest: React.FC<SpeedTestProps> = ({
             const isSelected = row.node.id === activeNodeId;
             const region = detectRegion(row.node.name, row.node.server);
             const hasPing = row.tcpPing !== undefined && row.tcpPing > 0;
-            const isTimeout = row.tcpPing === -1 || row.status === 'timeout';
+            const isTimeout = row.tcpPing === -1;
 
             return (
               <div
@@ -480,8 +243,8 @@ export const SpeedTest: React.FC<SpeedTestProps> = ({
                     </div>
 
                     {isSelected && (
-                      <span className="text-[10px] px-1.5 py-0.5 rounded-md bg-blue-500/10 text-blue-600 font-semibold shrink-0">
-                        活动
+                      <span className="text-[10px] px-1.5 py-0.5 rounded-md bg-blue-500/10 text-blue-600 dark:text-blue-400 font-semibold shrink-0">
+                        当前
                       </span>
                     )}
                   </div>
@@ -492,8 +255,7 @@ export const SpeedTest: React.FC<SpeedTestProps> = ({
 
                   {/* Metrics Pills */}
                   <div className="flex flex-wrap items-center gap-1.5 mt-3">
-                    {/* TCP Ping Pill */}
-                    <span
+                    {supportsTcpPing(row.node) && (row.tcpPing != null || !row.result) && <span
                       className={`text-[10px] font-medium px-2 py-0.5 rounded-full flex items-center space-x-1 ${
                         hasPing
                           ? row.tcpPing! < 100
@@ -507,33 +269,16 @@ export const SpeedTest: React.FC<SpeedTestProps> = ({
                       }`}
                     >
                       <Zap className="w-2.5 h-2.5" />
-                      <span>{hasPing ? `${row.tcpPing} ms` : isTimeout ? '超时' : '未测'}</span>
-                    </span>
+                      <span>TCP {hasPing ? `${row.tcpPing} ms` : isTimeout ? '未连通' : '未测'}</span>
+                    </span>}
 
-                    {/* HTTP Latency Pill */}
-                    {row.httpLatency !== undefined && row.httpLatency > 0 && (
-                      <span
-                        title={row.httpViaFallback ? '核心未运行,此为 TCP 兜底时延,不代表代理可用' : 'HTTP 真实响应时延'}
-                        className={`text-[10px] font-medium px-2 py-0.5 rounded-full border flex items-center space-x-1 ${
-                          row.httpViaFallback
-                            ? 'bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/25'
-                            : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'
-                        }`}
-                      >
-                        <span className="text-[9px] opacity-70">{row.httpViaFallback ? 'TCP兜底' : 'HTTP'}</span>
-                        <span>{row.httpLatency} ms</span>
+                    {row.httpLatency != null && row.httpLatency > 0 && (
+                      <span className="text-[10px] font-medium px-2 py-0.5 rounded-full border bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700">
+                        HTTP {row.httpLatency} ms
                       </span>
                     )}
-
-                    {/* HTTP 探测失败 Pill:TCP 可达但代理通道故障(悬停看原因) */}
-                    {row.httpError && (
-                      <span
-                        title={row.httpError}
-                        className="text-[10px] font-medium px-2 py-0.5 rounded-full bg-rose-500/10 text-rose-600 dark:text-rose-400 border border-rose-500/25"
-                      >
-                        HTTP 握手失败
-                      </span>
-                    )}
+                    {(row.result?.httpError || row.result?.downloadSkipped) && <span title={row.result.httpError || row.result.downloadSkipped}
+                      className="max-w-full truncate text-[11px] text-amber-600 dark:text-amber-400">{row.result.httpError || row.result.downloadSkipped}</span>}
 
                     {/* Download Bandwidth Pill */}
                     {row.downloadSpeed !== undefined && row.downloadSpeed > 0 && (
@@ -548,44 +293,13 @@ export const SpeedTest: React.FC<SpeedTestProps> = ({
                 {/* Bottom Row: Status and Actions */}
                 <div className="flex items-center justify-between gap-2 pt-3 mt-3 border-t border-slate-100 dark:border-slate-800/60 text-xs">
                   <div className="min-w-0">
-                    {row.status === 'testing' ? (
-                      <span className="text-amber-500 font-medium animate-pulse flex items-center space-x-1 text-[11px]">
-                        <Activity className="w-3 h-3 animate-spin" />
-                        <span>测速中...</span>
-                      </span>
-                    ) : row.status === 'success' ? (
-                      row.httpViaFallback && !row.downloadSpeed ? (
-                        <span
-                          className="text-amber-500 font-medium text-[11px]"
-                          title="TCP 直连可达,但核心代理链路未测得有效结果"
-                        >
-                          可达 · 代理未测
-                        </span>
-                      ) : (
-                        <span className="text-emerald-500 font-medium flex items-center space-x-1 text-[11px]">
-                          <CheckCircle className="w-3.5 h-3.5" />
-                          <span>
-                            畅通 ({row.httpLatency ? `${row.httpLatency}ms` : `${row.tcpPing}ms`})
-                          </span>
-                        </span>
-                      )
-                    ) : row.status === 'timeout' ? (
-                      <span className="text-rose-500 text-[11px] font-medium" title={row.httpError}>
-                        {row.httpError
-                          ? '代理握手失败'
-                          : row.tcpPing && row.tcpPing > 0
-                          ? '代理链路不可用'
-                          : '超时不可达'}
-                      </span>
-                    ) : (
-                      <span className="text-slate-400 text-[11px]">就绪</span>
-                    )}
+                    <TestStatus {...row} />
                   </div>
 
                   <div className="flex items-center space-x-1.5 shrink-0">
                     <button
-                      onClick={() => handleTestSingleRow(row.node)}
-                      disabled={isRunning || row.status === 'testing' || (coreOff && testMode !== 'ping')}
+                      onClick={() => startTest([row.node])}
+                      disabled={isRunning || (coreOff && testMode !== 'ping')}
                       className="p-1 rounded-lg text-slate-400 hover:text-blue-600 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors disabled:opacity-40"
                       title={coreOff && testMode !== 'ping' ? '代理核心未运行,当前测试类型不可用' : '单独测试此节点'}
                     >
@@ -615,7 +329,7 @@ export const SpeedTest: React.FC<SpeedTestProps> = ({
                 <tr>
                   <th className="py-3 px-4">节点名称</th>
                   <th className="py-3 px-4">协议 / 服务器</th>
-                  <th className="py-3 px-4">TCP Ping</th>
+                  <th className="py-3 px-4">TCP 延迟</th>
                   <th className="py-3 px-4">HTTP 延迟</th>
                   <th className="py-3 px-4">下行速度</th>
                   <th className="py-3 px-4">测试状态</th>
@@ -637,7 +351,7 @@ export const SpeedTest: React.FC<SpeedTestProps> = ({
                         <span>{region.flag}</span>
                         <span>{row.node.name}</span>
                         {isSelected && (
-                          <span className="text-[10px] px-1.5 py-0.2 rounded bg-blue-500/10 text-blue-600 font-semibold">
+                          <span className="text-[10px] px-1.5 py-0.2 rounded bg-blue-500/10 text-blue-600 dark:text-blue-400 font-semibold">
                             当前
                           </span>
                         )}
@@ -662,67 +376,27 @@ export const SpeedTest: React.FC<SpeedTestProps> = ({
                             {row.tcpPing} ms
                           </span>
                         ) : row.tcpPing === -1 ? (
-                          <span className="text-rose-400">超时</span>
+                          <span className="text-rose-400">未连通</span>
                         ) : (
-                          <span className="text-slate-400">-</span>
+                          <span className="text-slate-400">{supportsTcpPing(row.node) ? '—' : '不适用'}</span>
                         )}
                       </td>
-                  <td className="py-3 px-4 font-mono">
-                    {row.httpLatency ? (
-                      row.httpViaFallback ? (
-                        <span className="text-amber-500" title="核心未运行,此为 TCP 兜底时延,不代表代理可用">
-                          兜底 {row.httpLatency} ms
-                        </span>
-                      ) : (
-                        `${row.httpLatency} ms`
-                      )
-                    ) : row.httpError ? (
-                      <span className="text-rose-500" title={row.httpError}>
-                        握手失败
-                      </span>
-                    ) : (
-                      '-'
-                    )}
-                  </td>
-                      <td className="py-3 px-4 font-semibold text-blue-600 dark:text-blue-400 font-mono">
-                        {formatSpeed(row.downloadSpeed)}
+                      <td className="py-3 px-4 font-mono" title={row.result?.httpError}>
+                        {row.httpLatency != null && row.httpLatency > 0 ? row.httpLatency + ' ms' :
+                          row.httpLatency === -1 ? <span className="text-rose-500">未成功</span> : '—'}
+                      </td>
+                      <td className="py-3 px-4 font-mono" title={row.result?.downloadSkipped}>
+                        {row.downloadSpeed == null ? '—' : row.downloadSpeed <= 0 ? <span className="text-rose-500">未成功</span> :
+                          <span className="font-semibold text-blue-600 dark:text-blue-400">{formatSpeed(row.downloadSpeed)}</span>}
                       </td>
                       <td className="py-3 px-4">
-                        {row.status === 'testing' ? (
-                          <span className="text-amber-500 animate-pulse flex items-center space-x-1">
-                            <Activity className="w-3 h-3 animate-spin" />
-                            <span>测试中</span>
-                          </span>
-                        ) : row.status === 'success' ? (
-                          row.httpViaFallback && !row.downloadSpeed ? (
-                            <span className="text-amber-500 font-medium" title="TCP 直连可达,但核心代理链路未测得有效结果">
-                              可达 · 代理未测
-                            </span>
-                          ) : (
-                            <span className="text-emerald-500 flex items-center space-x-1 font-medium">
-                              <CheckCircle className="w-3.5 h-3.5" />
-                              <span>
-                                畅通 ({row.httpLatency ? `${row.httpLatency}ms` : `${row.tcpPing}ms`})
-                              </span>
-                            </span>
-                          )
-                        ) : row.status === 'timeout' ? (
-                          <span className="text-rose-500 font-medium" title={row.httpError}>
-                            {row.httpError
-                              ? '代理握手失败'
-                              : row.tcpPing && row.tcpPing > 0
-                              ? '代理链路不可用'
-                              : '超时不可达'}
-                          </span>
-                        ) : (
-                          <span className="text-slate-400">未测试</span>
-                        )}
+                        <TestStatus {...row} />
                       </td>
                       <td className="py-3 px-4 text-right">
                         <div className="flex items-center justify-end space-x-2">
                           <button
-                            onClick={() => handleTestSingleRow(row.node)}
-                            disabled={isRunning || row.status === 'testing' || (coreOff && testMode !== 'ping')}
+                            onClick={() => startTest([row.node])}
+                            disabled={isRunning || (coreOff && testMode !== 'ping')}
                             className="p-1 rounded-lg text-slate-400 hover:text-blue-600 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors disabled:opacity-40"
                             title={coreOff && testMode !== 'ping' ? '代理核心未运行,当前测试类型不可用' : '单独测速'}
                           >

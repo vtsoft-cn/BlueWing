@@ -171,7 +171,7 @@ export function Console({ data, busy, run, sync, signOut, error, showLogs, theme
             {data.undoId && (page==='routing'||page==='settings') && <aside className="bw-policy-undo">
               <span>{data.startedAt&&!data.vpnOnly?'公网分流已应用':'公网分流已保存 · 下次启动生效'}</span>
               <button className="bw-link" disabled={busy} onClick={()=>act({op:'undo',id:data.undoId!})}>撤销上次分流更改</button></aside>}
-            {home && <Dashboard {...common} navigate={navigate} info={info} showCompany={showCompany} prompt={prompt}
+            {home && <Dashboard {...common} website={test} more={()=>{navigate('routing');setTesting('website');}} navigate={navigate} info={info} showCompany={showCompany} prompt={prompt}
               operation={operation} theme={theme} inspect={()=>{navigate('routing');setTesting('diagnosis');}}/>}
             {page === 'nodes' && <><Nodes {...common} refreshed={()=>void sync()}/>
               {data.nodes.length>0 && <QualityPanel test={compare} nodes={data.nodes} selected={data.selected} server
@@ -196,7 +196,7 @@ export function Console({ data, busy, run, sync, signOut, error, showLogs, theme
                 <p>在服务器终端中运行以下命令，让支持代理环境变量的程序使用此代理。</p>
                 <code>export https_proxy=http://127.0.0.1:{data.prefs.port} http_proxy=http://127.0.0.1:{data.prefs.port}</code>
                 <p>忘记管理密码时，请在安装目录执行 <code>./bluewing-web reset-password</code>。重置后所有页面需重新登录。</p>
-                <a className="bw-link" href="https://github.com/vtsoft-cn/BlueWing/tree/preview/linux-android-tablet" target="_blank" rel="noreferrer">
+                <a className="bw-link" href="https://github.com/vtsoft-cn/BlueWing" target="_blank" rel="noreferrer">
                   项目主页<ChevronRight size={14}/></a>
               </section>
             </div>}

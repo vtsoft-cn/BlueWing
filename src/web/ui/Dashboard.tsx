@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react';
 import { ChevronRight, Copy, GitFork, RotateCw, Settings, Terminal } from 'lucide-react';
+import { QuickWebsiteTest } from '../../renderer/overview/QuickWebsiteTest';
+import type { useWebsiteTest } from '../../renderer/overview/useWebsiteTest';
 import { Gateway, formatUptime } from '../../renderer/overview/Gateway';
 import { TrafficChart, useTraffic } from './Traffic';
 import { ModePicker, Nodes, modes, type Open } from './Panels';
@@ -28,7 +30,8 @@ const shortcuts = [
   ['settings', Settings, '服务设置', '管理端口、DNS 与启动'],
 ] as const;
 
-export function Dashboard({data, act, operation, busy, open, navigate, info, theme, prompt, showCompany, inspect}: {
+export function Dashboard({data, act, operation, busy, open, navigate, info, theme, prompt, showCompany, inspect, website, more}: {
+  website: ReturnType<typeof useWebsiteTest>; more: () => void;
   data: Snapshot; act: (cmd: Command) => void; operation?: Command['op']; busy: boolean; open: Open;
   inspect:()=>void; navigate: Navigate; info: (text:string) => void; theme: Theme;
   prompt:Prompt; showCompany:(id?:string)=>void;
@@ -53,6 +56,7 @@ export function Dashboard({data, act, operation, busy, open, navigate, info, the
         direct={direct} status={status} action={empty ? '导入节点' : running ? '停止代理' : '启动代理'}
         name={direct ? '本机直连' : active?.name || '添加节点'}
         protocol={direct ? 'DIRECT' : active?.type.toUpperCase() ?? '导入节点分享链接'}
+        probe={<QuickWebsiteTest test={website} node={active?.name} more={more} server/>}
         elapsed={running && data.startedAt ? <Elapsed duration={data.serverTime - data.startedAt}/> : null}
         down={latest?.downloadSpeed} up={latest?.uploadSpeed}
         choose={() => open({type:empty ? 'import' : 'outlet'})}

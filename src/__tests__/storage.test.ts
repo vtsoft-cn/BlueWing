@@ -331,6 +331,23 @@ describe('Database Targeted Node Operations', () => {
     assert.equal(db.bulkUpdateNodeFields([]), 0, 'Empty patch list is a no-op');
   });
 
+  test('measurements cannot overwrite an edited endpoint but survive a rename or favorite change', () => {
+    const db = Database.getInstance(TEST_DB_DIR);
+    const original = mkNode('n1'), renamed = mkNode('n2');
+    db.saveNodes([{ ...original, username: 'new', password: 'fixture', ping: 99 }, { ...renamed, name: 'Renamed', starred: true }]);
+    assert.equal(db.updateNodeFields(original.id, { ping: 7 }, original), false);
+    assert.equal(db.bulkUpdateNodeFields([
+      { id: original.id, expected: original, patch: { ping: 11 } },
+      { id: renamed.id, expected: renamed, patch: { ping: 31 } },
+    ]), 1);
+    const [first, second] = db.getNodes();
+    assert.equal(first.ping, 99);
+    assert.equal(second.ping, 31);
+    assert.equal(second.starred, true);
+    assert.equal(second.name, 'Renamed');
+    assert.ok(!('expected' in second));
+  });
+
   test('addNode sets active when list was empty; updateNode replaces by id', () => {
     const db = Database.getInstance(TEST_DB_DIR);
     db.addNode(mkNode('first'));

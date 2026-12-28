@@ -9,6 +9,7 @@ import { requestRemoval, type RemovalPage } from '../components/nodeRemoval';
 import {Plus,
   Search,
   Zap,
+  Square,
   Star,
   Edit2,
   Trash2,
@@ -25,6 +26,8 @@ import { ProxyNode, Subscription } from '../../types';
 import { NodeEditorModal } from './NodeEditorModal';
 import { SingleNodeSpeedModal } from './SingleNodeSpeedModal';
 import { ProtocolStatus, useRouteHealth } from './ProtocolRouting';
+import { useNodeMeasurements } from '../hooks/useNodeMeasurements';
+import { latencySource, quickLatency, supportsTcpPing } from '../../utils/nodeSpeed';
 import { canPairUdp } from '../../utils/routingPools';
 import { vlessShareLink } from '../../utils/vlessShareLink';
 
@@ -123,8 +126,7 @@ export const Nodes: React.FC<NodesProps> = ({
   const [isAdding, setIsAdding] = useState(false);
   const [showImportModal, setShowImportModal] = useState(false);
   const requestClose = () => setShowImportModal(false);
-  const [isPinging, setIsPinging] = useState(false);
-  const [pingingNodeIds, setPingingNodeIds] = useState<Set<string>>(new Set());
+  const { progress, testing, start, stop } = useNodeMeasurements();
   const [copiedNodeId, setCopiedNodeId] = useState<string | null>(null);
   const [speedTestingNode, setSpeedTestingNode] = useState<ProxyNode | null>(null);
 
@@ -194,15 +196,10 @@ export const Nodes: React.FC<NodesProps> = ({
   const filteredNodes = sortBy === 'default'
     ? baseFiltered
     : [...baseFiltered].sort((a, b) => {
-        if (sortBy === 'ping-asc') {
-          const pingA = a.ping && a.ping > 0 ? a.ping : 999999;
-          const pingB = b.ping && b.ping > 0 ? b.ping : 999999;
-          return pingA - pingB;
-        }
-        if (sortBy === 'ping-desc') {
-          const pingA = a.ping && a.ping > 0 ? a.ping : -1;
-          const pingB = b.ping && b.ping > 0 ? b.ping : -1;
-          return pingB - pingA;
+        if (sortBy === 'ping-asc' || sortBy === 'ping-desc') {
+          const pingA = quickLatency(a, running) ?? -1, pingB = quickLatency(b, running) ?? -1;
+          if (pingA <= 0 || pingB <= 0) return Number(pingA <= 0) - Number(pingB <= 0);
+          return sortBy === 'ping-asc' ? pingA - pingB : pingB - pingA;
         }
         if (sortBy === 'name-asc') {
           return a.name.localeCompare(b.name, 'zh-Hans-CN');
@@ -223,43 +220,22 @@ export const Nodes: React.FC<NodesProps> = ({
         return 0;
       });
 
-  // Ping actions
-  const handlePingNode = async (node: ProxyNode, e: React.MouseEvent) => {
-    e.stopPropagation();
-    if (!window.electronAPI) return;
-    setPingingNodeIds((prev) => new Set(prev).add(node.id));
-    try {
-      const res = await window.electronAPI.nodes.ping(node.server, node.port);
-      window.electronAPI.nodes.update(node.id, { ping: res.time, lastTested: Date.now() });
-    } catch {
-      window.electronAPI.nodes.update(node.id, { ping: -1, lastTested: Date.now() });
-    } finally {
-      setPingingNodeIds((prev) => {
-        const next = new Set(prev);
-        next.delete(node.id);
-        return next;
-      });
+  const measure = (list: ProxyNode[]) => {
+    if (!running && !list.some(supportsTcpPing)) {
+      toast.info('这些节点使用 UDP，请连接代理后测 HTTP 延迟');
+      return;
     }
+    return start(list, running ? 'latency' : 'ping');
   };
 
-  const handleBatchPing = async () => {
-    if (!window.electronAPI || isPinging) return;
-    setIsPinging(true);
-    const list = filteredNodes.map((n) => ({ id: n.id, host: n.server, port: n.port }));
-    const resultsMap = await window.electronAPI.nodes.batchPing(list);
-    window.electronAPI.nodes.bulkUpdate(
-      list
-        .filter((n) => resultsMap.has(n.id))
-        .map((n) => ({ id: n.id, patch: { ping: resultsMap.get(n.id)!.time } }))
-    );
-    setIsPinging(false);
-  };
-
-  const handleClearPings = (e: React.MouseEvent) => {
-    e.stopPropagation();
-    window.electronAPI?.nodes.bulkUpdate(
-      nodes.map((n) => ({ id: n.id, patch: { ping: undefined } }))
-    );
+  const handleClearPings = async () => {
+    try {
+      await window.electronAPI?.nodes.bulkUpdate(filteredNodes.map(n => ({
+        id: n.id, expected: n, patch: { ping: undefined, httpLatency: undefined },
+      })));
+    } catch {
+      toast.error('未能清空延迟记录');
+    }
   };
 
   const handleToggleStar = (nodeId: string, e: React.MouseEvent) => {
@@ -355,22 +331,21 @@ export const Nodes: React.FC<NodesProps> = ({
             options={Object.entries(sortLabels).map(([value,label])=>({value,label}))}
             onChange={v=>setSortBy(v as typeof sortBy)}/>
           <button
-            onClick={handleBatchPing}
-            disabled={isPinging}
-            className={`px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-medium flex items-center space-x-1.5 hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors ${
-              isPinging ? 'opacity-60 cursor-not-allowed' : ''
-            }`}
-            title="对当前显示节点进行全量 TCP Ping 延迟测速"
+            onClick={() => progress ? stop() : measure(filteredNodes)}
+            disabled={!progress && !filteredNodes.length}
+            className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-medium flex items-center space-x-1.5 hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors disabled:opacity-60"
+            title={progress ? '保留已完成的结果' : running ? '通过当前列表的各节点测 HTTP 延迟' : '仅检查当前列表的 TCP 端口，连接代理后可测 HTTP'}
           >
-            <Zap className={`w-3.5 h-3.5 text-amber-500 ${isPinging ? 'animate-pulse' : ''}`} />
-            <span>{isPinging ? '测速中...' : '全部测速'}</span>
+            {progress ? <Square size={14} className="text-rose-500"/> : <Zap size={14} className="text-amber-500"/>}
+            <span>{progress ? `停止测速 · ${progress.done}/${progress.total}` : running ? '批量测 HTTP' : '批量测 TCP'}</span>
           </button>
 
           {/* Reset Ping Button */}
           <button
             onClick={handleClearPings}
+            disabled={!!progress || !filteredNodes.length}
             className="p-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors"
-            title="清空延迟结果"
+            title="清空当前列表的延迟记录"
           >
             <RotateCcw className="w-3.5 h-3.5" />
           </button>
@@ -466,8 +441,10 @@ export const Nodes: React.FC<NodesProps> = ({
         <div ref={cards} className="relative grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
           {filteredNodes.map((node) => {
             const isSelected = !directSelected && node.id === activeNodeId;
-            const hasPing = node.ping !== undefined && node.ping > 0;
-            const isTimeout = node.ping === -1;
+            const latency = quickLatency(node, running);
+            const hasPing = latency != null && latency > 0;
+            const isTimeout = latency === -1;
+            const protocol = latencySource(node, running);
             const region = detectRegion(node.name, node.server);
 
             const paired = node.protocolFallbackId && nodes.some(n => n.id === node.protocolFallbackId && canPairUdp(node, n));
@@ -522,24 +499,24 @@ export const Nodes: React.FC<NodesProps> = ({
                   <div className="flex flex-wrap items-center gap-1.5">
                     {/* Ping button / badge */}
                     <button
-                      onClick={(e) => handlePingNode(node, e)}
-                      disabled={pingingNodeIds.has(node.id)}
+                      onClick={e => { e.stopPropagation(); void measure([node]); }}
+                      disabled={!!progress}
                       className={`text-[10px] font-medium px-2 py-0.5 rounded-full flex items-center space-x-1 transition-colors shrink-0 whitespace-nowrap ${
-                        pingingNodeIds.has(node.id)
+                        testing.includes(node.id)
                           ? 'bg-blue-500/15 text-blue-600 dark:text-blue-400 border border-blue-500/30'
                           : hasPing
-                          ? node.ping! < 100
+                          ? latency! < 100
                             ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30 font-semibold'
-                            : node.ping! <= 250
+                            : latency! <= 250
                             ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400 border border-amber-500/30 font-medium'
                             : 'bg-rose-500/20 text-rose-600 dark:text-rose-400 border border-rose-500/40 font-semibold'
                           : isTimeout
                           ? 'bg-rose-500/15 text-rose-600 dark:text-rose-400 border border-rose-500/40 font-semibold'
                           : 'bg-slate-100 dark:bg-slate-800 text-slate-400 hover:bg-slate-200 dark:hover:bg-slate-700'
                       }`}
-                      title={isTimeout ? '当前网络无法与该节点建立 TCP 连接(可能被所在网络拦截或节点已下线),点击重测' : '点击快速测试 TCP Ping 延迟'}
+                      title={running ? '通过节点测试 HTTP 延迟' : protocol === 'TCP' ? '只检查 TCP 端口，点击重测' : '连接代理后测 HTTP 延迟'}
                     >
-                      {pingingNodeIds.has(node.id) ? (
+                      {testing.includes(node.id) ? (
                         <>
                           <RotateCcw className="w-2.5 h-2.5 animate-spin" />
                           <span>测速中</span>
@@ -547,7 +524,7 @@ export const Nodes: React.FC<NodesProps> = ({
                       ) : (
                         <>
                           <Zap className="w-2.5 h-2.5" />
-                          <span>{hasPing ? `${node.ping} ms` : isTimeout ? '网络不可达' : '测速'}</span>
+                          <span>{protocol} {hasPing ? latency + ' ms' : isTimeout ? '未成功' : '测速'}</span>
                         </>
                       )}
                     </button>
@@ -568,7 +545,7 @@ export const Nodes: React.FC<NodesProps> = ({
                     )}
 
                     {/* HTTP Latency Badge (if tested) */}
-                    {node.httpLatency !== undefined && node.httpLatency > 0 && (
+                    {supportsTcpPing(node) && node.httpLatency !== undefined && node.httpLatency > 0 && (
                       <span
                         className="text-[10px] font-medium px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 flex items-center space-x-1 shrink-0 whitespace-nowrap"
                         title="HTTP 真实响应时延"
@@ -713,18 +690,11 @@ export const Nodes: React.FC<NodesProps> = ({
       {/* Single Node Speed Modal */}
       {speedTestingNode && (
         <SingleNodeSpeedModal
+          coreRunning={running}
           node={speedTestingNode}
           isActive={!directSelected && speedTestingNode.id === activeNodeId}
           onSelectNode={onSelectNode}
-          onSaveNodePing={(nodeId, ping, httpLatency, downloadSpeed) => {
-            const current = nodes.find((n) => n.id === nodeId);
-            window.electronAPI?.nodes.update(nodeId, {
-              ping,
-              httpLatency: httpLatency !== undefined ? httpLatency : current?.httpLatency,
-              downloadSpeed: downloadSpeed !== undefined ? downloadSpeed : current?.downloadSpeed,
-              lastTested: Date.now(),
-            });
-          }}
+          onSaveNodePing={(nodeId, patch) => window.electronAPI.nodes.update(nodeId, patch, speedTestingNode)}
           onClose={() => setSpeedTestingNode(null)}
         />
       )}

@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef, useLayoutEffect, useMemo } from 'react';
+import { quickLatency } from '../utils/nodeSpeed';
 import { listenForChoiceDrags } from './hooks/choiceDrag';
 import { Sidebar, NavTab, primaryPage, SectionNavigation } from './components/Sidebar';
 import { CredentialStorageNotice } from './components/CredentialStorageNotice';
@@ -23,17 +24,10 @@ import { createTrafficFeed, noTrafficUpdates } from './overview/history';
 import { Dashboard } from './pages/Dashboard';
 import { Nodes } from './pages/Nodes';
 import { Subscriptions } from './pages/Subscriptions';
-import { Routing } from './pages/Routing';
-import { AppRouting } from './pages/AppRouting';
-import { DNS } from './pages/DNS';
-import { SpeedTest } from './pages/SpeedTest';
 import { useRecording } from './hooks/useRecording';
 import './pages/logs.css';
 import type { ApplyChoice, LogFocus } from '../types/networkCare';
 import { settingsReload } from '../utils/networkSettings';
-import { Backup } from './pages/Backup';
-import { Settings } from './pages/Settings';
-import { About } from './pages/About';
 import { useUpdateBadge } from './hooks/useAppUpdates';
 import { VpnAccess, VpnAccessStatus } from './pages/VpnAccess';
 import {
@@ -46,6 +40,13 @@ import {
   TrafficStats,
 } from '../types';
 
+const Routing = React.lazy(() => import('./pages/Routing').then(page => ({ default: page.Routing })));
+const AppRouting = React.lazy(() => import('./pages/AppRouting').then(page => ({ default: page.AppRouting })));
+const DNS = React.lazy(() => import('./pages/DNS').then(page => ({ default: page.DNS })));
+const Backup = React.lazy(() => import('./pages/Backup').then(page => ({ default: page.Backup })));
+const Settings = React.lazy(() => import('./pages/Settings').then(page => ({ default: page.Settings })));
+const SpeedTest = React.lazy(() => import('./pages/SpeedTest').then(page => ({ default: page.SpeedTest })));
+const About = React.lazy(() => import('./pages/About').then(page => ({ default: page.About })));
 const Logs = React.lazy(() => import('./pages/Logs').then(page => ({ default: page.Logs })));
 const WebsiteTest = React.lazy(() => import('./overview/WebsiteTest').then(page => ({ default: page.WebsiteTest })));
 
@@ -79,7 +80,12 @@ const emptyTraffic: TrafficStats = {
 
 export const App: React.FC = () => {
   useEffect(listenForChoiceDrags, []);
-  const [currentTab, setCurrentTab] = useState<NavTab>('dashboard');
+  const [currentTab, showTab] = useState<NavTab>('dashboard');
+  // Keep the current page visible while loading a local chunk. A stable
+  // boundary outside the keyed page avoids a flash on rapid tab changes.
+  const setCurrentTab = React.useCallback((tab: NavTab) => {
+    React.startTransition(() => showTab(tab));
+  }, []);
   const updateBadge = useUpdateBadge();
   const photo = useWindowPhoto();
   const [previewPage, setPreviewPage] = useState<PreviewPage | null>(null);
@@ -119,7 +125,7 @@ export const App: React.FC = () => {
     setCompanyPaths(company);
     setCurrentTab('paths');
   };
-  const backToHistory = React.useCallback(() => setCurrentTab('history'), []);
+  const backToHistory = () => setCurrentTab('history');
   const [historyFilter, setHistoryFilter] = useState<HistoryFilter>({filter:'all',app:''});
   const [logFocus, setLogFocus] = useState<LogFocus>();
   const openLogs = (event?: LogFocus) => { setLogFocus(event); setCurrentTab('logs'); };
@@ -485,12 +491,13 @@ export const App: React.FC = () => {
               notice={change && currentTab !== 'vpn-access' ? <ExitNotice change={change} undo={undo} /> : undefined}
               coreState={coreState}
               activeNodeName={settings.routingMode === 'direct' || nodes.length === 0 ? '本机直连' : activeNode?.name}
-              latency={settings.routingMode === 'direct' || nodes.length === 0 ? undefined : activeNode?.ping}
+              latency={settings.routingMode === 'direct' || !activeNode ? undefined : quickLatency(activeNode)}
             />
             <VpnAccessStatus onOpen={() => openAccess()} />
           </div>
           <CredentialStorageNotice />
 
+          <React.Suspense fallback={<p role="status">正在打开页面…</p>}>
           <main ref={scroller} key={page} data-page={visibleTab} className={`flex-1 min-h-0 no-drag ${currentTab === 'vpn-access' ? 'overflow-hidden' : 'overflow-y-auto'}`}>
           <div className={`bw-content bw-page-enter ${currentTab === 'vpn-access' ? 'h-full min-h-0' : ''}`}>
             <SectionNavigation currentTab={visibleTab} updateBadge={updateBadge} onSelectTab={navigate}/>
@@ -508,10 +515,8 @@ export const App: React.FC = () => {
             {currentTab === 'paths' && <PathExplorer nodes={nodes} traffic={traffic}
               running={coreState === 'running'} initialApp={focusApp} initialCompany={companyPaths}
               inspect={name=>{setFocusApp(name);setCurrentTab('diagnostics');}} />}
-            {currentTab === 'website' && <React.Suspense fallback={<p role="status">正在打开网站实测…</p>}>
-              <WebsiteTest test={website} node={activeNode?.name}
-                onNodes={() => navigate('nodes')} onRules={openRule} onDns={() => navigate('dns')}/>
-            </React.Suspense>}
+            {currentTab === 'website' && <WebsiteTest test={website} node={activeNode?.name}
+                onNodes={() => navigate('nodes')} onRules={openRule} onDns={() => navigate('dns')}/>}
             {currentTab === 'diagnostics' && <Diagnostics nodes={nodes} rules={rules} settings={settings}
               apps={traffic.applications??[]} network={network} paths={openPaths} focus={focusApp} logs={openLogs}
               onTest={origin => { website.edit(origin); navigate('website'); }}
@@ -519,6 +524,7 @@ export const App: React.FC = () => {
               onAccess={openAccess} onNavigate={navigate} dns={dns} onRule={openRule} />}
             {visibleTab === 'dashboard' && (
               <Dashboard
+                website={website}
                 coreState={coreState}
                 onToggleConnect={handleToggleConnect}
                 nodes={nodes}
@@ -560,69 +566,71 @@ export const App: React.FC = () => {
               <Subscriptions subscriptions={subscriptions} navigate={navigate} nodes={nodes} running={coreState === 'running'}/>
             )}
 
-            {currentTab === 'routing' && (
-              <Routing initialHost={ruleDraft}
-                rules={rules}
-                activeNodeId={activeNodeId}
-                onSaveRules={handleSaveRules}
-                settings={settings}
-                onUpdateSettings={handleUpdateSettings}
-                nodes={nodes}
-              />
-            )}
+              {currentTab === 'routing' && (
+                <Routing initialHost={ruleDraft}
+                  rules={rules}
+                  activeNodeId={activeNodeId}
+                  onSaveRules={handleSaveRules}
+                  settings={settings}
+                  onUpdateSettings={handleUpdateSettings}
+                  nodes={nodes}
+                />
+              )}
 
-            {currentTab === 'app-routing' && (
-              <AppRouting appRules={appRules} nodes={nodes} applications={traffic.applications} onSaveAppRules={handleSaveAppRules} onOpenRouting={() => openRule()} />
-            )}
+              {currentTab === 'app-routing' && (
+                <AppRouting appRules={appRules} nodes={nodes} applications={traffic.applications} onSaveAppRules={handleSaveAppRules} onOpenRouting={() => openRule()} />
+              )}
 
-            {currentTab === 'dns' && <DNS dns={dns} onSaveDns={handleSaveDns} />}
-            {currentTab === 'vpn-access' && (
-              <VpnAccess initialAdd={access.add} initialProfileId={access.id} initialWebsite={access.website} settings={settings} coreState={coreState}
-                publicProxy={{ enabled: !!activeNode && settings.routingMode !== 'direct', name: activeNode?.name, mode: settings.routingMode }} />
-            )}
+              {currentTab === 'dns' && <DNS dns={dns} onSaveDns={handleSaveDns} />}
+              {currentTab === 'vpn-access' && (
+                <VpnAccess initialAdd={access.add} initialProfileId={access.id} initialWebsite={access.website} settings={settings} coreState={coreState}
+                  publicProxy={{ enabled: !!activeNode && settings.routingMode !== 'direct', name: activeNode?.name, mode: settings.routingMode }} />
+              )}
 
 
-            {currentTab === 'speedtest' && (
-              <div className="space-y-4">
-              <QualityPanel test={quality} nodes={nodes} selected={activeNodeId} onSelect={selectRecommendation}/>
-              <SpeedTest
-                nodes={nodes}
-                activeNodeId={activeNodeId}
-                onSelectNode={handleSelectNode}
-              />
-              </div>
-            )}
+              {currentTab === 'speedtest' && (
+                <div className="space-y-4">
+                <QualityPanel test={quality} nodes={nodes} selected={activeNodeId} onSelect={selectRecommendation}/>
+                <SpeedTest
+                  running={coreState === 'running'}
+                  nodes={nodes}
+                  activeNodeId={activeNodeId}
+                  onSelectNode={handleSelectNode}
+                />
+                </div>
+              )}
 
-            {currentTab === 'logs' && <React.Suspense fallback={<p role="status">正在打开日志…</p>}>
-              <Logs key={logFocus?.logId} initialFocus={logFocus} recording={recording} back={backToHistory}/>
-            </React.Suspense>}
+              {currentTab === 'logs' && (
+                <Logs key={logFocus?.logId} initialFocus={logFocus} recording={recording} back={backToHistory}/>
+              )}
 
-            {currentTab === 'backup' && (
-              <Backup
-                settings={settings}
-                onUpdateSettings={handleUpdateSettings}
-                onRefreshAllData={loadAllData}
-              />
-            )}
+              {currentTab === 'backup' && (
+                <Backup
+                  settings={settings}
+                  onUpdateSettings={handleUpdateSettings}
+                  onRefreshAllData={loadAllData}
+                />
+              )}
 
-            {page === 'settings' && (
-              <Settings
-                onRouting={() => openRule()}
-                activeCategory={currentTab === 'settings' ? 'general' : currentTab === 'system-proxy' ? 'proxy' :
-                  currentTab === 'advanced' ? 'core' : currentTab === 'tun' ? 'tun' : undefined}
-                settings={settings}
-                onUpdateSettings={handleUpdateSettings}
-                coreVersion={coreVersion}
-                onRequestTunElevation={handleRequestTunElevation}
-              />
-            )}
+              {page === 'settings' && (
+                <Settings
+                  onRouting={() => openRule()}
+                  activeCategory={currentTab === 'settings' ? 'general' : currentTab === 'system-proxy' ? 'proxy' :
+                    currentTab === 'advanced' ? 'core' : currentTab === 'tun' ? 'tun' : undefined}
+                  settings={settings}
+                  onUpdateSettings={handleUpdateSettings}
+                  coreVersion={coreVersion}
+                  onRequestTunElevation={handleRequestTunElevation}
+                />
+              )}
 
-            {currentTab === 'about' && (
-              <About coreVersion={coreVersion} autoCheck={settings.autoCheckUpdates !== false}
-                onAutoCheck={autoCheckUpdates => handleUpdateSettings({ autoCheckUpdates })} />
-            )}
+              {currentTab === 'about' && (
+                <About coreVersion={coreVersion} autoCheck={settings.autoCheckUpdates !== false}
+                  onAutoCheck={autoCheckUpdates => handleUpdateSettings({ autoCheckUpdates })} />
+              )}
           </div>
-        </main>
+          </main>
+          </React.Suspense>
         </div>
       </div>
 

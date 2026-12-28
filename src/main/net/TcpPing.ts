@@ -20,7 +20,7 @@ export class TcpPing {
         resolved = true;
         socket.destroy();
         const endTime = process.hrtime.bigint();
-        const time = status === 'success' ? Number((endTime - startTime) / 1000000n) : -1;
+        const time = status === 'success' ? Math.max(1, Number((endTime - startTime) / 1000000n)) : -1;
         resolve({
           host,
           port,

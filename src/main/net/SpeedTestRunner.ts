@@ -5,17 +5,7 @@ import tls from 'tls';
 import net from 'net';
 import { randomBytes } from 'node:crypto';
 import { URL } from 'url';
-import { TcpPing } from './TcpPing';
 import { LatencyResult } from '../../types';
-
-export interface NodeSpeedResult {
-  nodeId: string;
-  ping: number; // ms (-1 on failure)
-  downloadSpeed?: number; // bits per second
-  uploadSpeed?: number; // bits per second
-  status: 'pending' | 'testing' | 'success' | 'error';
-  errorMessage?: string;
-}
 
 export class SpeedTestRunner {
   // All per-node transfers use the same selector. Hold it through the reset
@@ -106,25 +96,17 @@ export class SpeedTestRunner {
     }
   }
 
-  /**
-   * Test node latency without touching user's active proxy selector.
-   * Uses Sing-box Clash API node outbound probe directly, or fallback TCP ping.
-   *
-   * 关键区分:Clash API「连不上」(核心未运行)才回退 TCP ping;
-   * API 正常应答但探测失败(节点出站真实报错)时如实返回 -1 + 分类原因,
-   * 绝不用 TCP ping 的成功掩盖"代理通道已坏"(用户所见"ping 通但节点不可用"即此)。
-   */
+  /** A node check always probes that outbound. TCP port checks are separate. */
   public static async testLatency(
     testUrl: string = 'http://cp.cloudflare.com/generate_204',
     timeoutMs: number = 5000,
     proxyPort?: number,
     nodeId?: string,
     clashPort: number = 9090,
-    nodeServer?: string,
-    nodePort?: number
   ): Promise<LatencyResult> {
     const taskId = nodeId || `latency-${Date.now()}-${Math.random()}`;
     const abortCtrl = new AbortController();
+    this.activeTasks.get(taskId)?.abort();
     this.activeTasks.set(taskId, abortCtrl);
 
     try {
@@ -138,13 +120,13 @@ export class SpeedTestRunner {
         }, timeoutMs * 2 + 3000);
       });
       const result = await Promise.race([
-        this.testLatencyCore(testUrl, timeoutMs, proxyPort, nodeId, clashPort, nodeServer, nodePort, abortCtrl.signal),
+        this.testLatencyCore(testUrl, timeoutMs, proxyPort, nodeId, clashPort, abortCtrl.signal),
         deadline,
       ]);
       if (watchdog) clearTimeout(watchdog);
       return result;
     } finally {
-      this.activeTasks.delete(taskId);
+      if (this.activeTasks.get(taskId) === abortCtrl) this.activeTasks.delete(taskId);
     }
   }
 
@@ -154,45 +136,34 @@ export class SpeedTestRunner {
     proxyPort?: number,
     nodeId?: string,
     clashPort: number = 9090,
-    nodeServer?: string,
-    nodePort?: number,
     signal: AbortSignal = new AbortController().signal
   ): Promise<LatencyResult> {
     // 1. If nodeId is specified, test via Sing-box Clash API outbound delay probe
     if (nodeId) {
       try {
         const clashDelay = await this.testViaClashApi(nodeId, testUrl, timeoutMs, clashPort, signal);
-        if (clashDelay > 0) return { latency: clashDelay, via: 'proxy-probe' };
+        return { latency: clashDelay, via: 'proxy-probe' };
       } catch (err: any) {
         // API 已应答但该节点出站探测失败:节点代理通道真实故障,带核心原始错误返回
         if (err?.probeFailed) {
           return { latency: -1, via: 'proxy-probe', reason: this.classifyProbeFailure(err.message) };
         }
-        // Clash API 本身连不上(核心未运行等):回退直连 TCP ping,仅衡量服务器可达性
-        if (nodeServer && nodePort) {
-          try {
-            const tcpRes = await TcpPing.ping(nodeServer, nodePort, timeoutMs);
-            return { latency: tcpRes.time, via: 'tcp-fallback' };
-          } catch {
-            return { latency: -1, via: 'tcp-fallback' };
-          }
-        }
-        return { latency: -1, via: 'tcp-fallback' };
+        if (signal.aborted) return { latency: -1, via: 'watchdog' };
+        return { latency: -1, via: 'unavailable', reason: '未能访问测速接口，请检查核心状态' };
       }
     }
 
-    // 2. Test via current active proxyPort if specified
-    if (proxyPort) {
-      try {
-        const proxyDelay = await this.testViaHttp(testUrl, timeoutMs, proxyPort, signal);
-        if (proxyDelay > 0) return { latency: proxyDelay, via: 'proxy-port' };
-      } catch {
-        // Fall through to direct
-      }
+    // A failed proxy request must never produce a successful direct measurement.
+    const via = proxyPort ? 'proxy-port' : 'direct';
+    const started = performance.now();
+    try {
+      const response = await this.requestProbe(new URL(testUrl), timeoutMs, proxyPort, signal);
+      const status = response.statusCode ?? 0;
+      response.destroy();
+      return { latency: status >= 200 && status < 400 ? Math.max(1, Math.round(performance.now() - started)) : -1, via };
+    } catch {
+      return { latency: -1, via };
     }
-
-    // 3. Fallback direct test
-    return { latency: await this.testViaHttp(testUrl, timeoutMs, undefined, signal), via: 'direct' };
   }
 
   /**
@@ -225,7 +196,7 @@ export class SpeedTestRunner {
    * Test download speed using isolated speedtest-selector without touching user's 'proxy' selector.
    */
   public static async testDownload(
-    downloadUrl: string = 'http://speed.cloudflare.com/__down?bytes=5000000',
+    downloadUrl: string = 'https://speed.cloudflare.com/__down?bytes=5000000',
     durationSec: number = 4,
     proxyPort?: number,
     nodeId?: string,
@@ -234,12 +205,14 @@ export class SpeedTestRunner {
   ): Promise<number> {
     const taskId = nodeId || `dl-${Date.now()}-${Math.random()}`;
     const abortCtrl = new AbortController();
+    this.activeTasks.get(taskId)?.abort();
     this.activeTasks.set(taskId, abortCtrl);
 
     // Speedtest uses dedicated loopback port (mixedPort + 1, e.g. 2081)
     const speedtestPort = proxyPort ? proxyPort + 1 : undefined;
 
     try {
+      if (nodeId && !speedtestPort) return 0;
       if (nodeId && speedtestPort) {
         return await this.onTestNode(`node-${nodeId}`, clashPort, abortCtrl.signal, () =>
           this.withDownloadWatchdog(
@@ -256,7 +229,7 @@ export class SpeedTestRunner {
         abortCtrl
       );
     } finally {
-      this.activeTasks.delete(taskId);
+      if (this.activeTasks.get(taskId) === abortCtrl) this.activeTasks.delete(taskId);
     }
   }
 
@@ -312,7 +285,7 @@ export class SpeedTestRunner {
         res.on('end', () => {
           try {
             const data = JSON.parse(raw);
-            if (typeof data.delay === 'number' && data.delay > 0) {
+            if (res.statusCode === 200 && typeof data.delay === 'number' && data.delay > 0) {
               resolve(data.delay);
             } else {
               // API 正常应答但探测失败:打上标记,调用方不得用 TCP ping 掩盖
@@ -349,7 +322,7 @@ export class SpeedTestRunner {
   /**
    * Switch the dedicated speedtest-selector in Clash API
    */
-  private static setSpeedtestSelector(tag: string, clashPort: number): Promise<boolean> {
+  private static setSpeedtestSelector(tag: string, clashPort: number, timeout = 2000): Promise<boolean> {
     return new Promise((resolve) => {
       const payload = JSON.stringify({ name: tag });
       const req = http.request(
@@ -362,7 +335,7 @@ export class SpeedTestRunner {
             ...coreApiHeaders(), 'Content-Type': 'application/json',
             'Content-Length': String(Buffer.byteLength(payload)),
           },
-          timeout: 2000,
+          timeout,
         },
         (res) => { res.resume(); resolve(res.statusCode === 204 || res.statusCode === 200); }
       );
@@ -380,147 +353,45 @@ export class SpeedTestRunner {
    * Reset the dedicated speedtest-selector back to 'direct'
    */
   private static resetSpeedtestSelector(clashPort: number): Promise<boolean> {
-    return new Promise((resolve) => {
-      const payload = JSON.stringify({ name: 'direct' });
-      const req = http.request(
-        {
-          hostname: '127.0.0.1',
-          port: clashPort,
-          path: '/proxies/speedtest-selector',
-          method: 'PUT',
-          headers: {
-            ...coreApiHeaders(), 'Content-Type': 'application/json',
-            'Content-Length': String(Buffer.byteLength(payload)),
-          },
-          timeout: 1000,
-        },
-        (res) => { res.resume(); resolve(res.statusCode === 204 || res.statusCode === 200); }
-      );
-      req.on('error', () => resolve(false));
-      req.on('timeout', () => {
-        req.destroy();
-        resolve(false);
-      });
-      req.write(payload);
-      req.end();
-    });
+    return this.setSpeedtestSelector('direct', clashPort, 1000);
   }
 
-  /**
-   * HTTP/HTTPS latency test with full CONNECT tunneling support
-   */
-  private static testViaHttp(
-    testUrl: string,
-    timeoutMs: number,
-    proxyPort?: number,
-    signal?: AbortSignal
-  ): Promise<number> {
-    const startTime = Date.now();
-    return new Promise((resolve) => {
-      if (signal?.aborted) return resolve(-1);
-
-      try {
-        const urlObj = new URL(testUrl);
-        const isHttps = urlObj.protocol === 'https:';
-
-        if (proxyPort && isHttps) {
-          // HTTPS over HTTP proxy requires HTTP CONNECT tunnel
-          this.createConnectTunnel('127.0.0.1', proxyPort, urlObj.hostname, 443, timeoutMs)
-            .then((socket) => {
-              if (signal?.aborted) {
-                socket.destroy();
-                return resolve(-1);
-              }
-
-              const tlsSocket = tls.connect({
-                socket,
-                servername: urlObj.hostname,
-                rejectUnauthorized: false,
-              });
-
-              const req = https.request(
-                {
-                  createConnection: () => tlsSocket,
-                  method: 'GET',
-                  path: urlObj.pathname + urlObj.search,
-                  headers: {
-                    Host: urlObj.host,
-                    'User-Agent': this.userAgent(),
-                  },
-                  timeout: timeoutMs,
-                },
-                (res) => {
-                  res.resume();
-                  const duration = Date.now() - startTime;
-                  resolve(duration > 0 ? duration : 1);
-                }
-              );
-
-              signal?.addEventListener('abort', () => {
-                req.destroy();
-                resolve(-1);
-              }, { once: true });
-
-              req.on('error', () => resolve(-1));
-              req.on('timeout', () => {
-                req.destroy();
-                resolve(-1);
-              });
-              req.end();
-            })
-            .catch(() => resolve(-1));
-          return;
-        }
-
-        // Plain HTTP or Direct HTTPS
-        let options: any;
-        if (proxyPort) {
-          options = {
-            method: 'GET',
-            host: '127.0.0.1',
-            port: proxyPort,
-            path: testUrl,
-            headers: {
-              Host: urlObj.host,
-              'User-Agent': this.userAgent(),
-            },
-            timeout: timeoutMs,
-          };
-        } else {
-          options = {
-            method: 'GET',
-            hostname: urlObj.hostname,
-            port: urlObj.port || (isHttps ? 443 : 80),
-            path: urlObj.pathname + urlObj.search,
-            headers: {
-              'User-Agent': this.userAgent(),
-            },
-            timeout: timeoutMs,
-          };
-        }
-
-        const client = proxyPort ? http : (isHttps ? https : http);
-        const req = client.request(options, (res) => {
-          res.resume();
-          const duration = Date.now() - startTime;
-          resolve(duration > 0 ? duration : 1);
-        });
-
-        signal?.addEventListener('abort', () => {
-          req.destroy();
-          resolve(-1);
-        }, { once: true });
-
-        req.on('timeout', () => {
-          req.destroy();
-          resolve(-1);
-        });
-
-        req.on('error', () => resolve(-1));
-        req.end();
-      } catch {
-        resolve(-1);
+  /** Use the same proxy, certificate checks and cancellation for latency and downloads. */
+  private static async requestProbe(
+    url: URL, timeout: number, proxyPort?: number, signal?: AbortSignal, suffix = ''
+  ): Promise<http.IncomingMessage> {
+    signal?.throwIfAborted();
+    const secure = url.protocol === 'https:';
+    if (!secure && url.protocol !== 'http:') throw new Error('Unsupported test URL');
+    const hostname = url.hostname.replace(/^\[|\]$/g, '');
+    const port = Number(url.port) || (secure ? 443 : 80);
+    const options: https.RequestOptions = {
+      method: 'GET', hostname, port, path: url.pathname + url.search, signal, timeout,
+      headers: {
+        Host: url.host, 'User-Agent': this.userAgent(suffix),
+        'Accept-Encoding': 'identity', Connection: 'close',
+      },
+    };
+    if (proxyPort && secure) {
+      const socket = await this.createConnectTunnel('127.0.0.1', proxyPort, url.hostname, port, timeout, signal);
+      if (signal?.aborted) {
+        socket.destroy();
+        throw new Error('Aborted');
       }
+      // Only dial the origin through the established HTTP CONNECT tunnel.
+      options.createConnection = () => tls.connect({
+        socket, host: hostname, servername: net.isIP(hostname) ? undefined : hostname,
+      });
+    } else if (proxyPort) {
+      options.hostname = '127.0.0.1';
+      options.port = proxyPort;
+      options.path = url.origin + options.path;
+    }
+    return new Promise((resolve, reject) => {
+      const req = (secure ? https : http).request(options, resolve);
+      req.once('error', reject);
+      req.once('timeout', () => req.destroy(new Error('Probe timeout')));
+      req.end();
     });
   }
 
@@ -535,7 +406,8 @@ export class SpeedTestRunner {
     signal?: AbortSignal,
     onProgress?: (speedBps: number) => void,
     originUrl?: string,
-    hop = 0
+    hop = 0,
+    expectedBytes?: number
   ): Promise<number> {
     return new Promise((resolve) => {
       if (signal?.aborted) return resolve(0);
@@ -548,129 +420,60 @@ export class SpeedTestRunner {
         return resolve(0);
       }
 
-      const isHttps = urlObj.protocol === 'https:';
       const timeoutMs = (durationSec + 4) * 1000;
-      const headers = {
-        Host: urlObj.host,
-        'User-Agent': this.userAgent(' SpeedTest'),
-      };
+      // Carry the known size through redirects so a portal cannot masquerade as a test file.
+      const expected = expectedBytes ?? (urlObj.hostname === 'speed.cloudflare.com' && urlObj.pathname === '/__down'
+        ? Number(urlObj.searchParams.get('bytes')) : 0);
 
-      const handleResponse = (req: http.ClientRequest, res: http.IncomingMessage) => {
-        if (res.statusCode && res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
-          req.destroy();
-          // 重定向链封顶:被劫持/异常代理可用无限 302 让测速永不结束
+      const handleResponse = (res: http.IncomingMessage) => {
+        const status = res.statusCode ?? 0;
+        if (status >= 300 && status < 400 && res.headers.location) {
+          res.destroy();
           if (hop >= 5) return resolve(0);
-          this.doDownload(res.headers.location, durationSec, proxyPort, signal, onProgress, urlObj.href, hop + 1).then(resolve);
+          resolve(this.doDownload(res.headers.location, durationSec, proxyPort, signal, onProgress, urlObj.href, hop + 1, expected));
           return;
         }
 
-        let totalBytes = 0;
-        const startTime = Date.now();
+        const size = res.headers['content-length'];
+        if (status !== 200 || /^\s*(text\/html|application\/xhtml\+xml)\b/i.test(res.headers['content-type'] ?? '') ||
+            (expected > 0 && size != null && Number(size) !== expected)) {
+          res.destroy();
+          return resolve(0);
+        }
 
+        let totalBytes = 0;
+        const startTime = performance.now();
+        const speed = () => totalBytes * 8000 / Math.max(1, performance.now() - startTime);
+        // Only our own sampling cutoff may end a valid transfer early. A reset,
+        // cancellation or truncated response should never yield a speed.
+        const cutoff = setTimeout(() => {
+          resolve(signal?.aborted ? 0 : speed());
+          res.destroy();
+        }, durationSec * 1000);
+        const failed = () => { clearTimeout(cutoff); resolve(0); };
+        res.once('error', failed);
+        res.once('aborted', failed);
+        res.once('close', () => {
+          clearTimeout(cutoff);
+          if (!res.complete) resolve(0);
+        });
         res.on('data', (chunk) => {
           totalBytes += chunk.length;
-          const elapsed = (Date.now() - startTime) / 1000;
-          if (elapsed > 0) {
-            const currentSpeed = (totalBytes * 8) / elapsed;
-            if (onProgress) onProgress(currentSpeed);
+          if (signal?.aborted || (expected > 0 && totalBytes > expected)) {
+            failed();
+            res.destroy();
+            return;
           }
-          if (elapsed >= durationSec || signal?.aborted) {
-            req.destroy();
-          }
+          onProgress?.(speed());
         });
-
-        res.on('end', () => {
-          const elapsed = Math.max((Date.now() - startTime) / 1000, 0.1);
-          resolve((totalBytes * 8) / elapsed);
-        });
-
-        req.on('error', () => {
-          const elapsed = Math.max((Date.now() - startTime) / 1000, 0.1);
-          resolve(totalBytes > 0 ? (totalBytes * 8) / elapsed : 0);
+        res.once('end', () => {
+          clearTimeout(cutoff);
+          resolve(res.complete && !signal?.aborted && (!expected || totalBytes === expected) ? speed() : 0);
         });
       };
 
-      if (proxyPort && isHttps) {
-        // HTTPS 经本地代理必须走 CONNECT 隧道,否则会绕过代理直连目标,测出的是本机带宽
-        this.createConnectTunnel('127.0.0.1', proxyPort, urlObj.hostname, Number(urlObj.port) || 443, timeoutMs)
-          .then((socket) => {
-            if (signal?.aborted) {
-              socket.destroy();
-              return resolve(0);
-            }
-            const tlsSocket = tls.connect({
-              socket,
-              servername: urlObj.hostname,
-              rejectUnauthorized: false,
-            });
-            const req = https.request(
-              {
-                createConnection: () => tlsSocket,
-                method: 'GET',
-                path: urlObj.pathname + urlObj.search,
-                headers,
-                timeout: timeoutMs,
-              },
-              (res) => handleResponse(req, res)
-            );
-            signal?.addEventListener('abort', () => {
-              req.destroy();
-              resolve(0);
-            }, { once: true });
-            req.on('error', () => resolve(0));
-            req.on('timeout', () => {
-              req.destroy();
-              // destroy() 在 TLS 握手黑洞(代理接受 CONNECT 后不应答)时永不触发 error,必须显式结算
-              resolve(0);
-            });
-            req.end();
-          })
-          .catch(() => resolve(0));
-        return;
-      }
-
-      try {
-        let options: any;
-        if (proxyPort) {
-          // Plain HTTP via local proxy
-          options = {
-            method: 'GET',
-            host: '127.0.0.1',
-            port: proxyPort,
-            path: urlObj.href,
-            headers,
-            timeout: timeoutMs,
-          };
-        } else {
-          options = {
-            method: 'GET',
-            hostname: urlObj.hostname,
-            port: urlObj.port || (isHttps ? 443 : 80),
-            path: urlObj.pathname + urlObj.search,
-            headers: { 'User-Agent': this.userAgent(' SpeedTest') },
-            timeout: timeoutMs,
-          };
-        }
-
-        const client = isHttps ? https : http;
-        const req = client.request(options, (res) => handleResponse(req, res));
-
-        signal?.addEventListener('abort', () => {
-          req.destroy();
-          resolve(0);
-        }, { once: true });
-
-        req.on('error', () => resolve(0));
-
-        req.setTimeout(timeoutMs, () => {
-          req.destroy();
-          resolve(0);
-        });
-
-        req.end();
-      } catch {
-        resolve(0);
-      }
+      this.requestProbe(urlObj, timeoutMs, proxyPort, signal, ' SpeedTest')
+        .then(handleResponse, () => resolve(0));
     });
   }
 

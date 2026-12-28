@@ -19,6 +19,7 @@ type Props = {
   protocol: string;
   elapsed: ReactNode;
   latency?: ReactNode;
+  probe?: ReactNode;
   hint?: ReactNode;
   down?: number;
   up?: number;
@@ -35,7 +36,7 @@ export function formatUptime(seconds: number) {
 // Both front ends render the same connection controls. Each host supplies
 // its own commands, data and footer without importing the other's runtime.
 export function Gateway({appearance, dark, running, busy, stopping, direct, status, action,
-  name, protocol, elapsed, latency, hint, down, up, toggle, choose, children}: Props) {
+  name, protocol, elapsed, latency, probe, hint, down, up, toggle, choose, children}: Props) {
   const scene = getScene(appearance.scene, dark);
   const animate = appearance.ambient && !appearance.reducedMotion && appearance.intensity > 0;
   const phase = busy ? 'pending' : running ? 'online' : 'offline';
@@ -55,7 +56,7 @@ export function Gateway({appearance, dark, running, busy, stopping, direct, stat
         <div className="bw-connection-details">
           <span>{protocol}</span>
           {latency}
-          <span><Clock3 size={14}/>{running ? elapsed : '00:00:00'}</span>
+          <span><Clock3 size={14}/>{running ? elapsed : '00:00:00'}{probe}</span>
         </div>
         {hint && <small>{hint}</small>}
       </div>

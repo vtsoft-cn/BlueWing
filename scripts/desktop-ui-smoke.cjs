@@ -246,6 +246,17 @@ if (!process.versions.electron) {
       const ref = 'document.querySelector("'+parent+' .bw-brand-mark")';
       const wing = ref+'.querySelector("[data-part=wing]")';
       const flying = wing+'.getAnimations().some(a=>a.effect.getTiming().iterations===Infinity)';
+      // A lazy panel starts its own entrance transition after the menu is
+      // already in place. Compare exact screen coordinates only once it settles.
+      await ready('!!'+ref);
+      await js(`(async () => {
+        await new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)));
+        const transitions=[];
+        for (let el=${ref};el;el=el.parentElement) {
+          for (const a of el.getAnimations()) if (a instanceof CSSTransition) transitions.push(a.finished);
+        }
+        await Promise.allSettled(transitions);
+      })()`);
       const position=await js(ref+'.getBoundingClientRect().toJSON()');
       const globe = ref+'.querySelector("[data-part=globe] circle")';
       const rim = await js(globe+'.getBoundingClientRect().toJSON()');
@@ -476,7 +487,11 @@ if (!process.versions.electron) {
         await ready('!!document.querySelector("[aria-label=指定出口节点]")');
         await glide('网站处理方式',0);
       }
-      if (g.tab === 'speedtest') await glide('测速类型');
+      if (g.tab === 'speedtest') {
+        assert.equal(await js('document.querySelector(\'[aria-label="测速类型"] [aria-pressed=true]\').textContent'), 'HTTP 延迟');
+        await glide('测速类型',0);
+        await glide('测速类型',1);
+      }
       if (g.tab === 'logs') {
         const gap=await js(`(()=>{
           const main=document.querySelector('main'), panel=main.querySelector('.bw-log-panel');

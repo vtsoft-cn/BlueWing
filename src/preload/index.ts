@@ -6,7 +6,7 @@ import type { ApplyChoice, NetworkSnapshot, ProxyCheck, TaskImpact } from '../ty
 import type { RecordingState, SubscriptionView, SubscriptionOutcome, RemovalPlan, RemovalTarget } from '../types';
 import type { AppUpdateState } from '../types/updates';
 import type { RuleHealth, QuickImportResult, ApplicationIdentity } from '../types';
-import { ProxyNode, Subscription, RouteRule, AppRule, DnsConfig, AppSettings, LogBatch, LatencyResult, TrafficStats, WireGuardProfile, WireGuardRuntime } from '../types';
+import { ProxyNode, Subscription, RouteRule, AppRule, DnsConfig, AppSettings, LogBatch, DownloadResult, LatencyResult, TrafficStats, WireGuardProfile, WireGuardRuntime } from '../types';
 import { CorporateVpnAPI, VpnProfile, VpnState } from '../types/corporateVpn';
 
 async function syncCall<T>(channel:string,...args:unknown[]): Promise<T> {
@@ -58,6 +58,7 @@ export const api = {
     check: (): Promise<ProxyCheck> => ipcRenderer.invoke('care:check'),
     reclaim: (): Promise<boolean> => ipcRenderer.invoke('care:reclaim'),
     clear: (): Promise<void> => ipcRenderer.invoke('care:clear'),
+    mark: (): Promise<void> => ipcRenderer.invoke('care:mark'),
     inspect: (): Promise<TaskImpact> => ipcRenderer.invoke('care:inspect'),
     pending: (action: 'apply' | 'discard'): Promise<boolean> => ipcRenderer.invoke('care:pending', action),
     onChanged(callback: (data: NetworkSnapshot) => void) {
@@ -97,10 +98,10 @@ export const api = {
   nodes: {
     getAll: (): Promise<ProxyNode[]> => ipcRenderer.invoke('nodes:getAll'),
     /** 字段级补丁(测速/星标等),id 不可变 */
-    update: (id: string, patch: Partial<ProxyNode>) =>
-      ipcRenderer.invoke('nodes:updateFields', id, patch),
+    update: (id: string, patch: Partial<ProxyNode>, expected?: ProxyNode) =>
+      ipcRenderer.invoke('nodes:updateFields', id, patch, expected),
     /** 批量字段补丁(批量测速) */
-    bulkUpdate: (patches: { id: string; patch: Partial<ProxyNode> }[]) =>
+    bulkUpdate: (patches: { id: string; patch: Partial<ProxyNode>; expected?: ProxyNode }[]) =>
       ipcRenderer.invoke('nodes:bulkUpdateFields', patches),
     /** 编辑节点:同 id 整体替换 */
     replace: (node: ProxyNode, opened: ProxyNode, allowReload = false): Promise<boolean | 'changed' | 'confirm' | 'invalidPair' | 'inUse' | 'invalidConfig'> =>
@@ -221,7 +222,7 @@ export const api = {
   speedTest: {
     testLatency: (url?: string, nodeId?: string): Promise<LatencyResult> =>
       ipcRenderer.invoke('speedtest:latency', url, nodeId),
-    testDownload: (url?: string, nodeId?: string): Promise<number> =>
+    testDownload: (url?: string, nodeId?: string): Promise<DownloadResult> =>
       ipcRenderer.invoke('speedtest:download', url, nodeId),
     testUpload: (ids: string[]): Promise<number[]> => ipcRenderer.invoke('speedtest:upload', ids),
     cancel: (nodeId?: string): Promise<void> => ipcRenderer.invoke('speedtest:cancel', nodeId),

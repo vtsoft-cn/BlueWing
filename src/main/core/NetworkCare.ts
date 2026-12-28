@@ -65,9 +65,24 @@ export class NetworkCare {
     const seq = ++this.seq;
     const logId = this.io.detail('网络事件 #' + seq + ' · ' + timelineLabels[kind] +
       (details.area ? ' · 配置=' + details.area : '') + (details.proxy ? ' · 状态=' + details.proxy : '') +
-      (details.localPort ? ' · 端口=' + details.localPort : ''), 'info');
+      (details.localPort ? ' · 端口=' + details.localPort : '') +
+      (details.sampledAt !== undefined ? ' · 末次采样=' + new Date(details.sampledAt).toISOString() +
+        ' · 长连接=' + details.count : ''), 'info');
     this.events.push({ kind, seq, at: this.io.now(), logId: logId || undefined, ...details });
     this.changed();
+  }
+  // Mark the instant the user noticed a problem, even when the controller is
+  // unresponsive. Never poll, change a pending edit or label this as an outage.
+  mark() {
+    const now = this.io.now();
+    if (this.events.some(e => e.kind === 'bookmark' && e.at <= now && now - e.at < 3000)) return;
+    const { checkedAt, condition, localPort } = this.proxy;
+    const fresh = (at: number | undefined, age: number) => at !== undefined && at <= now && now - at <= age;
+    this.record('bookmark', {
+      ...(this.controller && !this.failures && this.lastSample && fresh(this.lastSample, 15_000)
+        ? { sampledAt: this.lastSample, count: this.seen.size } : {}),
+      ...(fresh(checkedAt, 30_000) ? { proxy: condition, localPort } : {}),
+    });
   }
   clear() {
     this.events = [];
@@ -86,6 +101,7 @@ export class NetworkCare {
       this.sampling = undefined;
       this.ticket = undefined;
       this.failures = 0;
+      this.lastSample = 0;
       this.seen.clear();
       this.sampled.clear();
       this.nextProgress = 0;
@@ -137,7 +153,7 @@ export class NetworkCare {
     if (!expectedPort) return;
     const rev = this.proxyRevision;
     this.checking = this.io.proxy(expectedPort).catch((error): ProxyCheck => {
-      if (rev === this.proxyRevision) this.io.detail('读取 Windows 代理失败 · ' + String(error), 'warn');
+      if (rev === this.proxyRevision) this.io.detail('读取系统代理失败 · ' + String(error), 'warn');
       return { condition: 'unknown', expectedPort };
     })
       .then(result => {

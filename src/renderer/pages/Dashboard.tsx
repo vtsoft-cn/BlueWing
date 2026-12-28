@@ -1,3 +1,4 @@
+import { quickLatency } from '../../utils/nodeSpeed';
 import { linux, proxyAvailable } from '../platform';
 import { Copy } from 'lucide-react';
 import { toast } from '../components/Toast';
@@ -7,6 +8,8 @@ import { canPairUdp, supportsTcpPrimary } from '../../utils/routingPools';
 import { TransportOverview, useRouteHealth } from './ProtocolRouting';
 import { Portal } from '../components/Portal';
 import { normalizeAppearance } from '../../utils/appearance';
+import { QuickWebsiteTest } from '../overview/QuickWebsiteTest';
+import type { useWebsiteTest } from '../overview/useWebsiteTest';
 import { Gateway, formatUptime } from '../overview/Gateway';
 import { TrafficBoard } from '../overview/TrafficBoard';
 import { useVpnSnapshot } from '../vpn/useVpnSnapshot';
@@ -22,6 +25,7 @@ import type { ProxyNode, TrafficStats, SubscriptionView, AppSettings } from '../
 
 interface DashboardProps {
   coreState: string;
+  website?: ReturnType<typeof useWebsiteTest>;
   onToggleConnect: () => void;
   nodes: ProxyNode[];
   activeNodeId: string;
@@ -49,7 +53,7 @@ const actions = [
 ] as const;
 
 export const Dashboard: React.FC<DashboardProps> = ({
-  coreState, onToggleConnect, nodes, activeNodeId, onSelectNode,
+  coreState, website, onToggleConnect, nodes, activeNodeId, onSelectNode,
   onSelectDirect, traffic, settings, onUpdateSettings, onNavigate, onRequestTunElevation,
   history = [], subscriptions = [], appearance = normalizeAppearance(undefined),
   dark = false, switching = false, onAddAccess, onAccess = () => onNavigate('vpn-access'), onPaths = () => onNavigate('paths'),
@@ -96,7 +100,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
     : switching ? '正在切换' : isConnected ? '已连接' : '未连接';
   const callToAction = isConnecting ? label : isConnected ? (directOnly ? '停止分流' : '断开代理')
     : directOnly ? '启动直连分流' : '连接代理';
-  const latency = !directOnly && (onUdp ? secondary?.ping : activeNode.ping);
+  const latency = !directOnly && quickLatency(onUdp && secondary ? secondary : activeNode);
   const activeName = directOnly ? '本机直连' : onUdp && secondary ? secondary.name : activeNode.name;
   const subscriptionStatus = subscriptions.some(s => s.status === 'updating') ? '正在更新订阅'
     : subscriptions.some(s => s.review) ? '订阅更新待确认'
@@ -118,6 +122,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
           name={activeName}
           protocol={directOnly ? 'DIRECT' : onUdp ? 'Hysteria 2' : activeNode.type.toUpperCase() + (activeNode.reality ? ' · Reality' : activeNode.tls ? ' · TLS' : '')}
           latency={latency && latency > 0 ? <span title="上次测得的节点延迟"><Signal size={14}/>{latency} ms</span> : null}
+          probe={website && <QuickWebsiteTest test={website} node={activeNode?.name} more={() => onNavigate('website')}/>}
           elapsed={formatUptime(traffic.uptime)} down={traffic.downloadSpeed} up={traffic.uploadSpeed}
           hint={!directOnly && secondary && (onUdp ? 'UDP 备用中 · 自动回切' : '双协议 · TCP 优先')}
           choose={() => setShowNodeSelector(true)} toggle={onToggleConnect}>
@@ -185,7 +190,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
                   onClick={() => { if (!selected) onSelectNode(n.id); dismiss(); }}>
                   <span className="bw-tool-tile"><Server size={18}/></span>
                   <span><strong title={n.name}>{n.name}</strong><small>{n.type.toUpperCase()} · {n.server}:{n.port}</small></span>
-                  {n.ping != null && n.ping > 0 && <small>{n.ping} ms</small>}
+                  {(quickLatency(n) ?? 0) > 0 && <small>{quickLatency(n)} ms</small>}
                   {selected && <Check size={18}/>}
                 </button>;
               })}

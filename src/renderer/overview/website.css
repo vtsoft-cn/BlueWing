@@ -113,3 +113,40 @@ html.dark .bw-webtest [data-phase=tls] { background:#c0a4ff; }
 @media (prefers-reduced-motion: reduce) {
   .bw-webtest *, .bw-webtest *::after { animation:none!important; transition:none!important; }
 }
+
+.bw-connection-details .wt-shortcut {
+  flex:none; min-height:28px; margin-block:-6px; margin-left:3px; font-size:inherit; gap:4px; padding:0;
+}
+@media (max-width:520px) {
+  .bw-connection-details .wt-shortcut {
+    padding-inline:6px; background:color-mix(in srgb,var(--bw-card) 90%,transparent); margin-left:0;
+  }
+}
+.sheet.wt-quick { width:min(570px,100% - 24px); }
+.wt-quick .bw-webtest { gap:14px; }
+.wt-quick .wt-heading h3 { font-size:17px; }
+.wt-quick .wt-heading > .bw-link { min-width:32px; min-height:32px; }
+.wt-instructions,.wt-verdict { line-height:1.6; font-size:12px; color:var(--bw-muted); overflow-wrap:anywhere; }
+.wt-instructions strong { display:block; color:var(--bw-ink); margin-bottom:3px; font-size:13px; }
+.wt-sites { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:8px; }
+.wt-sites button {
+  padding:10px 4px; border-radius:var(--bw-control,10px); border:1px solid var(--bw-line);
+  text-align:center; transition:border-color .18s, color .18s, background .18s;
+}
+.wt-sites button:enabled:hover,.wt-sites button[data-active=true] {
+  background:var(--bw-tint); border-color:var(--bw-accent); color:var(--bw-accent);
+}
+.wt-sites button:disabled:not([data-active=true]),.wt-quick button:disabled { cursor:not-allowed; opacity:.64; }
+.wt-sites small { display:block; margin-top:2px; color:var(--bw-muted); font-size:11px; }
+.wt-summary { border-top:1px solid var(--bw-line); padding-top:14px; }
+.wt-summary .wt-heading strong { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.wt-summary .wt-path { margin-top:12px; }
+.wt-summary .wt-track { height:7px; }
+.wt-summary + .wt-verdict { color:var(--bw-accent); font-size:13px; font-weight:600; }
+.wt-summary + .wt-verdict[data-issue=true] { color:var(--bw-warn); }
+.wt-quick .wt-footer { flex-wrap:wrap; border-top:1px solid var(--bw-line); padding-top:10px; gap:6px; }
+.wt-footer .bw-link { margin-left:auto; }
+@container (max-width:470px) {
+  .wt-sites { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .wt-quick .wt-footer .bw-button { padding-inline:8px; font-size:12px; }
+}

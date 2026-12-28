@@ -109,7 +109,8 @@ if (!process.versions.electron) {
     await win.loadFile(page);
     await click('设置');
     await click('备份');
-    await evaluate(() => document.querySelector('details[data-restore]').open = true);
+    await wait('高级选项 · 恢复与快照');
+    await evaluate(() => document.querySelector('details[data-restore] summary').click());
     await wait('选择备份文件');
     await select(encrypted);
     await wait('解锁加密备份');

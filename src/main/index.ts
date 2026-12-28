@@ -13,6 +13,7 @@ import type { PublicPolicy, PolicyView } from '../types/publicPolicy';
 import { lookupRules } from './net/LocalRules';
 import { PolicyHistory } from './core/PolicyHistory';
 import { QualityTests } from './net/QualityTests';
+import { quickLatency } from '../utils/nodeSpeed';
 import { canBackUpUpload, canPairUdp } from '../utils/routingPools';
 import { affectsLiveExit, sameNodeConfig } from './core/NodeRuntime';
 import { fetchTrafficSnapshot, TrafficSampler } from './core/TrafficSampler';
@@ -486,7 +487,8 @@ app.whenReady().then(async () => {
       // A late response from a stopped or replaced core belongs to the old session.
       if (sampler !== trafficSampler || quitState !== 'running' || mainWindow?.isDestroyed()) return;
       const activeNodeId = db.getActiveNodeId();
-      const ping = db.getNodes().find(n => n.id === activeNodeId)?.ping;
+      const active = db.getNodes().find(n => n.id === activeNodeId);
+      const ping = active && settings.routingMode !== 'direct' ? quickLatency(active) : undefined;
       const traffic: TrafficStats = { ...reading, latency: ping && ping > 0 ? ping : 0 };
       mainWindow?.webContents.send('core:traffic', traffic);
     } finally {
@@ -1305,8 +1307,8 @@ SingBoxManager.getInstance().on('stateChange', (state) => {
 // 渲染层全部走定向操作;主进程变更后广播 nodes:changed,渲染层订阅刷新。
 // 字段补丁不触发托盘重建(托盘只展示名称/类型,补丁不触及);增/删/整体替换才更新托盘。
 ipcMain.handle('nodes:getAll', () => Database.getInstance().getNodes());
-ipcMain.handle('nodes:updateFields', (_, id, patch) => {
-  const ok = Database.getInstance().updateNodeFields(id, patch);
+ipcMain.handle('nodes:updateFields', (_, id, patch, expected) => {
+  const ok = Database.getInstance().updateNodeFields(id, patch, expected);
   if (ok) broadcastNodesChanged();
   return ok;
 });
@@ -1335,7 +1337,10 @@ ipcMain.handle('nodes:updateFull', async (_, node: ProxyNode, opened: ProxyNode,
   // A measurement or favorite change can arrive while the editor is open.
   const latest = db.getNodes().find(n => n.id === node.id)!;
   const { starred, ping, httpLatency, downloadSpeed, trafficUp, trafficDown, lastTested } = latest;
-  const ok = db.updateNode({ ...node, starred, ping, httpLatency, downloadSpeed, trafficUp, trafficDown, lastTested });
+  // Keep the history on a rename, but never attach it to a different proxy.
+  const measurements = sameNodeConfig(latest, node) ? { ping, httpLatency, downloadSpeed, lastTested } :
+    { ping: undefined, httpLatency: undefined, downloadSpeed: undefined, lastTested: undefined };
+  const ok = db.updateNode({ ...node, starred, trafficUp, trafficDown, ...measurements });
   if (!ok) return false;
   TrayManager.getInstance().updateMenu();
   broadcastNodesChanged();
@@ -1481,6 +1486,7 @@ ipcMain.handle('care:get', () => care.snapshot());
 ipcMain.handle('care:retryNetwork', () =>
   SingBoxManager.getInstance().getState()==='running'&&recovery.request());
 ipcMain.handle('care:clear', () => care.clear());
+ipcMain.handle('care:mark', () => care.mark());
 ipcMain.handle('care:inspect', () => care.inspect());
 ipcMain.handle('care:check', async () => {
   await care.checkProxy();
@@ -1711,33 +1717,37 @@ ipcMain.handle('website:start', (_, input) => {
 ipcMain.handle('website:read', (_, id) => websites.read(desktopOwner, id));
 ipcMain.handle('website:cancel', (_, id) => websites.read(desktopOwner, id, true));
 
-// Speed Test
-ipcMain.handle('speedtest:latency', (_, url, nodeId) => {
-  const db = Database.getInstance();
-  const settings = db.getSettings();
-  const node = nodeId ? db.getNodes().find((n) => n.id === nodeId) : undefined;
-  const testUrl = url || settings.testUrl || 'http://cp.cloudflare.com/generate_204';
-  const timeoutMs = settings.testTimeoutMs || 5000;
-  return SpeedTestRunner.testLatency(
-    testUrl,
-    timeoutMs,
-    settings.mixedPort,
-    nodeId,
-    settings.clashApiPort || 9090,
-    node?.server,
-    node?.port
+// Speed tests must describe the node currently saved by the user, even
+// when a subscription refresh or an edit has deferred the next core reload.
+function speedProbe(nodeId?: string) {
+  const db = Database.getInstance(), core = SingBoxManager.getInstance();
+  const settings = db.getSettings(), pid = core.getPid();
+  const check = () => {
+    if (!nodeId) return;
+    if (core.getState() !== 'running' || pid !== core.getPid()) return '代理已断开或重启，请连接后重新测速';
+    if (settings.clashApiEnabled === false) return '核心 API 已关闭，无法通过指定节点测速';
+    const nodes = db.getNodes(), node = nodes.find(n => n.id === nodeId);
+    if (!node || node.credentialsUnavailable) return '节点不存在或凭据不可用';
+    if (!core.hasCurrentNode(node, nodes)) return '节点配置尚未生效，重连公网代理后再测';
+  };
+  return { settings, check };
+}
+ipcMain.handle('speedtest:latency', async (_, url, nodeId) => {
+  const { settings, check } = speedProbe(nodeId);
+  const result = check() || await SpeedTestRunner.testLatency(
+    url || settings.testUrl || undefined, settings.testTimeoutMs || 5000,
+    settings.mixedPort, nodeId, settings.clashApiPort || 9090
   );
+  const reason = typeof result === 'string' ? result : check();
+  return reason ? { latency: -1, via: 'unavailable', reason } : result;
 });
-ipcMain.handle('speedtest:download', (_, url, nodeId) => {
-  const settings = Database.getInstance().getSettings();
-  const downloadUrl = url || 'http://speed.cloudflare.com/__down?bytes=5000000';
-  return SpeedTestRunner.testDownload(
-    downloadUrl,
-    4,
-    settings.mixedPort,
-    nodeId,
-    settings.clashApiPort || 9090
+ipcMain.handle('speedtest:download', async (_, url, nodeId) => {
+  const { settings, check } = speedProbe(nodeId);
+  const result = check() || await SpeedTestRunner.testDownload(
+    url || undefined, 4, settings.mixedPort, nodeId, settings.clashApiPort || 9090
   );
+  const unavailable = typeof result === 'string' ? result : check();
+  return unavailable ? { unavailable } : result;
 });
 ipcMain.handle('speedtest:upload', async (_, ids: string[]) => {
   const db = Database.getInstance();

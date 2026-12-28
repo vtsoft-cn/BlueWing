@@ -1,4 +1,4 @@
-import { timelineLabels, type NetworkEvent, type TimelineKind } from '../types/networkCare';
+import { proxyConflict, timelineLabels, type NetworkEvent, type TimelineKind } from '../types/networkCare';
 
 export function connectionAge(ms: number) {
   if (ms < 1000) return '不足 1 秒';
@@ -8,7 +8,27 @@ export function connectionAge(ms: number) {
 }
 
 const relevant = new Set<TimelineKind>(['error', 'crashed', 'stopping', 'sleep', 'wake', 'control-offline',
-  'proxy-conflict', 'slow', 'fresh', 'backup', 'udp-active', 'rollback', 'hot-switch']);
+  'proxy-conflict', 'slow', 'fresh', 'backup', 'udp-active', 'rollback', 'hot-switch', 'handover', 'link-failed',
+  'tcp-restored', 'proxy-restored', 'proxy-unknown']);
+
+// A manual bookmark is useful even when the socket did not close. Recompute
+// the context as the following 30 seconds of samples arrive.
+export function reviewBookmark(events: NetworkEvent[], mark: NetworkEvent, app = '') {
+  const nearby = events.filter(e => Math.abs(e.at - mark.at) <= 30_000 &&
+    (relevant.has(e.kind) || ((e.kind === 'task-ended' || e.kind === 'task-at-stop') && (!app || app === e.app))))
+    .sort((a, b) => Math.abs(a.at - mark.at) - Math.abs(b.at - mark.at));
+  const hints = new Set<string>();
+  if (mark.proxy && proxyConflict(mark.proxy)) {
+    hints.add(mark.localPort ? '系统代理指向其他端口 ' + mark.localPort : '系统代理设置与预期不一致');
+  }
+  for (const item of nearby) {
+    if (item.kind === 'proxy-conflict' && mark.proxy && proxyConflict(mark.proxy)) continue;
+    const label = timelineLabels[item.kind];
+    hints.add(item.app ? item.app + ' ' + label : label);
+    if (hints.size === 3) break;
+  }
+  return hints.size ? '同期记录 · ' + [...hints].join('、') : '暂未记录到线路切换、代理异常或连接结束';
+}
 
 // Temporal proximity is evidence to inspect, never attribution. A reconnect
 // may not appear at all when a program reuses its TCP connection.

@@ -30,10 +30,6 @@ code { font: 12px/1.7 'Cascadia Code', Consolas, monospace; overflow-wrap: anywh
 .web-site-tabs button { flex:1; min-height:34px; }
 @keyframes web-spin { to { rotate: 1turn; } }
 @keyframes web-in { from { opacity: .35; translate: var(--from, 0) 0; } }
-@keyframes sheet-in { from { opacity: 0; scale: .97; translate: 0 9px; } }
-@keyframes shade-in { from { opacity: 0; } }
-@keyframes sheet-out { to { opacity: 0; scale: .97; translate: 0 9px; } }
-@keyframes shade-out { to { opacity: 0; } }
 
 .web-console { height: 100vh; height: 100dvh; overflow: hidden; }
 .web-console .bw-layout { display: flex; height: 100%; }
@@ -190,31 +186,19 @@ time { color: var(--bw-muted); font-variant-numeric: tabular-nums; }
 .loginHost .icon { margin-left: auto; }
 .login .secret { padding: 3px 5px 3px 13px; margin-top: 8px; }
 .login .secret input { font-size: 16px; }
+.login .secret input::-ms-reveal { display: none; }
 .wide { margin-top: 20px; width: 100%; font-size: 15px; min-height: 46px; }
 details { margin-top: 21px; padding-top: 16px; border-top: 1px solid var(--bw-line); }
 summary { color: var(--bw-muted); display: flex; align-items: center; gap: 6px; font-size: 13px; }
 details p { margin-top: 9px; }
-.sheet {
-  width: min(460px, 100% - 24px); color: var(--bw-ink); padding: 0; margin: auto;
-  max-height: calc(100dvh - 28px - env(safe-area-inset-bottom) - env(safe-area-inset-top));
-  box-shadow: 0 18px 70px #050f2e42; overscroll-behavior: contain;
-}
-.sheet[open], .toast { animation: sheet-in var(--bw-enter); }
-.sheet::backdrop { background: rgb(5 14 32 / 46%); animation: shade-in var(--bw-enter); }
-.sheet[data-exiting] { animation: sheet-out .2s ease-in both; pointer-events: none; }
-.sheet[data-exiting]::backdrop { animation: shade-out .2s ease-in both; }
-:root[data-reduce-motion] .sheet::backdrop { animation: none; }
-@media (prefers-reduced-motion: reduce) {
-  .sheet::backdrop { animation: none; }
-}
-.sheet > div { padding: 14px var(--bw-padding) var(--bw-padding); }
+.toast { animation: sheet-in var(--bw-enter); }
 .sheet .row { margin-bottom: 14px; }
 .sheet h2 { margin-right: auto; font-size: 18px; font-weight: 660; }
 .sheet .field, .sheet .options { margin-bottom: 12px; }
 .sheet form label + label { margin-top: 14px; }
 .sheet .bw-outlet-list { margin-top: 12px; }
 .sheet .bw-outlet-list button { min-width: 0; }
-.web-theme { width: min(640px, 100% - 24px); }
+.sheet.web-theme { width: min(640px, 100% - 24px); }
 .web-theme > div > .row {
   position: sticky; top: 0; z-index: 4; background: var(--bw-card);
   padding: 10px var(--bw-padding); margin: -14px calc(-1 * var(--bw-padding)) 4px;

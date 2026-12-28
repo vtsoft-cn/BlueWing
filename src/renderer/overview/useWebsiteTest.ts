@@ -64,16 +64,27 @@ export function useWebsiteTest(api?: WebsiteAPI, web = false) {
     setError('');
     setRun(undefined);
   }
-  async function submit() {
-    if (!api || lock.current) return;
+  // Starting another preset must never cancel the current run, even on a double tap.
+  async function request(input?: WebsiteInput) {
+    if (!api || lock.current || (input ? busy : !busy)) return;
     lock.current = true;
     ++revision.current;
     setPending(true);
     setError('');
     try {
-      receive(id ? await api.cancel(id) : await api.start(websiteInput({ url, seconds })));
+      if (input) {
+        setRun(undefined);
+        updateUrl(input.url);
+        updateSeconds(input.seconds);
+        receive(await api.start(websiteInput(input)));
+      } else {
+        receive(await api.cancel(id));
+      }
     } catch (e) { setError(message(e)); }
     finally { lock.current = false; setPending(false); }
   }
-  return { url, seconds, run, error, pending, busy, edit, submit, available: !!api };
+  const start = (input: WebsiteInput) => request(input);
+  const stop = () => request();
+  const submit = () => busy ? stop() : start({ url, seconds });
+  return { url, seconds, run, error, pending, busy, edit, start, stop, submit, available: !!api };
 }

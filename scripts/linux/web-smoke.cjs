@@ -64,9 +64,13 @@ async function client(t, secure = false) {
         ...(secure && { checkServerIdentity: (_, cert) => require('node:tls').checkServerIdentity('127.0.0.1', cert) }),
         headers: { ...(data && {Origin:origin,'Content-Type':'application/json'}), ...(token && {Authorization:'Bearer '+token}), ...overrides },
       }, res => {
-        let body = '';
-        res.on('data', chunk => { body += chunk; });
-        res.on('end', () => resolve({ status:res.statusCode, body, headers:res.headers }));
+        const chunks = [];
+        res.on('data', chunk => chunks.push(chunk));
+        res.on('end', () => {
+          const bytes = Buffer.concat(chunks);
+          const body = res.headers['content-encoding'] === 'gzip' ? require('node:zlib').gunzipSync(bytes) : bytes;
+          resolve({status:res.statusCode,body:body.toString(),headers:res.headers,bytes:bytes.length});
+        });
       });
       request.on('error',reject);
       request.on('timeout', () => request.destroy(Error('timeout')));
@@ -107,7 +111,15 @@ test('HTTPS login, host + origin checks, logout, password rotation and rate limi
   assert.equal(page.headers['cache-control'], 'no-store');
   const asset = page.body.match(/src="(\/assets\/[^"]+\.js)"/)?.[1];
   assert.ok(asset);
-  assert.match((await c.raw(asset)).headers['cache-control'], /immutable/);
+  const plain = await c.raw(asset);
+  const packed = await c.raw(asset,undefined,{'Accept-Encoding':'br, gzip, deflate'});
+  assert.match(plain.headers['cache-control'], /immutable/);
+  assert.equal(plain.headers.vary,'Accept-Encoding');
+  assert.equal(packed.headers['content-encoding'],'gzip');
+  assert.equal(packed.body,plain.body);
+  assert.ok(packed.bytes < plain.bytes);
+  assert.equal((await c.raw(asset,undefined,{'Accept-Encoding':'gzip;q=0, *'})).headers['content-encoding'],undefined);
+  assert.equal((await c.raw('/api/state',undefined,{'Accept-Encoding':'gzip'})).headers['content-encoding'],undefined);
   assert.equal((await c.raw('/api/traffic')).status,401);
   assert.equal((await c.raw('/api/state')).status,401);
   assert.equal((await c.raw('/api/command',{op:'start'})).status,401);

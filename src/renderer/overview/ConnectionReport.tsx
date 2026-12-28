@@ -4,6 +4,7 @@ import type {ApplicationTraffic,ProxyNode} from '../../types';
 import type {VpnSnapshot} from '../../types/corporateVpn';
 import type {NetworkSnapshot,LogFocus} from '../../types/networkCare';
 import type {PublicPolicy,RuleLookup} from '../../types/publicPolicy';
+import {targets} from '../../utils/website';
 import {useRuleLookup} from './useRuleLookup';
 import type {RecoveryStatus} from '../../types/recovery';
 import {describeRecovery} from '../../types/recovery';
@@ -17,14 +18,15 @@ export type DesktopEvidence={
   focus?:string;paths:(name?:string)=>void;
 };
 const time=(at:number)=>new Date(at).toLocaleTimeString('zh-CN',{hour12:false});
-const presets=[['Codex','chatgpt.com'],['GitHub','github.com'],['Figma','www.figma.com'],['YouTube','www.youtube.com']];
 export function ConnectionReport({policy,running,ctx,desktop,events,recovery,logs,onTest,onCheck,retry,lookup,now=Date.now()}:{
   lookup?:RuleLookup;
   policy?:PublicPolicy;running:boolean;ctx:{hasProxy:boolean;names:Record<string,string>};
   desktop?:DesktopEvidence;events?:ReportEvent[];recovery?:RecoveryStatus;now?:number;
   logs:(event?:LogFocus)=>void;onTest:(origin:string)=>void;onCheck?:(d?:Destination)=>void;retry:()=>void;
 }){
-  const [processName,pick]=useState(desktop?.focus||'');
+  const [chosenApp,pick]=useState(desktop?.focus||'');
+  const [suggestedApp,suggest]=useState('');
+  const processName=chosenApp||suggestedApp;
   const [query,edit]=useState('');
   const [dest,update]=useState<Destination>();
   const [invalid,show]=useState(false);
@@ -49,18 +51,20 @@ export function ConnectionReport({policy,running,ctx,desktop,events,recovery,log
     <header><h3><Activity size={18}/>连接排查</h3>
       <button className="bw-link" onClick={()=>logs()}>查看原始日志<ArrowRight size={14}/></button></header>
     <form onSubmit={e=>{e.preventDefault();select(query);}}>
-      {desktop&&<select aria-label="排查应用" value={processName} onChange={e=>pick(e.target.value)}>
+      {desktop&&<select aria-label="排查应用" value={processName} onChange={e=>{pick(e.target.value);suggest('');}}>
         <option value="">选择应用</option>
         {names.map(name=><option key={name} value={name}>{name}</option>)}</select>}
       <label><Globe2 size={16}/><input aria-label="网站或 IP 地址" value={query} autoComplete="off" spellCheck={false}
         placeholder="域名、网址或 IP 地址" aria-invalid={invalid}
-        onChange={e=>{edit(e.target.value);update(undefined);onCheck?.();show(false);}}/></label>
+        onChange={e=>{edit(e.target.value);suggest('');update(undefined);onCheck?.();show(false);}}/></label>
       <button className="bw-primary" disabled={!query.trim()} type="submit"><Search size={15}/>检查</button>
     </form>
     {invalid&&<small role="alert">请输入有效的域名、网站或 IP 地址，请勿包含账号密码。</small>}
     <div className="bw-report-presets">
-      {[...presets,['国内网站','www.baidu.com']].map(([label,host])=><button key={label} type="button" onClick={()=>{
-        if(desktop&&label==='Codex')pick(inspectProcess('Codex',list)?.name||'Codex');
+      {[...targets,['国内网站','www.baidu.com']].map(([label,host])=><button key={label} type="button" onClick={()=>{
+        // Preselect only when the user hasn't explicitly pinned an application.
+        suggest(!desktop||chosenApp?'':label==='Codex'?inspectProcess(label,list)?.name||label:
+          label==='Figma'?inspectProcess(label,list)?.name||'':'');
         select(host);
       }}>{label}</button>)}
       <span>{desktop?'本机':'服务器'}匹配，不访问网站</span>

@@ -50,6 +50,7 @@ module.exports = async function testNetworkCare({ipcMain,values,page,win,capture
   replace('care:get',()=>care.snapshot());
   replace('care:inspect',()=>care.inspect());
   replace('care:clear',()=>care.clear());
+  replace('care:mark',()=>care.mark());
   replace('care:check',()=>care.checkProxy());
   replace('care:reclaim',async()=>{ reclaimed++; external=false; await care.checkProxy(); return true; });
   replace('care:pending',(_,action)=>{
@@ -122,6 +123,21 @@ module.exports = async function testNetworkCare({ipcMain,values,page,win,capture
   await press('故障回看');
   await ready('!!document.querySelector(".bw-chronicle")');
   await shot('history');
+  await care.inspect(false);
+  await press('标记卡顿');
+  await press('标记卡顿');
+  await ready('document.querySelector(".bw-bookmark")?.innerText.includes("4 条长连接")');
+  await press('我的标记');
+  assert.equal(await js('document.querySelectorAll(".bw-chronicle li").length'),1);
+  assert.ok(await js('document.querySelector(".bw-bookmark").innerText.includes("7890")'));
+  assert.equal(reclaimed,0);
+  await shot('bookmark');
+  await click('.bw-chronicle li button');
+  await ready('document.querySelector(".bw-log-line[aria-current=true]")?.innerText.includes("手动标记卡顿")');
+  assert.ok(await js('document.body.innerText.includes("前后 30 秒")'));
+  await press('返回故障回看');
+  await press('全部事件');
+  console.log('PASS bookmark double click, incident context, raw logs and no proxy changes');
   await press('查看最近异常');
   await ready('document.querySelector(".bw-log-line[aria-current=true]")?.innerText.includes("代理设置与预期不一致")');
   await press('返回故障回看');

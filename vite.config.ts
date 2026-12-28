@@ -18,9 +18,14 @@ export default defineConfig({
   build: {
     outDir: path.join(__dirname, 'dist/renderer'),
     emptyOutDir: true,
+    // Load the shared desktop theme once. A panel's first visit then needs
+    // only its JavaScript, and standalone UI fixtures use the same cascade.
+    cssCodeSplit: false,
     rollupOptions: {
       output: {
         manualChunks(id) {
+          // qrMedia imports both codecs on demand. Don't pull them into the startup vendor bundle.
+          if (id.includes('/node_modules/jsqr/') || id.includes('/node_modules/qrcode-generator/')) return;
           if (id.includes('/node_modules/')) return id.includes('/lucide-react/') ? 'icons' : 'vendor';
         },
       },

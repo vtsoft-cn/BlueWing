@@ -17,19 +17,22 @@ import {
   Check,
   AlertTriangle,
 } from 'lucide-react';
-import { ProxyNode } from '../../types';
+import type { ProxyNode } from '../../types';
+import { measureNode, speedPatch, supportsTcpPing, type SpeedMode, type SpeedSample } from '../../utils/nodeSpeed';
 import { detectRegion } from './Nodes';
 
 interface SingleNodeSpeedModalProps {
+  coreRunning: boolean;
   node: ProxyNode;
   isActive: boolean;
   onSelectNode: (id: string) => void;
-  onSaveNodePing: (nodeId: string, ping: number, httpLatency?: number, downloadSpeed?: number) => void;
+  onSaveNodePing: (nodeId: string, patch: Partial<ProxyNode>) => Promise<boolean>;
   onClose: () => void;
 }
 
 export const SingleNodeSpeedModal: React.FC<SingleNodeSpeedModalProps> = ({
   node,
+  coreRunning,
   isActive,
   onSelectNode,
   onSaveNodePing,
@@ -39,6 +42,7 @@ export const SingleNodeSpeedModal: React.FC<SingleNodeSpeedModalProps> = ({
     <ModalShell overlayClassName="bg-black/60 z-[200]" onClose={onClose}>
       <SingleNodeSpeedPanel
         node={node}
+        coreRunning={coreRunning}
         isActive={isActive}
         onSelectNode={onSelectNode}
         onSaveNodePing={onSaveNodePing}
@@ -51,174 +55,67 @@ export const SingleNodeSpeedModal: React.FC<SingleNodeSpeedModalProps> = ({
 // 面板必须是 ModalShell 的真实子组件:useModalClose 的 Context 只提供给 children
 const SingleNodeSpeedPanel: React.FC<SingleNodeSpeedModalProps> = ({
   node,
+  coreRunning,
   isActive,
   onSelectNode,
   onSaveNodePing,
   onClose,
 }) => {
-  const [tcpPing, setTcpPing] = useState<number | null>(node.ping !== undefined ? node.ping : null);
-  const [httpLatency, setHttpLatency] = useState<number | null>(null);
-  /** HTTP 探测附注:失败原因,或"核心未运行仅 TCP 兜底"说明 */
-  const [httpNote, setHttpNote] = useState<string | null>(null);
-  const [downloadSpeed, setDownloadSpeed] = useState<number | null>(null);
-
-  const [isTestingTcp, setIsTestingTcp] = useState(false);
-  const [isTestingHttp, setIsTestingHttp] = useState(false);
-  const [isTestingDownload, setIsTestingDownload] = useState(false);
-  const [isTestingAll, setIsTestingAll] = useState(false);
+  const hasTcp = supportsTcpPing(node);
+  const [sample, setSample] = useState<SpeedSample>({});
+  const [stage, setStage] = useState<SpeedMode>();
+  const running = useRef<AbortController | null>(null);
   const [savedSuccess, setSavedSuccess] = useState(false);
-  // 核心运行态:未运行时 HTTP 退化为 TCP 兜底、吞吐不可测,需横幅告知(与测速页一致)
-  const [coreOff, setCoreOff] = useState(false);
+  const coreOff = !coreRunning;
+  const tcpPing = hasTcp ? sample.ping ?? node.ping ?? null : null;
+  const httpLatency = sample.httpLatency ?? null;
+  const httpNote = sample.httpError ?? null;
+  const downloadSpeed = sample.downloadSpeed ?? null;
+  const isTestingTcp = stage === 'ping';
+  const isTestingHttp = stage === 'latency';
+  const isTestingDownload = stage === 'download';
+  const isAnyRunning = stage != null;
 
-  useEffect(() => {
-    let mounted = true;
-    const update = (s: string) => {
-      if (mounted) setCoreOff(s !== 'running');
-    };
-    window.electronAPI?.core
-      .getState()
-      .then(update)
-      .catch(() => {});
-    const unsub = window.electronAPI?.core.onStateChange(update);
-    return () => {
-      mounted = false;
-      unsub?.();
-    };
+  useEffect(() => () => {
+    running.current?.abort();
+    running.current = null;
   }, []);
 
-  const stopRequestedRef = useRef(false);
   const region = detectRegion(node.name, node.server);
 
-  // 1. Single TCP ping test
-  const handleTestTcp = async () => {
-    if (!window.electronAPI || isTestingTcp) return;
-    setIsTestingTcp(true);
+  async function test(mode: SpeedMode) {
+    const api = window.electronAPI;
+    if (!api || running.current || (coreOff && mode !== 'ping')) return;
+    const controller = new AbortController();
+    running.current = controller;
+    setSavedSuccess(false);
     try {
-      const res = await window.electronAPI.nodes.ping(node.server, node.port);
-      setTcpPing(res.time);
-    } catch {
-      setTcpPing(-1);
+      const result = await measureNode(api, node, mode, controller.signal, setStage);
+      if (!result || controller.signal.aborted) return;
+      setSample(previous => {
+        if (mode === 'full') return result;
+        if (mode === 'download') return { ...previous, downloadSpeed: undefined, downloadSkipped: undefined, ...result };
+        if (mode === 'latency') return { ...previous, httpLatency: undefined, httpError: undefined, httpSkipped: false, ...result };
+        return { ...previous, ...result };
+      });
     } finally {
-      setIsTestingTcp(false);
+      if (running.current === controller) {
+        running.current = null;
+        setStage(undefined);
+      }
     }
-  };
+  }
 
-  // 2. Single HTTP latency test
-  const handleTestHttp = async () => {
-    if (!window.electronAPI || isTestingHttp) return;
-    setIsTestingHttp(true);
+  async function handleSaveToNode() {
+    const patch = speedPatch(sample);
+    if (!patch || isAnyRunning) return;
     try {
-      const res = await window.electronAPI.speedTest.testLatency(undefined, node.id);
-      setHttpLatency(res.latency);
-      setHttpNote(
-        res.reason ||
-          (res.via === 'tcp-fallback' && res.latency > 0 ? '核心未运行,当前为 TCP 兜底时延(不代表代理可用)' : null)
-      );
+      if (!await onSaveNodePing(node.id, patch)) throw Error();
+      setSavedSuccess(true);
     } catch {
-      setHttpLatency(-1);
-      setHttpNote('探测请求失败');
-    } finally {
-      setIsTestingHttp(false);
+      toast.error('测速结果未保存，请确认节点仍然存在且配置未更改');
     }
-  };
-
-  // 3. Single Download test
-  const handleTestDownload = async () => {
-    if (!window.electronAPI || isTestingDownload) return;
-    setIsTestingDownload(true);
-    try {
-      const speed = await window.electronAPI.speedTest.testDownload(undefined, node.id);
-      setDownloadSpeed(speed);
-    } catch {
-      setDownloadSpeed(0);
-    } finally {
-      setIsTestingDownload(false);
-    }
-  };
-
-  // 4. Sequential full test
-  const handleTestAll = async () => {
-    if (!window.electronAPI || isTestingAll) return;
-    setIsTestingAll(true);
-    stopRequestedRef.current = false;
-
-    // Step 1: TCP Ping
-    setIsTestingTcp(true);
-    let latestTcp = tcpPing;
-    try {
-      const res = await window.electronAPI.nodes.ping(node.server, node.port);
-      latestTcp = res.time;
-      setTcpPing(latestTcp);
-    } catch {
-      latestTcp = -1;
-      setTcpPing(-1);
-    } finally {
-      setIsTestingTcp(false);
-    }
-
-    if (stopRequestedRef.current) {
-      setIsTestingAll(false);
-      return;
-    }
-
-    // Step 2: HTTP Latency
-    setIsTestingHttp(true);
-    try {
-      const res = await window.electronAPI.speedTest.testLatency(undefined, node.id);
-      setHttpLatency(res.latency);
-      setHttpNote(
-        res.reason ||
-          (res.via === 'tcp-fallback' && res.latency > 0 ? '核心未运行,当前为 TCP 兜底时延(不代表代理可用)' : null)
-      );
-    } catch {
-      setHttpLatency(-1);
-      setHttpNote('探测请求失败');
-    } finally {
-      setIsTestingHttp(false);
-    }
-
-    if (stopRequestedRef.current) {
-      setIsTestingAll(false);
-      return;
-    }
-
-    // Step 3: Download Throughput
-    setIsTestingDownload(true);
-    try {
-      const speed = await window.electronAPI.speedTest.testDownload(undefined, node.id);
-      setDownloadSpeed(speed);
-    } catch {
-      setDownloadSpeed(0);
-    } finally {
-      setIsTestingDownload(false);
-    }
-
-    setIsTestingAll(false);
-  };
-
-  const handleStop = () => {
-    stopRequestedRef.current = true;
-    window.electronAPI?.speedTest.cancel();
-    setIsTestingTcp(false);
-    setIsTestingHttp(false);
-    setIsTestingDownload(false);
-    setIsTestingAll(false);
-  };
-
-  const handleSaveToNode = () => {
-    const pingVal = tcpPing !== null ? tcpPing : (node.ping ?? -1);
-    // 0 / -1 是"测了但失败"(含被停止/挂死兜底),不是有效结果:不落库,保留节点原有真实值
-    const httpVal = httpLatency !== null && httpLatency > 0 ? httpLatency : undefined;
-    const dlVal = downloadSpeed !== null && downloadSpeed > 0 ? downloadSpeed : undefined;
-    if (downloadSpeed !== null && downloadSpeed <= 0) {
-      toast.info('下行吞吐未测得有效结果(测速失败),已保留原保存值');
-    }
-    onSaveNodePing(node.id, pingVal, httpVal, dlVal);
-    setSavedSuccess(true);
-    setTimeout(() => setSavedSuccess(false), 2000);
-  };
-
-  const isAnyRunning = isTestingTcp || isTestingHttp || isTestingDownload || isTestingAll;
+  }
 
   const formatSpeed = (bps: number | null): { value: string; unit: string; secondary?: string } => {
     if (bps === null) return { value: '-', unit: '' };
@@ -291,7 +188,7 @@ const SingleNodeSpeedPanel: React.FC<SingleNodeSpeedModalProps> = ({
         {coreOff && (
           <div className="flex items-start space-x-2 p-3 rounded-xl bg-amber-500/10 border border-amber-500/25 text-[11px] text-amber-600 dark:text-amber-400 leading-relaxed">
             <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
-            <span>代理核心未运行:HTTP 延迟将退化为 TCP 兜底时延(不代表代理可用),下行吞吐无法测得。</span>
+            <span>{hasTcp ? '当前可测 TCP 延迟。' : '此节点使用 UDP。'}连接代理后可测 HTTP 延迟和下载速度。</span>
           </div>
         )}
 
@@ -305,8 +202,8 @@ const SingleNodeSpeedPanel: React.FC<SingleNodeSpeedModalProps> = ({
                 <span>TCP 延迟</span>
               </span>
               <button
-                onClick={handleTestTcp}
-                disabled={isAnyRunning}
+                onClick={() => test('ping')}
+                disabled={isAnyRunning || !hasTcp}
                 className="p-1 rounded-md text-slate-400 hover:text-blue-500 hover:bg-slate-200/60 dark:hover:bg-slate-700/60 transition-colors disabled:opacity-40"
                 title="单独测试 TCP 延迟"
               >
@@ -319,7 +216,7 @@ const SingleNodeSpeedPanel: React.FC<SingleNodeSpeedModalProps> = ({
                 <div className="text-xs text-blue-500 animate-pulse font-medium">检测中...</div>
               ) : tcpPing !== null ? (
                 tcpPing === -1 ? (
-                  <div className="text-base font-bold text-rose-500">超时</div>
+                  <div className="text-base font-bold text-rose-500">未连通</div>
                 ) : (
                   <div className="flex items-baseline space-x-1">
                     <span
@@ -341,7 +238,7 @@ const SingleNodeSpeedPanel: React.FC<SingleNodeSpeedModalProps> = ({
               )}
             </div>
 
-            <div className="text-[10px] text-slate-400 leading-tight">直连握手时延</div>
+            <div className="text-[10px] text-slate-400 leading-tight">{hasTcp ? '服务器端口' : 'UDP 节点无需测 TCP'}</div>
           </div>
 
           {/* Card 2: HTTP Latency */}
@@ -352,8 +249,8 @@ const SingleNodeSpeedPanel: React.FC<SingleNodeSpeedModalProps> = ({
                 <span>HTTP 延迟</span>
               </span>
               <button
-                onClick={handleTestHttp}
-                disabled={isAnyRunning}
+                onClick={() => test('latency')}
+                disabled={isAnyRunning || coreOff}
                 className="p-1 rounded-md text-slate-400 hover:text-blue-500 hover:bg-slate-200/60 dark:hover:bg-slate-700/60 transition-colors disabled:opacity-40"
                 title="单独测试 HTTP 延迟"
               >
@@ -367,7 +264,7 @@ const SingleNodeSpeedPanel: React.FC<SingleNodeSpeedModalProps> = ({
               ) : httpLatency !== null ? (
                 httpLatency === -1 ? (
                   <div className="text-base font-bold text-rose-500" title={httpNote ?? undefined}>
-                    握手失败
+                    请求失败
                   </div>
                 ) : (
                   <div className="flex items-baseline space-x-1">
@@ -400,7 +297,7 @@ const SingleNodeSpeedPanel: React.FC<SingleNodeSpeedModalProps> = ({
               }`}
               title={httpNote ?? undefined}
             >
-              {httpNote ? (httpNote.length > 42 ? `${httpNote.slice(0, 42)}…` : httpNote) : '代理真实响应时延'}
+              {sample.httpSkipped ? 'HTTP 未测' : '通过节点请求测速网址'}
             </div>
           </div>
 
@@ -412,8 +309,8 @@ const SingleNodeSpeedPanel: React.FC<SingleNodeSpeedModalProps> = ({
                 <span>下行吞吐</span>
               </span>
               <button
-                onClick={handleTestDownload}
-                disabled={isAnyRunning}
+                onClick={() => test('download')}
+                disabled={isAnyRunning || coreOff}
                 className="p-1 rounded-md text-slate-400 hover:text-blue-500 hover:bg-slate-200/60 dark:hover:bg-slate-700/60 transition-colors disabled:opacity-40"
                 title="单独测试下行速率"
               >
@@ -446,16 +343,15 @@ const SingleNodeSpeedPanel: React.FC<SingleNodeSpeedModalProps> = ({
             </div>
 
             <div className="text-[10px] text-slate-400 leading-tight">
-              {speedData.secondary ? speedData.secondary : '5MB 采样测速'}
+              {sample.downloadSkipped ? '下载未测' : speedData.secondary || '5 MB 采样测速'}
             </div>
           </div>
         </div>
 
-        {/* Proxy handshake failure banner: TCP 可达但代理通道故障(如 REALITY 被 CDN 拦截) */}
-        {httpLatency === -1 && httpNote && (
+        {(httpNote || sample.downloadSkipped) && (
           <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/25 text-[11px] text-rose-600 dark:text-rose-400 leading-relaxed flex items-start space-x-2">
             <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
-            <span>{httpNote}</span>
+            <span>{httpNote || sample.downloadSkipped}</span>
           </div>
         )}
 
@@ -497,7 +393,8 @@ const SingleNodeSpeedPanel: React.FC<SingleNodeSpeedModalProps> = ({
             ) : (
               <button
                 onClick={handleSaveToNode}
-                className="px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700 text-xs font-medium flex items-center space-x-1.5 transition-colors"
+                disabled={isAnyRunning || savedSuccess || !speedPatch(sample)}
+                className="disabled:opacity-60 px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700 text-xs font-medium flex items-center space-x-1.5 transition-colors"
               >
                 {savedSuccess ? (
                   <>
@@ -507,7 +404,7 @@ const SingleNodeSpeedPanel: React.FC<SingleNodeSpeedModalProps> = ({
                 ) : (
                   <>
                     <Save className="w-3.5 h-3.5 text-slate-400" />
-                    <span>保存延迟结果</span>
+                    <span>保存结果</span>
                   </>
                 )}
               </button>
@@ -517,7 +414,7 @@ const SingleNodeSpeedPanel: React.FC<SingleNodeSpeedModalProps> = ({
           <div className="flex items-center space-x-2">
             {isAnyRunning ? (
               <button
-                onClick={handleStop}
+                onClick={() => running.current?.abort()}
                 className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold flex items-center space-x-1.5 transition-colors"
               >
                 <Square className="w-3.5 h-3.5 fill-current" />
@@ -525,11 +422,12 @@ const SingleNodeSpeedPanel: React.FC<SingleNodeSpeedModalProps> = ({
               </button>
             ) : (
               <button
-                onClick={handleTestAll}
-                className="px-5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 dark:bg-blue-500 dark:hover:bg-blue-400 text-white text-xs font-semibold flex items-center space-x-1.5 shadow-sm shadow-blue-500/25 transition-colors"
+                onClick={() => test(coreOff ? 'ping' : 'full')}
+                disabled={coreOff && !hasTcp}
+                className="disabled:opacity-40 px-5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 dark:bg-blue-500 dark:hover:bg-blue-400 text-white text-xs font-semibold flex items-center space-x-1.5 shadow-sm shadow-blue-500/25 transition-colors"
               >
                 <Play className="w-3.5 h-3.5 fill-current" />
-                <span>全面测速</span>
+                <span>{coreOff && hasTcp ? '测试 TCP' : '全面测速'}</span>
               </button>
             )}
 

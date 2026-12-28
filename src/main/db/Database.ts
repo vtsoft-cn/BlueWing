@@ -1,4 +1,5 @@
 import { desktopSettings, linux } from '../system/Desktop';
+import { sameNodeConfig } from '../../utils/nodeIdentity';
 import { defaultDns, defaultRules, defaultSettings } from '../core/Defaults';
 import path from 'path';
 import fs from 'fs';
@@ -394,23 +395,23 @@ export class Database {
   }
 
   /** 字段级补丁(测速/星标等),id 不可变;高频调用走去抖落盘 */
-  public updateNodeFields(id: string, patch: Partial<ProxyNode>): boolean {
+  public updateNodeFields(id: string, patch: Partial<ProxyNode>, expected?: ProxyNode): boolean {
     const idx = this.nodes.findIndex((n) => n.id === id);
-    if (idx < 0) return false;
+    if (idx < 0 || (expected && !sameNodeConfig(this.nodes[idx], expected))) return false;
     this.nodes[idx] = { ...this.nodes[idx], ...patch, id };
     this.saveDebounced();
     return true;
   }
 
-  public bulkUpdateNodeFields(patches: { id: string; patch: Partial<ProxyNode> }[]): number {
+  public bulkUpdateNodeFields(patches: { id: string; patch: Partial<ProxyNode>; expected?: ProxyNode }[]): number {
     if (patches.length === 0) return 0;
-    const map = new Map(patches.map((p) => [p.id, p.patch]));
+    const map = new Map(patches.map(p => [p.id, p]));
     let applied = 0;
     this.nodes = this.nodes.map((node) => {
-      const patch = map.get(node.id);
-      if (!patch) return node;
+      const change = map.get(node.id);
+      if (!change || (change.expected && !sameNodeConfig(node, change.expected))) return node;
       applied++;
-      return { ...node, ...patch, id: node.id };
+      return { ...node, ...change.patch, id: node.id };
     });
     if (applied > 0) this.saveDebounced();
     return applied;

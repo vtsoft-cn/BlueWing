@@ -1,11 +1,11 @@
-import { Activity, ArrowRight, ChevronDown, CircleAlert, CircleCheck, Clock3, Globe2, Info, LoaderCircle,
-  Play, RefreshCw, Route, ScanLine, Square, Timer } from 'lucide-react';
-import { firstByte, finished, runningWebsite, websiteModes, type WebsiteMode, type WebsiteRun } from '../../types/website';
+import { Activity, ArrowRight, ChevronDown, CircleAlert, Globe2, Info, LoaderCircle,
+  Play, RefreshCw, ScanLine, Square, Timer } from 'lucide-react';
+import { runningWebsite, type WebsiteRun } from '../../types/website';
 import { targets } from '../../utils/website';
-import { finding, modeNames, phases, problem, stages } from '../../utils/websiteResult';
+import { finding, phases } from '../../utils/websiteResult';
 import { Segment } from '../components/Segment';
 import type { useWebsiteTest } from './useWebsiteTest';
-import './website.css';
+import { elapsed, WebsitePaths } from './WebsitePaths';
 
 type Props = {
   test: ReturnType<typeof useWebsiteTest>;
@@ -16,46 +16,14 @@ type Props = {
   onDns?: () => void;
 };
 const durations = [[0, '快速对比'], [60, '空闲 1 分钟'], [300, '空闲 5 分钟']] as const;
-const elapsed = (ms?: number) => ms === undefined ? '—' : ms + ' ms';
-
-function Path({ run, mode, max }: { run?: WebsiteRun; mode: WebsiteMode; max: number }) {
-  const s = run?.[mode];
-  const pending = s && !finished(s);
-  const error = s && problem(s);
-  const waiting = s?.stage === 'idle' && pending;
-  const total = s && firstByte(s);
-  const Icon = mode === 'rule' ? Route : Globe2;
-  const status = (code: number) => <span className="wt-status" data-ok={code < 300}>HTTP {code}</span>;
-  return <div className="wt-path" data-path={mode}>
-    <div className="wt-route">
-      <strong><Icon size={16}/>{modeNames[mode]}</strong>
-      {s?.outlet && <span className="wt-outlet" title={s.outlet}>{s.outlet}{s.protocol && ' · ' + s.protocol}</span>}
-      {!s && <span className="wt-outlet">{mode === 'rule' ? '按网站规则选择出口' : '默认使用所选代理节点'}</span>}
-      {s?.status && status(s.status)}
-      <strong className="wt-value">{elapsed(total)}</strong>
-    </div>
-    <div className="wt-track" aria-hidden="true" data-loading={pending && !s.status}>
-      {phases.map(({key}) => <i key={key} data-phase={key}
-        style={{width: (s?.[key] ?? 0) / max * 100 + '%'}}/>)}
-    </div>
-    {s && (pending || error || s.reuseStatus) && <div className="wt-note" data-issue={!!error && s.failure !== 'cancelled'}>
-      {error ? <><CircleAlert size={14}/>{error}</>
-        : waiting ? <><Clock3 size={14}/>保持原连接，{s.remaining ?? run?.seconds} 秒后复测</>
-        : pending ? <><LoaderCircle className="wt-spin" size={14}/>{stages[s.stage]}中…</>
-        : <><CircleCheck size={14}/>原连接复用成功 · {elapsed(s.reuseMs)} {s.reuseStatus && status(s.reuseStatus)}</>}
-    </div>}
-  </div>;
-}
 
 function Breakdown({ run }: { run?: WebsiteRun }) {
-  const max = Math.max(1, ...websiteModes.map(mode =>
-    phases.reduce((sum, {key}) => sum + (run?.[mode][key] ?? 0), 0)));
   return <section className="bw-card wt-results" aria-label="首次响应耗时">
     <div className="wt-heading">
       <h3><Activity size={17}/>首次响应耗时</h3>
       <span>{run ? new Date(run.startedAt).toLocaleTimeString('zh-CN', {hour12:false}) + ' · ' + run.node : '两种模式使用同一时间刻度'}</span>
     </div>
-    {websiteModes.map(mode => <Path key={mode} run={run} mode={mode} max={max}/>)}
+    <WebsitePaths run={run}/>
     <div className="wt-phases">
       {phases.map(({ name, key }) => <div key={key}>
         <span><i data-phase={key}/>{name}</span>

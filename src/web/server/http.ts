@@ -1,6 +1,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
+import { gzipSync } from 'node:zlib';
 import { RequestError } from './storage';
 import type { Access } from './access';
 import type { Manager } from './manager';
@@ -11,10 +12,16 @@ const types: Record<string, string> = {
 };
 
 function assets() {
-  const files = new Map<string, { type: string; data: Buffer }>();
+  const files = new Map<string, { type: string; data: Buffer; gzip?: Buffer }>();
   function add(url: string, file: string) {
     const type = types[path.extname(file)];
-    if (type) files.set(url, { type, data: fs.readFileSync(file) });
+    if (!type) return;
+    const data = fs.readFileSync(file);
+    // Compress only static text, once per server. Never compress user data,
+    // authentication responses or already encoded images.
+    const gzip = data.length >= 1024 && (type.startsWith('text/') || type === 'image/svg+xml')
+      ? gzipSync(data) : undefined;
+    files.set(url, { type, data, gzip });
   }
   add('/', 'public/index.html');
   for (const name of fs.readdirSync('public/assets')) add('/assets/' + name, path.join('public/assets', name));
@@ -60,6 +67,14 @@ export function handler(manager: Manager, access: Access, hosts: string[], schem
         // document, login responses, errors or any authenticated data.
         if (url.startsWith('/assets/')) res.setHeader('Cache-Control', 'private, max-age=31536000, immutable');
         res.setHeader('Content-Type', file.type);
+        if (file.gzip) {
+          res.setHeader('Vary', 'Accept-Encoding');
+          const gzip = /(?:^|,)\s*gzip\s*(?:;\s*q\s*=\s*([\d.]+))?\s*(?:,|$)/i.exec(req.headers['accept-encoding'] || '');
+          if (gzip && Number(gzip[1] ?? 1) > 0) {
+            res.setHeader('Content-Encoding', 'gzip');
+            return res.end(file.gzip);
+          }
+        }
         return res.end(file.data);
       }
       if (!url.startsWith('/api/')) throw new RequestError('页面不存在。', 404);

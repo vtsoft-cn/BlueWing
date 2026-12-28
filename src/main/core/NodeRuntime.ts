@@ -1,6 +1,7 @@
 import type { ProxyNode, RouteRule } from '../../types';
-import { nodeKey } from '../net/Profiles';
+import { sameNodeConfig } from '../../utils/nodeIdentity';
 import { canPairUdp } from '../../utils/routingPools';
+export { sameNodeConfig };
 
 // Associate the loaded configuration with the inputs it really used. The
 // diagnostic JSON on disk omits credentials, so it cannot detect an edited
@@ -9,11 +10,6 @@ const inputs = new WeakMap<object, ReadonlyMap<string, ProxyNode>>();
 export const runtimeNodes = (config: object) => inputs.get(config);
 export function recordNodeInputs(config: object, nodes: ProxyNode[]) {
   inputs.set(config, new Map(nodes.map(node => [node.id, node])));
-}
-
-export function sameNodeConfig(left: ProxyNode, right: ProxyNode) {
-  return left.id === right.id && left.protocolFallbackId === right.protocolFallbackId &&
-    !!left.credentialsUnavailable === !!right.credentialsUnavailable && nodeKey(left) === nodeKey(right);
 }
 
 export function canReuseNode(loaded: ReadonlyMap<string, ProxyNode>, next: ProxyNode, nodes: ProxyNode[]) {
