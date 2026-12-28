@@ -301,6 +301,41 @@ test('digest mismatch or a moved tag cannot publish', async () => {
   assert.ok(!moved.calls.includes('publish'));
 });
 
+test('a rebuilt tag stages verified attachments separately without republishing', async () => {
+  const {options, calls} = fixture();
+  const live = {id: 42, draft: false, immutable: false, target_commitish: 'a'.repeat(40)};
+  const stagedTag = 'staging-v1.2.3-' + sha.slice(0, 12);
+  const refs = [];
+  let staged;
+  options.find = async tag => {
+    assert.ok(tag === options.tag || tag === stagedTag);
+    return tag === options.tag ? live : staged;
+  };
+  options.api.getCommit = async ({ref}) => {
+    refs.push(ref);
+    return {data: {sha}};
+  };
+  staged = await createRelease(options);
+  assert.equal(staged.tag_name, stagedTag);
+  assert.equal(staged.target_commitish, sha);
+  assert.equal(staged.draft, true);
+  assert.deepEqual(calls, ['draft', ...options.assets]);
+  assert.deepEqual(refs, ['refs/tags/v1.2.3', 'refs/tags/v1.2.3']);
+  staged.assets = [{name: 'setup.exe', state: 'uploaded', digest: digest('setup.exe')}];
+  calls.length = 0;
+  assert.equal(await createRelease(options), staged);
+  assert.deepEqual(calls, ['SHA256SUMS.txt']);
+  calls.length = 0;
+  staged.target_commitish = live.target_commitish;
+  await assert.rejects(createRelease(options), /overwrite/);
+  live.immutable = true;
+  await assert.rejects(createRelease(options), /overwrite/);
+  live.immutable = false;
+  live.target_commitish = sha;
+  await assert.rejects(createRelease(options), /overwrite/);
+  assert.deepEqual(calls, []);
+});
+
 test('retries leave existing releases alone and resume only the matching draft', async () => {
   const {options, calls} = fixture();
   for (const other of [{draft: false}, {draft: true, body: 'manual draft'}]) {

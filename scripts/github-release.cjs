@@ -157,9 +157,15 @@ async function createRelease({ api, find, repo, tag, sha, pending, assets, read,
     assert.equal(data.sha, sha, 'Release tag no longer points at the tested commit');
   };
   await checkTag();
-  const existing = await find(tag);
+  const current = await find(tag);
+  // A recreated tag may still have a live release. Stage its replacement
+  // separately and leave promotion to the maintainer after verification.
+  const reissue = current?.draft === false && current.immutable === false &&
+    /^[0-9a-f]{40}$/.test(current.target_commitish) && current.target_commitish !== sha;
+  const draftTag = reissue ? `staging-${tag}-${sha.slice(0, 12)}` : tag;
+  const existing = reissue ? await find(draftTag) : current;
   if (existing) {
-    assert.ok(existing.draft && existing.body?.includes(marker),
+    assert.ok(existing.draft && existing.target_commitish === sha && existing.body?.includes(marker),
       'Refusing to overwrite an existing publication or unrelated draft');
   }
   const body = releaseBody(notes ?? versionNotes(tag) ?? {});
@@ -169,7 +175,7 @@ async function createRelease({ api, find, repo, tag, sha, pending, assets, read,
     body,
   ].filter(Boolean).join('\n\n');
   const draft = existing || (await api.createRelease({
-    ...repo, tag_name: tag, target_commitish: sha, name: tag, body: draftBody, draft: true, prerelease,
+    ...repo, tag_name: draftTag, target_commitish: sha, name: draftTag, body: draftBody, draft: true, prerelease,
   })).data;
   const ref = { ...repo, release_id: draft.id };
   const previous = draft.assets || [];
@@ -186,7 +192,7 @@ async function createRelease({ api, find, repo, tag, sha, pending, assets, read,
     assert.equal(response.data.digest, digest, name);
   }
   await checkTag();
-  if (pending.length) return draft;
+  if (pending.length || reissue) return draft;
   return (await api.updateRelease({ ...ref, draft: false, prerelease, body, name: tag })).data;
 }
 
@@ -226,7 +232,9 @@ async function upload({ github, context, core }) {
     assets,
     read: name => fs.readFileSync(path.join('release-downloads', name)),
   });
-  const status = release.draft ? 'Release 草稿' : release.prerelease ? '预发布' : '正式发布';
+  const status = release.draft
+    ? release.tag_name === tag ? 'Release 草稿' : '同版本重建草稿，原发布未变更'
+    : release.prerelease ? '预发布' : '正式发布';
   core.notice(`${status} · ${release.html_url}`);
   await core.summary.addLink(status, release.html_url).write();
 }
