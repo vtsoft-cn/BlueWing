@@ -343,10 +343,10 @@ public final class CompanyVpnService extends VpnService {
             Builder builder=new Builder().setSession("BlueWing · "+str(config,"name"))
                 .setMtu(1400).addAddress("172.19.0.1",30).addAddress("fdfe:dcba:9876::1",126)
                 .addRoute("0.0.0.0",0).addRoute("::",0).addDnsServer("172.19.0.2");
-            for(String name:routing.bypass()){
-                try{builder.addDisallowedApplication(name);}
-                catch(android.content.pm.PackageManager.NameNotFoundException ignored){log("已卸载 · "+name);}
-            }
+            routing.configureApps((name,allowed)->{
+                if(allowed)builder.addAllowedApplication(name);
+                else builder.addDisallowedApplication(name);
+            },name->log("已卸载 · "+name));
             try(ParcelFileDescriptor fd=builder.establish()){
                 if(fd==null)throw new IOException("未获得 Android VPN 授权");
                 check();

@@ -13,14 +13,18 @@ import android.view.animation.TranslateAnimation;
 import android.widget.*;
 import java.text.Collator;
 import java.util.*;
-import org.json.JSONArray;
+import org.json.JSONObject;
 
 /** Discover launchable packages once and resolve only the visible icons.
  * A recycled row must never inherit a pending icon or another app's switch. */
 final class Bypass extends Panel {
     private final Map<String,String> index=new LinkedHashMap<>();
     private final List<String> filtered=new ArrayList<>();
-    private final Set<String> excluded=new LinkedHashSet<>();
+    private final Set<String> excluded=new LinkedHashSet<>(),included=new LinkedHashSet<>();
+    private Set<String> selected;
+    private boolean only;
+    private LinearLayout selector;
+    private TextView tip;
     private final LruCache<String,Drawable.ConstantState> icons=new LruCache<>(48);
     private final Adapter adapter=new Adapter();
     private TextView summary,empty,apply,filterMode;
@@ -32,7 +36,7 @@ final class Bypass extends Panel {
     Bypass(MainActivity a){super(a);}
     @Override View render(){
         ProxyRouting saved=ProxyRouting.read(current());
-        excluded.addAll(saved.bypass());
+        restore(current());
         LinearLayout frame=frame("应用分流",true);
         apply=add(top(frame),link("分流预览",this::preview));
         boolean shortWide=!embedded()&&app.windowLayout().shortLandscape&&width()>=580;
@@ -44,7 +48,7 @@ final class Bypass extends Panel {
         if((shortWide?width()*.4:width())>=335){
             add(mode,badge(R.drawable.ic_route,s.icon),38,38,0);gap(mode,11);
         }
-        flex(mode,lines("国内网站直连","按域名和 IP 自动分流",3));
+        flex(mode,lines("国内网站直连","含国内 IP 和局域网设备",3));
         gap(mode,6);
         domestic=add(mode,new ThemeSwitch(app,saved.domestic()),48,48,0);
         domestic.setContentDescription("国内网站直连");
@@ -52,12 +56,15 @@ final class Bypass extends Panel {
         domestic.setOnCheckedChangeListener((b,checked)->{
             if(!restoring)save(r->r.put(ProxyRouting.DOMESTIC,checked));
         });
+        gap(options,shortWide?6:10);
+        selector=add(options,col());
+        bindMode();
         LinearLayout head=add(options,row());
         summary=flex(head,heading(""));
         filterMode=add(head,link("只看已选",()->{selectedOnly=!selectedOnly;show();}));
-        if(height()>395||shortWide){
-            TextView tip=add(options,note("所选应用不走公网代理。按网站分流时，请别选浏览器。"));
-            pad(tip,0,0,0,10);
+        if(height()>435||shortWide){
+            tip=add(options,note(""));
+            pad(tip,0,0,0,shortWide?0:9);
         }
         if(shortWide)gap(content,14);
         LinearLayout apps=shortWide?add(content,col(),0,M,6):add(content,col(),M,0,1);
@@ -95,7 +102,8 @@ final class Bypass extends Panel {
             return sorted;
         },values->{
             if(!app.active(this))return;
-            for(String name:excluded)index.put(name,values.getOrDefault(name,name));
+            for(String name:selected)index.put(name,values.getOrDefault(name,name));
+            for(String name:only?excluded:included)index.putIfAbsent(name,values.getOrDefault(name,name));
             index.putAll(values);ready=true;
             if(Motion.enabled(s)){
                 AnimationSet reveal=new AnimationSet(true);
@@ -109,29 +117,60 @@ final class Bypass extends Panel {
         });
         return frame;
     }
+    private void restore(JSONObject data){
+        excluded.clear();excluded.addAll(ProxyRouting.selection(data,false));
+        included.clear();included.addAll(ProxyRouting.selection(data,true));
+        only=data.optBoolean(ProxyRouting.ONLY,false);
+        selected=only?included:excluded;
+    }
+    private void bindMode(){
+        selector.removeAllViews();
+        add(selector,segment(new String[]{"排除选中应用","仅选中应用"},only?1:0,i->{
+            only=i==1;
+            selected=only?included:excluded;
+            selectedOnly=false;
+            // A new, empty allow list is just a view. Do not invert an existing
+            // exclusion list or change the saved policy before the first pick.
+            if(!awaitingPick())saveSelection();
+            show();
+        }));
+    }
+    private boolean awaitingPick(){return only&&selected.isEmpty();}
+    private void saveSelection(){
+        boolean useOnly=only;
+        Set<String> names=new LinkedHashSet<>(selected);
+        save(r->ProxyRouting.setApps(r,useOnly,names));
+    }
     private void show(){
         refresh();
         if(!ready)return;
         filtered.clear();
         for(Map.Entry<String,String> item:index.entrySet()){
-            if(selectedOnly&&!excluded.contains(item.getKey()))continue;
+            if(selectedOnly&&!selected.contains(item.getKey()))continue;
             if(search.isEmpty()||(item.getKey()+" "+item.getValue()).toLowerCase(Locale.ROOT).contains(search))
                 filtered.add(item.getKey());
         }
-        empty.setText(selectedOnly&&excluded.isEmpty()?"还没有直连应用":search.isEmpty()?"没有可选的应用":"没有匹配的应用");
+        empty.setText(selectedOnly&&selected.isEmpty()?(only?"还没有选中的应用":"还没有直连应用"):search.isEmpty()?"没有可选的应用":"没有匹配的应用");
         adapter.notifyDataSetChanged();list.setSelection(0);
     }
     private void select(String packageName,boolean checked){
-        if(checked)excluded.add(packageName);else excluded.remove(packageName);
-        JSONArray next=new JSONArray(excluded);
-        save(r->r.put(ProxyRouting.BYPASS,next));
+        if(!checked&&only&&selected.size()==1){
+            app.message("请先勾选其他应用，或切回排除模式");
+            adapter.notifyDataSetChanged();
+            return;
+        }
+        if(checked)selected.add(packageName);else selected.remove(packageName);
+        saveSelection();
         if(selectedOnly)show();
     }
     private void refresh(){
-        summary.setText(app.getString(R.string.excluded_app_count,excluded.size()));
+        summary.setText(app.getString(only?R.string.included_app_count:R.string.excluded_app_count,selected.size()));
         filterMode.setText(selectedOnly?"查看全部":"只看已选");
-        apply.setText(CompanyVpnService.routingPending()?"重连生效":"分流预览");
-        apply.setEnabled(saving==0);
+        filterMode.setEnabled(!awaitingPick());
+        if(tip!=null)tip.setText(only?(awaitingPick()?"选一个应用后保存，其余应用直连。":"只有选中应用参与分流，其余应用直连。"):
+            "选中应用始终直连，其余应用按上方设置分流。");
+        apply.setText(awaitingPick()?"请先选择应用":CompanyVpnService.routingPending()?"重连生效":"分流预览");
+        apply.setEnabled(saving==0&&!awaitingPick());
     }
     private void save(Mutation mutation){
         saving++;refresh();
@@ -152,18 +191,25 @@ final class Bypass extends Panel {
             "正在使用":"已保存 · 下次连接公网代理生效"));
         gap(sheet.form,10);
         LinearLayout panel=add(sheet.form,card());
-        changeRow(panel,"国内域名和 IP",live.domestic()?"直连":"代理",saved.domestic()?"直连":"代理");
-        changeRow(panel,"其他网站","代理","代理");
-        changeRow(panel,"始终直连",live.bypass().size()+" 个应用",saved.bypass().size()+" 个应用");
-        Set<String> all=new LinkedHashSet<>(live.bypass());all.addAll(saved.bypass());
+        changeRow(panel,"生效范围",live.scope(),saved.scope());
+        // A change of mode also changes the default for every unlisted app.
+        // Always name the new list, even when a listed app's route stays the same.
+        if(live.onlySelected()!=saved.onlySelected())
+            changeRow(panel,"其他应用",live.onlySelected()?"直连":"参与分流",saved.onlySelected()?"直连":"参与分流");
+        Set<String> entries=new LinkedHashSet<>(saved.apps());
+        if(live.onlySelected()==saved.onlySelected())entries.addAll(live.apps());
         int count=0;
-        for(String key:all)if(live.bypass().contains(key)!=saved.bypass().contains(key)){
-            if(count++<8)changeRow(panel,index.getOrDefault(key,key),live.bypass().contains(key)?"直连":"按网站分流",
-                saved.bypass().contains(key)?"直连":"按网站分流");
+        for(String key:entries){
+            if(pending&&live.onlySelected()==saved.onlySelected()&&live.usesProxyRules(key)==saved.usesProxyRules(key))continue;
+            if(count++<8)changeRow(panel,index.getOrDefault(key,key),live.usesProxyRules(key)?"参与分流":"直连",
+                saved.usesProxyRules(key)?"参与分流":"直连");
         }
-        if(count>8)add(sheet.form,note("另有 "+(count-8)+" 个应用发生变化。"));
+        if(count>8)add(sheet.form,note("另有 "+(count-8)+" 个应用，可在列表中查看。"));
+        changeRow(panel,"国内网站与局域网",live.domestic()?"直连":"代理",saved.domestic()?"直连":"代理");
+        changeRow(panel,"其他网站","代理","代理");
         gap(sheet.form,12);
-        add(sheet.form,note("按配置预计出口。始终直连的应用不经过公网代理，企业 VPN 接入独立管理。"));
+        add(sheet.form,note((saved.onlySelected()?"仅选中应用参与分流，其余应用始终直连。":"排除的应用始终直连，其余应用参与分流。")
+            +"企业 VPN 接入独立管理。"));
         Intent intent=new Intent(app,CompanyVpnService.class).setAction(CompanyVpnService.APPLY_ROUTING)
             .putExtra("id",CompanyVpnService.target).putExtra("session",CompanyVpnService.started);
         if(pending){
@@ -171,6 +217,9 @@ final class Bypass extends Panel {
             sheet.primary("重新连接",()->{
                 if(!saved.equals(ProxyRouting.read(current()))||!CompanyVpnService.canReapply(intent)){
                     sheet.fail("连接已变化，请重新检查");return;
+                }
+                if(!saved.hasEligibleApp(app.getPackageManager())){
+                    sheet.fail(ProxyRouting.EMPTY_LIST);return;
                 }
                 sheet.finish(()->{
                     try{app.startService(intent);}catch(RuntimeException e){app.message(Journal.describe(e));}
@@ -191,7 +240,8 @@ final class Bypass extends Panel {
         if(panel.getChildCount()>0)rule(panel);
         LinearLayout row=add(panel,row());pad(row,14,13,14,13);
         flex(row,one(txt(label,14,s.ink,false)));gap(row,8);
-        add(row,txt(before.equals(after)?after:before+" → "+after,13,s.accent,true));
+        TextView value=add(row,txt(before.equals(after)?after:before+" → "+after,13,s.accent,true));
+        value.setMaxWidth(dp(Math.max(130,Math.min(252,width()-144))));
     }
     private final class Adapter extends BaseAdapter {
         @Override public int getCount(){return filtered.size();}
@@ -219,16 +269,16 @@ final class Bypass extends Panel {
             toggle.setFocusable(false);
         }
         void bind(String name){
+            String label=index.get(name);
+            toggle.setContentDescription((only?"参与分流 ":"始终直连 ")+label);
             if(name.equals(current)){
-                if(toggle.isChecked()!=excluded.contains(name))toggle.bind(excluded.contains(name));
+                if(toggle.isChecked()!=selected.contains(name))toggle.bind(selected.contains(name));
                 return;
             }
             current=name;
-            String label=index.get(name);
             title.setText(label);detail.setText(name);
-            toggle.setContentDescription("始终直连 "+label);
-            toggle.setOnCheckedChangeListener(null);toggle.bind(excluded.contains(name));
-            toggle.setOnCheckedChangeListener((button,checked)->{if(checked!=excluded.contains(name))select(name,checked);});
+            toggle.setOnCheckedChangeListener(null);toggle.bind(selected.contains(name));
+            toggle.setOnCheckedChangeListener((button,checked)->{if(checked!=selected.contains(name))select(name,checked);});
             Drawable.ConstantState hit=icons.get(name);
             if(hit!=null){mark.setImageDrawable(hit.newDrawable(app.getResources()));return;}
             mark.setImageResource(android.R.drawable.sym_def_app_icon);
@@ -254,9 +304,8 @@ final class Bypass extends Panel {
             if(domestic.isChecked()!=saved.domestic()){
                 restoring=true;domestic.bind(saved.domestic());restoring=false;
             }
-            if(!excluded.equals(saved.bypass())){
-                excluded.clear();excluded.addAll(saved.bypass());
-                show();return;
+            if(!awaitingPick()&&(only!=saved.onlySelected()||!selected.equals(saved.apps()))){
+                restore(current());bindMode();selectedOnly=false;show();return;
             }
         }
         refresh();

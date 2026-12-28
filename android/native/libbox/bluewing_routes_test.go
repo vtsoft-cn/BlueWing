@@ -70,6 +70,8 @@ func (c routeCapture) RoutedConnection(_ context.Context, conn net.Conn, _ adapt
 
 func TestBlueWingLookup(t *testing.T) {
 	for target, want := range map[string]string{"223.5.5.5": "geoip-cn", "2400:3200::1": "geoip-cn",
+		"192.168.1.1": "lan", "172.31.255.254": "lan", "10.1.2.3": "lan", "169.254.1.2": "lan",
+		"fd00::10": "lan", "fe80::1": "lan", "::ffff:192.168.1.1": "lan",
 		"WWW.BAIDU.COM.": "geosite-cn", "1.1.1.1": "default", "example.invalid": "default"} {
 		if got, err := BlueWingLookup(target); err != nil || got != want {
 			t.Errorf("lookup %s=%s (%v), want %s", target, got, err, want)
@@ -128,6 +130,26 @@ func checkBlueWingRoutes(t *testing.T, profile, cert, target, resolvers string, 
 			}
 		}
 	}
+	// Exercise the actual parsed route order without contacting any LAN hosts.
+	for _, address := range []string{"192.168.1.1:443", "10.1.2.3:445", "172.16.0.2:9100", "[fd00::10]:80", "[fe80::1]:80"} {
+		lan := &adapter.InboundContext{Inbound: "android", Network: N.NetworkTCP, Destination: M.ParseSocksaddr(address)}
+		direct := false
+		for _, rule := range router.Rules() {
+			if rule.Match(lan) {
+				direct = rule.Action().String() == "route(direct)"
+				break
+			}
+		}
+		if direct != split {
+			t.Errorf("%s direct=%t, split=%t", address, direct, split)
+		}
+	}
+	dnsTarget := &adapter.InboundContext{Inbound: "android", Network: N.NetworkUDP, Destination: M.ParseSocksaddr("172.19.0.2:53")}
+	first := router.Rules()[0]
+	if !first.Match(dnsTarget) || first.Action().Type() != C.RuleActionTypeHijackDNS {
+		t.Fatal("LAN must not override the VPN resolver")
+	}
+
 	// Feed only the destination IP to the router, like a TUN client.
 	client := &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{
 		DisableKeepAlives: true,

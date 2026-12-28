@@ -272,15 +272,18 @@ final class Transfer {
             Feed feed=download(url);
             Batch batch=parse(feed.body(),true);
             int[] kept={0};
+            boolean[] retained={false};
             update(context,root->{
                 JSONObject target=find(root,SUBS,id);
                 if(target==null||!url.equals(str(target,"url")))throw new IOException("订阅已变更，本次结果已丢弃");
                 kept[0]=replaceGroup(root,id,batch.nodes);
+                retained[0]=target.has("retained");
                 target.put("updated",System.currentTimeMillis()).put("skipped",batch.skipped);
                 target.remove("failure");
                 target.put("usage",feed.usage());
             });
             String note="已更新 "+kept[0]+" 个节点"+(batch.skipped>0?" · 跳过 "+batch.skipped+" 项":"");
+            if(retained[0])note+=" · 已保留订阅移除的当前节点";
             Journal.log(context,"订阅",new URL(url).getHost()+" · "+note+" · "+(android.os.SystemClock.elapsedRealtime()-start)+" ms");
             return note;
         }catch(Exception e){
@@ -294,14 +297,26 @@ final class Transfer {
         }finally{busy.remove(id);}
     }
 
+    // A retention notice belongs to this device, never to the shared node URI.
+    static boolean retained(JSONObject node){
+        JSONObject group=find(SUBS,str(node,"groupId"));
+        JSONObject ids=group==null?null:group.optJSONObject("retained");
+        return ids!=null&&ids.has(str(node,"id"));
+    }
+
     // Commit an entire refresh or nothing. Reuse IDs so a renamed endpoint
     // keeps its pin, selected state and live-session identity.
     static int replaceGroup(JSONObject root,String group,List<JSONObject> fresh)throws Exception{
         JSONArray next=new JSONArray();
         Map<String,JSONObject> previous=new HashMap<>();
+        String selected=str(root,"active-"+NODES);
+        List<JSONObject> protectedNodes=new ArrayList<>();
         for(JSONObject n:list(root,NODES)){
-            if(!group.equals(str(n,"groupId")))next.put(n);
-            else previous.put(link(n,false),n);
+            if(!group.equals(str(n,"groupId"))){next.put(n);continue;}
+            String id=str(n,"id"),key=link(n,false);
+            boolean keep=id.equals(selected)||CompanyVpnService.is(NODES,id);
+            if(keep)protectedNodes.add(n);
+            if(keep||!previous.containsKey(key))previous.put(key,n);
         }
         Set<String> identities=new HashSet<>();
         for(JSONObject n:fresh){
@@ -312,6 +327,17 @@ final class Transfer {
             next.put(n.put("groupId",group));
         }
         if(identities.isEmpty())throw new IOException("订阅没有可用节点，已保留原列表");
+        // Do not let Profiles.update silently select the first node of another
+        // group or prune the standby. Rejoin by identity on a later refresh.
+        JSONObject retained=new JSONObject();
+        for(JSONObject n:protectedNodes){
+            String id=str(n,"id");
+            if(identities.contains(link(n,false)))continue;
+            next.put(n);
+            retained.put(id,true);
+        }
+        JSONObject source=find(root,SUBS,group);
+        if(source!=null)source.put("retained",retained.length()==0?null:retained);
         root.put(NODES,next);
         return identities.size();
     }

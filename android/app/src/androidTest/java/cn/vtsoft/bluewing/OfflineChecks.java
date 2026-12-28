@@ -205,6 +205,32 @@ public final class OfflineChecks extends Instrumentation {
             check(Transfer.replaceGroup(root,source,Arrays.asList(fresh,copy(fresh)))==1,"refresh duplicate");
         });
         check(nodeKey.equals(str(selected(NODES),"id"))&&selected(NODES).optBoolean("starred")&&"Renamed".equals(str(selected(NODES),"name")),"keep selected and favorite");
+        // A non-empty update dropping the selected node must not select an
+        // unrelated manual entry or lose the QR-only standby.
+        String replacement=NODE_URL.replace("tokyo","replacement");
+        update(c,root->{
+            root.getJSONArray(NODES).put(Transfer.node(NODE_URL.replace("tokyo","manual")));
+            JSONObject original=Profiles.find(root,NODES,nodeKey);
+            root.put(SyncProfiles.BACKUPS,obj(nodeKey,obj("type","hysteria2","server",str(original,"server"))));
+            Transfer.replaceGroup(root,source,Arrays.asList(Transfer.node(replacement)));
+        });
+        check(nodeKey.equals(str(selected(NODES),"id"))&&Transfer.retained(selected(NODES))&&
+            current().getJSONObject(SyncProfiles.BACKUPS).has(nodeKey),"keep chosen and standby on removal");
+        update(c,root->Transfer.replaceGroup(root,source,Arrays.asList(Transfer.node(replacement))));
+        check(list(NODES).size()==3&&Transfer.retained(selected(NODES)),"no duplicate on repeated refresh");
+        update(c,root->Transfer.replaceGroup(root,source,Arrays.asList(Transfer.node(NODE_URL+"#Returned"))));
+        check(!Transfer.retained(selected(NODES))&&nodeKey.equals(str(selected(NODES),"id"))&&
+            list(NODES).size()==2&&selected(NODES).optBoolean("starred"),"automatically rejoin restored node");
+        update(c,root->{
+            Transfer.replaceGroup(root,source,Arrays.asList(Transfer.node(replacement)));
+            String alternative=str(root.getJSONArray(NODES).getJSONObject(1),"id");
+            root.put("active-"+NODES,alternative);
+            Transfer.replaceGroup(root,source,Arrays.asList(Transfer.node(replacement)));
+            check(Profiles.find(root,NODES,nodeKey)==null&&!Profiles.find(root,SUBS,source).has("retained"),
+                "cleanup after explicit reselection");
+            root.put("active-"+NODES,nodeKey).remove(SyncProfiles.BACKUPS);
+            root.put(NODES,new JSONArray().put(Transfer.node(NODE_URL).put("groupId",source).put("id",nodeKey).put("starred",true)));
+        });
         boolean failed=false;
         try{update(c,root->Transfer.replaceGroup(root,source,new ArrayList<>()));}catch(IOException e){failed=true;}
         check(failed&&nodeKey.equals(str(selected(NODES),"id")),"empty update never clears nodes");
@@ -258,9 +284,9 @@ public final class OfflineChecks extends Instrumentation {
         Skin.save(c,"current",obj("mode",args.getString("theme","light")));
         repository();
         check(ProxyRouting.read(Profiles.empty()).domestic(),"fresh install routes domestic sites directly");
-        update(c,root->{root.remove(ProxyRouting.DOMESTIC);root.remove(ProxyRouting.BYPASS);});
+        update(c,root->{root.remove(ProxyRouting.DOMESTIC);root.remove(ProxyRouting.BYPASS);root.remove(ProxyRouting.ONLY);root.remove(ProxyRouting.INCLUDED);});
         ProxyRouting initial=ProxyRouting.read(current());
-        check(!initial.domestic()&&initial.bypass().isEmpty(),"keep an existing global profile unchanged");
+        check(!initial.domestic()&&initial.apps().isEmpty(),"keep an existing global profile unchanged");
         startApp();
         demo(true);
         CompanyVpnService.runningRouting=initial;
@@ -286,17 +312,17 @@ public final class OfflineChecks extends Instrumentation {
         String toggle="始终直连 "+label;
         ui(()->((EditText)locate("查找应用或包名")).setText(pkg));
         rest(350);tap(toggle);
-        waitFor(()->ProxyRouting.read(current()).bypass().contains(pkg),"exclude app");
+        waitFor(()->ProxyRouting.read(current()).apps().contains(pkg),"exclude app");
         ui(()->((EditText)locate("查找应用或包名")).setText(""));
         rest(350);tap("只看已选");
         ui(()->check(((CompoundButton)locate(toggle)).isChecked(),"selected app filter"));
         tap(toggle);
-        waitFor(()->ProxyRouting.read(current()).bypass().isEmpty(),"restore app");
+        waitFor(()->ProxyRouting.read(current()).apps().isEmpty(),"restore app");
         ui(()->check(locate("还没有直连应用")!=null,"clear filtered list"));
         tap("查看全部");
         ui(()->((EditText)locate("查找应用或包名")).setText(pkg));
         rest(350);tap(toggle);
-        waitFor(()->ProxyRouting.read(current()).bypass().contains(pkg),"save app again");
+        waitFor(()->ProxyRouting.read(current()).apps().contains(pkg),"save app again");
         ui(()->((EditText)locate("查找应用或包名")).setText(""));
         go(HOME);go(APPS);rest(570);
         ui(()->{
@@ -304,6 +330,56 @@ public final class OfflineChecks extends Instrumentation {
             check(((CompoundButton)locate(toggle)).isChecked(),"remember app bypass");
         });
         screenshot("routing");
+        ProxyRouting excluded=ProxyRouting.read(current());
+        check(!excluded.onlySelected()&&!excluded.usesProxyRules(pkg)&&excluded.usesProxyRules("other.app"),"excluded apps bypass");
+        java.util.List<String> rules=new java.util.ArrayList<>();
+        excluded.configureApps((name,allow)->rules.add(name+":"+allow),name->{});
+        check(rules.equals(java.util.List.of(pkg+":false")),"apply exclusion list only");
+        tap("仅选中应用");
+        ui(()->check(locate("请先选择应用")!=null,"empty selection is a draft"));
+        check(excluded.equals(ProxyRouting.read(current())),"changing list does not invert exclusions");
+        ui(()->((EditText)locate("查找应用或包名")).setText(pkg));
+        String include="参与分流 "+label;
+        rest(350);
+        ui(()->check(!((CompoundButton)locate(include)).isChecked(),"independent allow list"));
+        tap(include);
+        waitFor(()->ProxyRouting.read(current()).onlySelected(),"save first app and mode together");
+        ProxyRouting only=ProxyRouting.read(current());
+        check(only.usesProxyRules(pkg)&&!only.usesProxyRules("other.app"),"only selected apps use website rules");
+        check(only.hasEligibleApp(c.getPackageManager()),"selected app installed");
+        rules.clear();
+        only.configureApps((name,allow)->rules.add(name+":"+allow),name->{});
+        check(rules.equals(java.util.List.of(pkg+":true")),"apply allow list only");
+        screenshot("only-apps");
+        tap(include);
+        rest(240);
+        ui(()->check(((CompoundButton)locate(include)).isChecked(),"last app stays selected"));
+        check(only.equals(ProxyRouting.read(current())),"cannot capture all apps by clearing last selection");
+        tap("排除选中应用");
+        waitFor(()->excluded.equals(ProxyRouting.read(current())),"restore exclusion list");
+        tap("仅选中应用");
+        waitFor(()->only.equals(ProxyRouting.read(current())),"restore allow list");
+        ui(()->((EditText)locate("查找应用或包名")).setText(""));
+        if(capture)rest(1800); // let the previous selection hint fade before photographing the sheet
+        awaitButton("重连生效");tap("重连生效");
+        ui(()->check(locate("生效范围")!=null&&locate("其他应用")!=null&&locate(label)!=null,
+            "preview names selected apps and explains the default for others"));
+        sheetShot("only-preview");
+        tap("取消");
+        JSONObject sample=copy(current());
+        ProxyRouting.edit(sample,data->ProxyRouting.setApps(data,false,excluded.apps()),null);
+        ProxyRouting.undo(sample,excluded,only);
+        check(only.equals(ProxyRouting.read(sample))&&ProxyRouting.selection(sample,false).equals(excluded.apps()),
+            "undo restores active mode and keeps other list");
+        for(String name:new String[]{"", "app.example.uninstalled"}){
+            JSONArray names=new JSONArray();if(!name.isEmpty())names.put(name);
+            ProxyRouting missing=ProxyRouting.read(obj(ProxyRouting.ONLY,true,ProxyRouting.INCLUDED,names));
+            check(!missing.hasEligibleApp(c.getPackageManager()),"no installed selected app");
+            try{
+                missing.configureApps((p,allowed)->{throw new android.content.pm.PackageManager.NameNotFoundException(p);},n->{});
+                throw new AssertionError("an empty allow list must not take over all apps");
+            }catch(java.io.IOException expected){check(ProxyRouting.EMPTY_LIST.equals(expected.getMessage()),"explain missing apps");}
+        }
         ui(()->{
             CompanyVpnService.kind=VPN;
             CompanyVpnService.listener.run();
@@ -314,7 +390,7 @@ public final class OfflineChecks extends Instrumentation {
             check(!CompanyVpnService.routingPending()&&locate("重连生效")==null,"already applied");
         });
         demo(false);CompanyVpnService.runningRouting=null;
-        update(c,root->{root.remove(ProxyRouting.DOMESTIC);root.remove(ProxyRouting.BYPASS);});
+        update(c,root->{root.remove(ProxyRouting.DOMESTIC);root.remove(ProxyRouting.BYPASS);root.remove(ProxyRouting.ONLY);root.remove(ProxyRouting.INCLUDED);});
     }
     private void sheetShot(String name)throws Exception{
         if(!capture)return;
@@ -483,6 +559,7 @@ public final class OfflineChecks extends Instrumentation {
         Skin.save(c,"current",obj("mode",args.getString("theme","light")));
         repository();
         String companies=current().getJSONArray(VPN).toString(),chosen=str(selected(NODES),"id");
+        update(c,root->ProxyRouting.setApps(root,true,java.util.Set.of("com.android.settings")));
         ProxyRouting routing=ProxyRouting.read(current());
         SyncCode.Packet source=qrFixture();
         SyncImport.Review test=SyncImport.inspect(source);
@@ -605,7 +682,8 @@ public final class OfflineChecks extends Instrumentation {
         check(rejected,"changing target or payload invalidates export approval");
         check(!Transfer.inspect(obj("format","bluewing-profiles-v1",NODES,new JSONArray()
             .put(obj("type","unsupported"))).toString()).changes(),"explain skipped protocols without a write");
-        update(c,r->r.put(ProxyRouting.DOMESTIC,true).put(ProxyRouting.BYPASS,new JSONArray()).remove(ProxyRouting.PREVIOUS));
+        update(c,r->r.put(ProxyRouting.DOMESTIC,true).put(ProxyRouting.BYPASS,new JSONArray())
+            .put(ProxyRouting.ONLY,false).remove(ProxyRouting.PREVIOUS));
         boolean stale=false;
         try{Transfer.merge(c,web,inspect);}catch(IOException e){stale=true;}
         check(stale,"reject a changed import base");
@@ -672,6 +750,12 @@ public final class OfflineChecks extends Instrumentation {
             return match.get();
         },"embedded domestic matcher");
         sheetShot("report");
+        ui(()->((EditText)locate("排查目标")).setText("192.168.1.1"));
+        waitFor(()->{
+            AtomicReference<Boolean> match=new AtomicReference<>(false);
+            ui(()->match.set(locate("直连 · 局域网设备")!=null));
+            return match.get();
+        },"LAN uses the local network");
         tap("Codex");
         rest(430);ui(()->check(locate("代理 · 未命中国内规则")!=null,"public target prediction"));
         tap("关闭");
@@ -1749,7 +1833,7 @@ public final class OfflineChecks extends Instrumentation {
         check(!CompanyVpnService.busy()&&c.getSystemService(ConnectivityManager.class).getActiveNetwork()==null,"no connection performed");
     }
     private void appearance()throws Exception{
-        tap("设置");tap("主题与动效");
+        tap("设置");tap(activity.windowLayout().columns?"设置 · 主题与动效":"主题与动效");
         for(String key:new String[]{"matrix","alpine","orbit","vinyl","minimal"}){
             ui(()->activity.look(Skin.preset(key)));SystemClock.sleep(67);
         }
@@ -1797,12 +1881,15 @@ public final class OfflineChecks extends Instrumentation {
     void checkLineHealth(MainActivity host){
         check(!CompanyVpnService.busy(),"start line checks with an idle service");
         Enterprise panel=new Enterprise(host);
+        String inspected=host.inspectedCompany;
         try{
             CompanyVpnService.kind=VPN;
             CompanyVpnService.phase="已连接";
             boolean tested=false;
             for(JSONObject p:list(VPN)){
                 CompanyVpnService.target=str(p,"id");
+                // A two-pane view preserves the previous selection even when the active VPN changes.
+                host.inspectedCompany=CompanyVpnService.target;
                 CompanyVpnService.lineHealth=null;
                 View root=panel.render();
                 View action=find(root,"立即复测");
@@ -1830,6 +1917,7 @@ public final class OfflineChecks extends Instrumentation {
             }
             check(tested,"aTrust test profile present");
         }finally{
+            host.inspectedCompany=inspected;
             CompanyVpnService.kind=CompanyVpnService.target="";
             CompanyVpnService.phase="未连接";
             CompanyVpnService.lineHealth=null;

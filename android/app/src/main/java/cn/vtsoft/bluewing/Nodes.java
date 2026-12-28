@@ -32,6 +32,7 @@ final class Nodes extends Panel {
 
     Nodes(MainActivity a){super(a);}
     static String description(JSONObject node){
+        if(Transfer.retained(node))return "订阅已移除 · 本机保留";
         return "VLESS · "+(node.optBoolean("reality")?"Reality":"TLS")+" · "+
             ("ws".equals(str(node,"transport"))?"WS":"TCP");
     }
@@ -240,6 +241,7 @@ final class Nodes extends Panel {
                 boolean tight=app.windowLayout().primaryWidth<335*app.getResources().getConfiguration().fontScale;
                 String status=is(NODES,id)?"使用中":"已选";
                 String subtitle=tight?(picked?status+" · VLESS":"VLESS · "+("ws".equals(str(node,"transport"))?"WS":"TCP")):description(node);
+                if(tight&&Transfer.retained(node))subtitle="本机保留";
                 LinkedPanes.Choices.Entry entry=choices.new Entry(R.drawable.ic_server,color,
                     (node.optBoolean("starred")?"★ ":"")+str(node,"name"),subtitle,"查看节点 "+str(node,"name"),
                     direction->details("节点详情",direction,d->{showSelected(d,node);readings();}));
@@ -421,6 +423,16 @@ final class Nodes extends Panel {
             if(expiry>0){
                 gap(entry,7);boolean expired=expiry<System.currentTimeMillis();
                 add(entry,txt(new SimpleDateFormat("yyyy-MM-dd",Locale.ROOT).format(new Date(expiry))+(expired?" 已到期":" 到期"),12,expired?s.warn:s.muted,false));
+            }
+        }
+        JSONObject retained=sub.optJSONObject("retained");
+        if(retained!=null){
+            for(JSONObject n:list(NODES)){
+                if(!id.equals(str(n,"groupId"))||!retained.has(str(n,"id")))continue;
+                gap(entry,8);
+                add(entry,txt("订阅已移除「"+str(n,"name")+"」，本机暂时保留。换线后下次更新会清理。",12,s.warn,false));
+                if(pane==null)add(entry,link("查看订阅节点",()->app.showGroup(id)));
+                break;
             }
         }
         if(!str(sub,"failure").isEmpty()){gap(entry,9);add(entry,txt(str(sub,"failure"),12,s.bad,false));}

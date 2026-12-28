@@ -42,7 +42,7 @@ final class ExchangeFiles extends Panel {
         Sheet sheet=new Sheet("换机检查").secure();
         JSONObject base=current();
         int nodes=list(base,NODES).size(),subs=list(base,SUBS).size();
-        int apps=ProxyRouting.read(base).bypass().size();
+        int apps=ProxyRouting.read(base).apps().size();
         boolean[] web={false};
         TextView info=txt("",14,s.ink,true);
         Runnable refresh=()->{

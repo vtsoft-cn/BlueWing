@@ -490,6 +490,9 @@ public final class MainActivity extends Activity {
     }
     private void authorize(String array,String id){
         if(!requestedId.isEmpty()||find(array,id)==null)return;
+        if(NODES.equals(array)&&!ProxyRouting.read(current()).hasEligibleApp(getPackageManager())){
+            message(ProxyRouting.EMPTY_LIST);go(APPS);return;
+        }
         requestedList=array;requestedId=id;
         try{
             Intent request=VpnService.prepare(this);

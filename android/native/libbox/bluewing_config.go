@@ -118,6 +118,7 @@ func blueWingProxyConfig(profile, resolvers string, directCN bool) (string, erro
 			dns["rules"] = []any{map[string]any{"rule_set": "geosite-cn", "action": "route", "server": "bootstrap"}}
 		}
 		rules = append(rules,
+			map[string]any{"ip_cidr": blueWingLAN, "action": "route", "outbound": "direct"},
 			map[string]any{"rule_set": "geoip-cn", "action": "route", "outbound": "direct"},
 			map[string]any{"port": []int{80, 443}, "action": "sniff", "sniffer": []string{"http", "tls", "quic"}, "timeout": "200ms"},
 			map[string]any{"rule_set": "geosite-cn", "action": "route", "outbound": "direct"},

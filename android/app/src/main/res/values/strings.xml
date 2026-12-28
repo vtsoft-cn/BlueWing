@@ -2,6 +2,7 @@
 <resources>
     <string name="app_name">BlueWing</string>
     <string name="config_read_error">暂时无法读取 BlueWing 配置\n\n%1$s\n\n点此重新加载</string>
+    <string name="included_app_count">代理应用 · %1$d</string>
     <string name="excluded_app_count">直连应用 · %1$d</string>
     <string name="node_count">节点 · %1$d</string>
     <string name="probing">测速中 %1$d</string>
@@ -24,7 +25,7 @@
     <string name="migration_export_count">可导出 %1$d 个节点 · %2$d 个订阅</string>
     <string name="migration_web_limit">网页端仅导入节点，最多 200 个、128 KiB。将跳过 %1$d 个订阅。</string>
     <string name="migration_skipped">%1$d 个节点的名称或字段过长，已跳过。</string>
-    <string name="migration_reselect">%1$d 个直连应用需要在新设备上重新选择。</string>
+    <string name="migration_reselect">%1$d 个应用的分流设置需要在新设备上重新选择。</string>
     <string name="quality_candidates">候选节点 · %1$d/3</string>
     <string name="report_timestamp">%1$s · %2$s</string>
     <string name="report_invalid_target">请输入单个域名或 IP 地址</string>

@@ -154,8 +154,8 @@ final class Troubleshoot extends Panel {
     }
     private void project(String input){
         int token=++version;
-        if(!packageName.isEmpty()&&policy.bypass().contains(packageName)){
-            route.setText("直连 · 已排除此应用");return;
+        if(!packageName.isEmpty()&&!policy.usesProxyRules(packageName)){
+            route.setText(policy.onlySelected()?"直连 · 未选中此应用":"直连 · 已排除此应用");return;
         }
         String target=input.trim().toLowerCase(Locale.ROOT);
         if(!validTarget(target)){
@@ -171,6 +171,7 @@ final class Troubleshoot extends Panel {
             },match->{
                 if(token!=version||!sheet.dialog.isShowing())return;
                 route.setText(switch(match){
+                    case "lan"->"直连 · 局域网设备";
                     case "geoip-cn"->"直连 · 国内 IP";case "geosite-cn"->"直连 · 国内域名";
                     case "default"->"代理 · 未命中国内规则";
                     default->"无法匹配本地规则，请查看连接日志";
