@@ -20,15 +20,15 @@
 </p>
 
 <p align="center">
-  <a href="docs/media/windows.mp4?raw=true"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/media/windows-dark.png"><img src="docs/media/windows.webp" width="75%" alt="Windows 演示，回看带宽峰值、查看应用线路、添加网站分流规则并切换主题"></picture></a>
-  <a href="docs/media/android.mp4?raw=true"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/media/android-dark.png"><img src="docs/media/android.webp" width="22%" alt="Android 演示，浏览节点、订阅和企业 VPN，切换主题并查看连接动效"></picture></a>
+  <a href="docs/media/windows.mp4?raw=true"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/media/windows-dark.png"><img src="docs/media/windows.webp" width="75%" alt="Windows 实录，调整企业 VPN 顺序、核对公司网址、从订阅切换节点和查看应用流量"></picture></a>
+  <a href="docs/media/android.mp4?raw=true"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/media/android-dark.png"><img src="docs/media/android.webp" width="22%" alt="Android 实录，切换节点、拖动流量曲线、滑选底栏和预览主题"></picture></a>
 </p>
 
 <p align="center">
-  <a href="docs/media/windows.mp4?raw=true">Windows 录屏 · 24 秒</a>
+  <a href="docs/media/windows.mp4?raw=true"><b>Windows 实录 · 1 分 01 秒</b></a>
   &nbsp; · &nbsp;
-  <a href="docs/media/android.mp4?raw=true">Android 录屏 · 32 秒</a>
-  <br><sub>录屏使用本地演示数据。点击预览图可下载高清 MP4。</sub>
+  <a href="docs/media/android.mp4?raw=true"><b>Android 实录 · 1 分 04 秒</b></a>
+  <br><sub>点击预览图下载带中文字幕和章节的 MP4。录自 <a href="https://github.com/vtsoft-cn/BlueWing/releases/tag/v1.2.1">v1.2.1</a> 客户端，账号、线路和流量均为离线演示数据。</sub>
 </p>
 
 ## 企业 VPN 和代理订阅，一起管理
@@ -37,8 +37,8 @@
 
 | 企业 VPN 接入 | 代理订阅 |
 | --- | --- |
-| ![Windows 企业 VPN 列表，EasyConnect 和 SoftEther 同时在线，aTrust 可单独连接](docs/media/windows-vpn.png) | ![Windows 订阅列表，展示节点数量、剩余有效期、流量用量和导入入口](docs/media/windows-subscriptions.png) |
-| 按公司保存网关和登录方式，单独连接、断开或查看内网资源。 | 粘贴链接或导入文件，按订阅定时更新节点。服务商提供用量和到期时间时，卡片会一并显示。 |
+| ![Windows 企业 VPN 列表，EasyConnect 和 SoftEther 同时在线，检查公司网址匹配的接入](docs/media/windows-vpn.png) | ![Windows 订阅列表，展示节点数量、剩余有效期、流量用量和导入入口](docs/media/windows-subscriptions.png) |
+| 在「查公司网址或 IP」输入 `work.example.org:443`，就能看到哪条接入规则生效。查询只在本机进行。 | 点订阅卡片上的节点数量，直接查看该订阅的线路。服务商提供用量和到期时间时，卡片会一并显示。 |
 
 **以 Windows 上的一次远程办公为例**
 
@@ -74,7 +74,7 @@
 <details>
 <summary><b>查看 Android 主题与首页截图</b></summary>
 
-![Android 主题预览、雪山晴空的明暗外观与深海鲸影](docs/media/android-themes.png)
+![Android 首页、企业接入列表、主题设置与雪山晴空](docs/media/android-themes.png)
 
 </details>
 
@@ -95,8 +95,9 @@
 
 | 你想做什么 | 从这里开始 |
 | --- | --- |
-| 连接公司网络 | 打开「VPN 接入 → 新增接入」，填写公司提供的网关和账号，按提示认证。[连接与排查](docs/guide/connections.md) |
-| 使用已有节点 | 从「节点」导入链接或在「订阅」添加订阅地址，回到首页选择出口 |
+| 第一次连接公司网络 | 打开「VPN 接入」，选公司使用的客户端。服务器地址可以粘贴 HTTPS 登录链接，只填域名或 IP 默认用 `443`。已有配置时先点「新增接入」。[接入步骤](docs/guide/connections.md#连接公司网络) |
+| 导入订阅、切换线路 | 打开「节点 → 导入节点或订阅」，粘贴链接。以后按 `Ctrl+K` 搜索名称或地区，用方向键选择，回车确认 |
+| 昨天能连，今天报错 | 在该接入的「连接日志」里点「对比上次成功」，查看两次连接从哪一步开始不同，核对网关返回的错误原文。[排查步骤](docs/guide/connections.md#连接失败时怎么查) |
 | 设置网站或应用的出口 | 进入「网站分流」或「应用分流」。[通配符与优先级](docs/guide/routing.md) |
 | 排查应用反复重连 | Windows 打开「网络工具 → 故障回看」，选择应用，点击事件查看前后 30 秒的[原始日志](docs/guide/connections.md#应用反复重连) |
 | 换电脑或手机 | 在「设置 → 备份 → 扫码同步」生成同步码，目标设备核对后选择合并或覆盖。配置较多也可用文件。[备份与恢复](docs/guide/backup.md) |

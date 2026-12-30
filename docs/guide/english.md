@@ -1,20 +1,24 @@
 # BlueWing Connect
 
-[简体中文](../../README.md) · [Windows installer and Android APK](https://github.com/vtsoft-cn/BlueWing/releases/latest) · [Android guide](../../android/README.md)
+[简体中文](../../README.md) · [Windows, Android and Linux downloads](https://github.com/vtsoft-cn/BlueWing/releases/latest) · [Android guide](../../android/README.md) · [Linux guide](../linux.md)
 
-**Manage Sangfor EasyConnect, aTrust, SoftEther and proxy subscriptions in one open-source client for Windows and Android.**
+**Manage Sangfor EasyConnect, aTrust, SoftEther and proxy subscriptions in one open-source client for Windows, Android and Linux.**
 
 On Windows you can keep your company VPN and a customer's VPN connected at the same time. Internal requests use the matching corporate tunnel. Public websites can use your regular connection or a proxy node from a subscription.
 
 [![Windows dashboard with active VPNs, live bandwidth and an application traffic ranking](../media/windows-dark.png)](../media/windows.mp4?raw=true)
 
-[Windows walkthrough (MP4)](../media/windows.mp4?raw=true) · [Android walkthrough (MP4)](../media/android.mp4?raw=true)
+[Windows walkthrough (1 min 1 sec)](../media/windows.mp4?raw=true) · [Android walkthrough (1 min 4 sec)](../media/android.mp4?raw=true)
+
+Both videos show the v1.2.1 interface with sample accounts and simulated traffic. They include Chinese captions and chapters.
 
 ## Connect to a company network
 
 1. On Windows, open the latest release and download the file ending in `-Setup.exe`. For Android 8.0 or later, choose the signed `-Android.apk` file for ARM64 or x86_64.
-2. Open **VPN 接入 → 新增接入** on Windows or **企业** on Android. Choose the protocol used by your organization, enter the gateway and sign in.
+2. Open **VPN 接入** on Windows or **企业** on Android. Choose your organization's VPN client. Paste the HTTPS sign-in link, enter a hostname to use port 443, or specify a port as in `vpn.example.org:10443`. Follow the sign-in prompts.
 3. Check the domains and IP ranges supplied by the gateway. Corporate domains use the corresponding VPN's DNS settings. You can add missing domains or networks to the company profile.
+
+For Linux, run `uname -m` to pick x64 (`x86_64`) or arm64 (`aarch64`). Choose **Desktop** for a graphical session or **Web** to manage a headless server from a browser. See the [Linux installation guide](../linux.md) for package names and setup.
 
 Windows can keep multiple corporate VPNs active at the same time. Android uses one VPN tunnel at a time. Gateway policies, including trusted-device requirements, may require the official client. BlueWing does not provide accounts, proxy servers or subscription services.
 
@@ -22,6 +26,8 @@ To update the app, select the download icon beside **设置** on Windows or foll
 
 ## Route and inspect traffic
 
+- **Switch nodes** — Press `Ctrl+K` on the desktop, search by name or region, and press Enter to switch. On Android, tap **切换节点** on the home screen.
+- **Check a company address** — In **VPN 接入**, enter the host and port under **查公司网址或 IP** to see which rule applies locally. If a previously working connection fails, choose **连接日志 → 对比上次成功** to compare the two attempts.
 - **Split tunneling on Windows** — Use the system proxy or TUN mode. Under **网站分流**, select **排除代理** to bypass the public proxy for a site or network. `example.com` matches one host, `*.example.com` includes the root domain and all subdomains, and `192.168.*` covers `192.168.0.0/16`.
 - **Proxy subscriptions** — Import VLESS nodes or an HTTPS subscription. Windows also supports Hysteria 2 and backup routes. Android lets you exclude selected apps from the public proxy.
 - **Traffic monitor** — Drag across the dashboard chart to find which apps were active at a peak. On Windows, **网络工具 → 流量路径** shows each app's outbound routes and byte counts. Only traffic handled by BlueWing appears here.

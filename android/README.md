@@ -12,9 +12,11 @@
 
 **从调试版迁移**　旧调试包与发布包签名不同。如果系统提示签名冲突，请先导出可跨设备导入的节点和订阅，并确认可以重新配置企业 VPN。卸载会删除原安装的密钥，本机加密备份将无法恢复。正式签名版以后可以直接安装同签名的新版本。
 
-[观看 Android 操作录屏（MP4，32 秒）](../docs/media/android.mp4?raw=true) · [返回项目首页](../README.md)
+[观看 Android 实录（MP4，1 分 04 秒）](../docs/media/android.mp4?raw=true) · [返回项目首页](../README.md)
 
-![Android 主题库、明暗模式和首页](../docs/media/android-themes.png)
+视频用离线演示数据展示操作。从开头看切换节点和拖动流量曲线，约 14 秒处看底栏滑选与企业接入，约 30 秒处看主题预览和连接动效。
+
+![Android 首页、企业接入列表、主题设置和雪山晴空](../docs/media/android-themes.png)
 
 ## 常用操作
 
