@@ -156,7 +156,11 @@ async function checkImport({ipcMain,values,page,ready,js,tab,click,press,fill,ca
     counts:{nodes:2,groups:1,rules:0,appRules:0}, duplicate:1, skipped:0, notes:[],
     pairs:[{id:'main-1',primary:'东京 · 01',backup:'东京 · UDP'}, {id:'main-2',primary:'新加坡 · 02',backup:'新加坡 · UDP'}]};
   await tab('节点');
-  await press('导入节点或订阅');
+  const importAction = '.bw-nodes .bw-node-add > button.bw-primary';
+  await ready('!!document.querySelector("' + importAction + '")');
+  assert.equal(await js('document.querySelector("' + importAction + '").textContent.trim()'),'导入节点或订阅');
+  await click(importAction);
+  await ready('!!document.querySelector("dialog.bw-import-modal:modal .bw-sync-button")');
   await ready('!!document.querySelector("dialog.bw-import-modal:modal .bw-import-text textarea")');
   await fill('.bw-import-text textarea',data);
   await key(js,'Enter',true);

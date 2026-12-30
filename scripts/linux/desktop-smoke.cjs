@@ -85,8 +85,7 @@ async function main() {
   await capture('desktop');
   for (const id of ['nodes','vpn-access','subscriptions','routing','app-routing','dns','paths','logs','settings']) {
     await evaluate('document.querySelector("[data-nav=' + id + ']").click()');
-    await wait(220);
-    assert.equal(await evaluate('document.querySelector("[data-nav][aria-current=page]")?.dataset.nav'),id);
+    await until(() => evaluate('!!document.querySelector("[data-nav=' + id + '][aria-current=page]")'), 'Navigation failed: ' + id);
     if (id === 'vpn-access') await capture('access');
   }
   assert.equal(await evaluate('!!document.querySelector("[data-target=tun]")'), false);
@@ -160,10 +159,10 @@ async function main() {
     await evaluate(selector(q)+'.click()');
   };
   await click('[data-nav=nodes]');
-  const entry='[...document.querySelectorAll("button")].find(b=>b.textContent.trim()==="导入")';
-  await until(()=>evaluate('!!'+entry),'Node import entry missing');
-  await evaluate(entry+'.click()');
-  await click('.bw-import-modal .bw-sync-button');
+  // The empty and populated node pages share the same import action.
+  // Scope it to that page and verify that the actual modal opens.
+  await click('.bw-nodes .bw-node-add > button.bw-primary');
+  await click('dialog.bw-import-modal:modal .bw-sync-button');
   await click('.bw-sync .bw-segment button:nth-child(2)');
   await click('.bw-sync form .bw-primary');
   await until(()=>evaluate('document.querySelector(".bw-sync-code")?.width>310'),'Desktop code missing');
