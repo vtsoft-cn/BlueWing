@@ -20,7 +20,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/mythologyli/zju-connect/client"
@@ -37,7 +36,7 @@ import (
 const protocolVersion = 1
 const maxFrame = 4 * 1024 * 1024
 
-var buildRevision = "5d7f5b11fcf231f72a0ec0d888bf0f2eadcce1da+bluewing.21"
+var buildRevision = "5d7f5b11fcf231f72a0ec0d888bf0f2eadcce1da+bluewing.22"
 
 type target struct {
 	GuardOnly       bool     `json:"guardOnly,omitempty"`
@@ -231,10 +230,32 @@ func safeCode(err error) string {
 	if errors.As(err, &resource) {
 		return resource.Code
 	}
-	text := strings.ToLower(err.Error())
-	if strings.Contains(text, "75500503") {
-		return "ATRUST_TRUSTED_ENDPOINT_REQUIRED"
+	var gateway *client.GatewayError
+	if errors.As(err, &gateway) {
+		// Never infer routing, TLS, or authentication actions from server prose.
+		switch gateway.Stage {
+		case "softether/hello", "softether/login":
+			switch gateway.ServerCode {
+			case "8":
+				return "SOFTETHER_HUB_NOT_FOUND"
+			case "9", "19":
+				return "AUTH_FAILED"
+			case "87":
+				return "SOFTETHER_CLIENT_VERSION_UNSUPPORTED"
+			}
+		case "AUTH_METHOD_UNSUPPORTED":
+			return "AUTH_METHOD_UNSUPPORTED"
+		default:
+			if gateway.ServerCode == "75500503" {
+				return "ATRUST_TRUSTED_ENDPOINT_REQUIRED"
+			}
+			if strings.HasSuffix(gateway.Stage, " authentication") {
+				return "AUTH_FAILED"
+			}
+		}
+		return "AUTH_OR_TUNNEL_FAILED"
 	}
+	text := strings.ToLower(err.Error())
 	if strings.Contains(text, "softether_client_version_unsupported") {
 		return "SOFTETHER_CLIENT_VERSION_UNSUPPORTED"
 	}
@@ -325,7 +346,7 @@ func (c *controller) setup(s *session, password, sessionData string) (res resour
 		ac := atrust.NewClient(atrust.ClientOptions{
 			Context: s.ctx, UnderlayDialer: s.dialer,
 			OnSessionUpdated: saveSession,
-			OnSessionExpired: func() { c.fail(s, "ATRUST_SESSION_EXPIRED") },
+			OnSessionExpired: func(reason error) { c.fail(s, "ATRUST_SESSION_EXPIRED", reason) },
 			OnHealth: func(health atrust.Health) {
 				if s.ctx.Err() == nil {
 					c.emit(event{Type: "atrustHealth", Generation: s.gen, ProfileID: s.p.ID, Data: health})
@@ -381,7 +402,7 @@ func (c *controller) setup(s *session, password, sessionData string) (res resour
 	if err == nil {
 		s.stack.SetFailureHandler(func(operation string, err error) {
 			if s.ctx.Err() == nil {
-				c.fail(s, "VPN_TRANSPORT_DOWN", transportFailure(operation, err))
+				c.fail(s, "VPN_TRANSPORT_DOWN", &transportFailure{error: err, operation: operation})
 			}
 		})
 	}
@@ -440,8 +461,8 @@ func (c *controller) connect(cmd command) {
 		defer c.jobs.Done()
 		defer close(s.setupDone)
 		defer func() {
-			if recover() != nil {
-				c.fail(s, "VPN_TRANSPORT_DOWN")
+			if cause := recover(); cause != nil {
+				c.fail(s, "VPN_TRANSPORT_DOWN", &transportFailure{errors.New(fmt.Sprint(cause)), "connection-setup"})
 			}
 		}()
 		res, err := c.setup(s, cmd.Password, cmd.Session)
@@ -462,8 +483,8 @@ func (c *controller) connect(cmd command) {
 		c.mu.Unlock()
 		go func() {
 			defer func() {
-				if recover() != nil && s.ctx.Err() == nil {
-					c.fail(s, "VPN_TRANSPORT_DOWN", errors.New("VPN receive loop failed unexpectedly"))
+				if cause := recover(); cause != nil && s.ctx.Err() == nil {
+					c.fail(s, "VPN_TRANSPORT_DOWN", &transportFailure{errors.New(fmt.Sprint(cause)), "receive-loop"})
 				}
 			}()
 			s.stack.Run()
@@ -476,26 +497,14 @@ func (c *controller) connect(cmd command) {
 	}()
 }
 
-// Keep the failure category and socket code without copying upstream messages.
-func transportFailure(operation string, err error) error {
-	var networkError net.Error
-	var socketError syscall.Errno
-	var reason string
-	switch {
-	case errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF):
-		reason = "remote stream ended"
-	case errors.Is(err, net.ErrClosed):
-		reason = "connection closed"
-	case errors.Is(err, io.ErrShortBuffer):
-		reason = "packet exceeds receive buffer"
-	case errors.As(err, &networkError) && networkError.Timeout():
-		reason = "timed out"
-	case errors.As(err, &socketError):
-		reason = fmt.Sprintf("socket error %d", socketError)
-	default:
-		reason = "provider I/O error"
-	}
-	return fmt.Errorf("%s failed: %s", operation, reason)
+// Keep the operation separate so the error text remains copyable verbatim.
+type transportFailure struct {
+	error
+	operation string
+}
+
+func commandFailure(id, code, stage string, err error) event {
+	return event{Type: "error", ID: id, Code: code, Data: map[string]any{"stage": stage, "message": err.Error()}}
 }
 
 func (c *controller) configureDiagnostics(s *session) {
@@ -530,6 +539,24 @@ func (c *controller) configureDiagnostics(s *session) {
 	bridge.SetDiagnostics(trace, s.p.DiagnosticMode == "full")
 }
 func failureDetail(err error) map[string]any {
+	var tunnel *atrust.TunnelTLSError
+	if errors.As(err, &tunnel) {
+		return map[string]any{"stage": "aTrust tunnel TLS", "endpoint": tunnel.Address, "message": tunnel.Error()}
+	}
+	var rejection *client.GatewayError
+	if errors.As(err, &rejection) {
+		detail := map[string]any{"stage": rejection.Stage, "message": rejection.Error()}
+		if rejection.ServerCode != "" {
+			detail["serverCode"] = rejection.ServerCode
+		}
+		if rejection.TunnelStatus != 0 {
+			detail["tunnelStatus"] = rejection.TunnelStatus
+		}
+		return detail
+	}
+	if failure, ok := err.(*transportFailure); ok {
+		return map[string]any{"stage": failure.operation, "message": failure.Error()}
+	}
 	var resource *client.ResourceError
 	if errors.As(err, &resource) {
 		detail := map[string]any{"stage": resource.Stage, "message": resource.Reason}
@@ -538,19 +565,7 @@ func failureDetail(err error) map[string]any {
 		}
 		return detail
 	}
-	message := err.Error()
-	stage := "connection-setup"
-	if i := strings.Index(message, " failed"); i > 0 {
-		stage = message[:i]
-	}
-	detail := map[string]any{"stage": stage, "message": message}
-	if i := strings.Index(message, "code "); i >= 0 {
-		number := strings.Fields(message[i+5:])
-		if len(number) > 0 {
-			detail["serverCode"] = strings.TrimRight(number[0], ":,;")
-		}
-	}
-	return detail
+	return map[string]any{"stage": "connection-setup", "message": err.Error()}
 }
 func (c *controller) fail(s *session, code string, original ...error) {
 	c.mu.Lock()
@@ -580,7 +595,7 @@ func (c *controller) discover(cmd command) {
 	c.configureDiagnostics(s)
 	infos, err := atrust.GetAuthInfoList(s.p.Gateway.Host, s.p.Gateway.Port, s.p.BindInterface, s.p.BindInterface == "", "", "")
 	if err != nil {
-		c.emit(event{Type: "error", ID: cmd.ID, Generation: cmd.Generation, ProfileID: s.p.ID, Code: safeCode(err)})
+		c.emit(event{Type: "error", ID: cmd.ID, Generation: cmd.Generation, ProfileID: s.p.ID, Code: safeCode(err), Data: failureDetail(err)})
 		return
 	}
 	result := []map[string]any{}
@@ -755,7 +770,12 @@ func main() {
 		switch cmd.Type {
 		case "configure":
 			if err := c.configure(cmd.Endpoints); err != nil {
-				c.emit(event{Type: "error", ID: cmd.ID, Code: "LOCAL_PORT_IN_USE"})
+				code := "ENDPOINT_SETUP_FAILED"
+				var op *net.OpError
+				if errors.As(err, &op) && op.Op == "listen" {
+					code = "LOCAL_PORT_IN_USE"
+				}
+				c.emit(commandFailure(cmd.ID, code, "configure", err))
 			} else {
 				c.emit(event{Type: "endpointsReady", ID: cmd.ID, Data: map[string]any{"packets": c.packetEndpoints()}})
 			}

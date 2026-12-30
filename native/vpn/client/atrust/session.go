@@ -7,6 +7,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/mythologyli/zju-connect/client"
 	"github.com/mythologyli/zju-connect/client/atrust/auth"
 )
 
@@ -51,6 +52,12 @@ func (c *Client) requestSessionCheck() {
 
 type sessionCheck func(context.Context) (auth.LoginResult, error)
 
+func expiredSession(stage string, code int64, message string) error {
+	failure := client.NewGatewayError(stage, code, message)
+	failure.Cause = auth.ErrSessionExpired
+	return failure
+}
+
 // A single worker owns the HTTP cookie jar after setup. No login method,
 // password or OTP is captured here, even when reauthentication is needed.
 func (c *Client) maintainSession(check sessionCheck, data auth.ClientAuthData, interval time.Duration) {
@@ -84,7 +91,7 @@ func (c *Client) maintainSession(check sessionCheck, data auth.ClientAuthData, i
 			// transport failure cannot race the reauthentication prompt.
 			c.lifecycleCancel()
 			if c.onSessionExpired != nil {
-				c.onSessionExpired()
+				c.onSessionExpired(err)
 			}
 			c.Close()
 			return

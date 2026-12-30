@@ -169,10 +169,10 @@ func parseTCPTunnelAuthResponse(data string) error {
 		return fmt.Errorf("failed to parse tcp tunnel auth response: %w", err)
 	}
 	if auth.IsSessionRejection(response.Code) {
-		return auth.ErrSessionExpired
+		return expiredSession("TCP tunnel authentication", response.Code, response.Message)
 	}
 	if response.Code != 0 {
-		return fmt.Errorf("tcp tunnel authentication failed (code %d): %s", response.Code, response.Message)
+		return client.NewGatewayError("TCP tunnel authentication", response.Code, response.Message)
 	}
 	return nil
 }

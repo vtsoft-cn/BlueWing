@@ -9,10 +9,30 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"strconv"
 	"time"
 
+	"github.com/mythologyli/zju-connect/client"
 	"github.com/mythologyli/zju-connect/log"
 )
+
+// A tunnel frame can carry a transport status and an independent business
+// code in its JSON body. Do not discard either when the gateway supplies both.
+func tunnelRejection(stage string, status byte, code int64, message string) error {
+	failure := &client.GatewayError{Stage: stage, TunnelStatus: status, Message: message}
+	if code != 0 {
+		failure.ServerCode = strconv.FormatInt(code, 10)
+	}
+	return failure
+}
+
+func rejectedFrame(stage string, status byte, payload []byte) error {
+	var response authResponseSID
+	if json.Unmarshal(payload, &response) != nil {
+		return tunnelRejection(stage, status, 0, "")
+	}
+	return tunnelRejection(stage, status, response.Code, response.Message)
+}
 
 func parseIPAuthResponse(data []byte) error {
 	var response authResponseSID
@@ -20,7 +40,7 @@ func parseIPAuthResponse(data []byte) error {
 		return fmt.Errorf("failed to parse IP tunnel auth response: %w", err)
 	}
 	if response.Code != 0 {
-		return fmt.Errorf("IP tunnel authentication failed (code %d): %s", response.Code, response.Message)
+		return client.NewGatewayError("IP tunnel authentication", response.Code, response.Message)
 	}
 	return nil
 }
@@ -57,7 +77,7 @@ func readIPTunnelResponses(reader io.Reader) (net.IP, error) {
 		return nil, err
 	}
 	if authHeader[1] != 0 {
-		return nil, fmt.Errorf("IP tunnel authentication status %d", authHeader[1])
+		return nil, rejectedFrame("IP tunnel authentication", authHeader[1], authPayload)
 	}
 	if err := parseIPAuthResponse(authPayload); err != nil {
 		return nil, err

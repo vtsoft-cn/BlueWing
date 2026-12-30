@@ -24,6 +24,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mythologyli/zju-connect/client"
 	"github.com/mythologyli/zju-connect/internal/bluewing"
 	"github.com/mythologyli/zju-connect/log"
 	"github.com/pquerna/otp/totp"
@@ -35,26 +36,36 @@ var errTOTPRequired = errors.New("TOTP required")
 var errCertRequired = errors.New("cert required")
 var errNotFound = errors.New("not found")
 
-// Authentication XML can include a session identifier, challenge and phone
-// number even on failure. Only a numeric gateway code may reach diagnostics.
+// Authentication XML can also include a session ID, a challenge and phone
+// numbers. Read only the explicit failure fields, never the entire XML.
 func gatewayRejection(stage string, body []byte) error {
-	if code := gatewayErrorCode(body); code != "" {
-		return fmt.Errorf("%s failed with code %s", stage, code)
+	if code, message := gatewayFailure(body); code != "" || message != "" {
+		return client.NewGatewayError(stage, code, message)
 	}
 	return fmt.Errorf("%s failed", stage)
 }
 
-func gatewayErrorCode(body []byte) string {
+func gatewayFailure(body []byte) (string, string) {
 	var reply struct {
-		Code string `xml:"ErrorCode"`
+		Code         string `xml:"ErrorCode"`
+		ErrorMsg     string `xml:"ErrorMsg"`
+		ErrorMessage string `xml:"ErrorMessage"`
+		Message      string `xml:"Message"`
+		Reason       string `xml:"Reason"`
 	}
-	if xml.Unmarshal(body, &reply) == nil {
-		code := strings.TrimSpace(reply.Code)
-		if _, err := strconv.ParseUint(code, 10, 32); err == nil && len(code) <= 10 {
-			return code
+	if xml.Unmarshal(body, &reply) != nil {
+		return "", ""
+	}
+	code := strings.TrimSpace(reply.Code)
+	if _, err := strconv.ParseUint(code, 10, 32); err != nil || len(code) > 10 {
+		code = ""
+	}
+	for _, message := range []string{reply.ErrorMsg, reply.ErrorMessage, reply.Message, reply.Reason} {
+		if strings.TrimSpace(message) != "" {
+			return code, message
 		}
 	}
-	return ""
+	return code, ""
 }
 
 func (c *Client) requestTwfID(graphCodeFile string) error {
@@ -572,7 +583,7 @@ func (c *Client) requestUpdateSession(ctx context.Context) error {
 		return fmt.Errorf("update_session: parse reply: %w", err)
 	}
 	if reply.Message != "success" || reply.ErrorCode != "1" {
-		return fmt.Errorf("update_session: unexpected reply message=%q error_code=%q", reply.Message, reply.ErrorCode)
+		return gatewayRejection("update_session", body)
 	}
 	return nil
 }

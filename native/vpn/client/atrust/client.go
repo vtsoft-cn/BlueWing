@@ -34,7 +34,7 @@ type ClientOptions struct {
 	Context          context.Context
 	OnHealth         func(Health)
 	OnSessionUpdated func([]byte)
-	OnSessionExpired func()
+	OnSessionExpired func(error)
 	Session          SessionOptions
 	UnderlayDialer   client.UnderlayDialer
 	TLSKeyLogWriter  io.Writer
@@ -44,6 +44,7 @@ type SetupOptions struct {
 	ServerAddress            string
 	ServerPort               int
 	LoginMethod              auth.LoginMethod
+	ChooseLogin              func([]auth.AuthInfo) (int, error)
 	TOTPSecret               string
 	ClientData               []byte
 	ResourceData             []byte
@@ -57,7 +58,7 @@ type Client struct {
 	sessionMu        sync.RWMutex
 	sessionCheckNow  chan struct{}
 	onSessionUpdated func([]byte)
-	onSessionExpired func()
+	onSessionExpired func(error)
 	DeviceID         string
 	ConnectionID     string
 	SignKey          string
@@ -391,9 +392,10 @@ func (c *Client) Setup(options SetupOptions) ([]byte, error) {
 		}
 
 		loginResult, err := sess.Login(options.LoginMethod, auth.LoginOptions{
-			DeviceID:   c.DeviceID,
-			Cookies:    clientAuthData.Cookies,
-			TOTPSecret: options.TOTPSecret,
+			ChooseLogin: options.ChooseLogin,
+			DeviceID:    c.DeviceID,
+			Cookies:     clientAuthData.Cookies,
+			TOTPSecret:  options.TOTPSecret,
 		})
 		if err != nil {
 			log.Println("Login error:", err)
@@ -440,7 +442,7 @@ func (c *Client) Setup(options SetupOptions) ([]byte, error) {
 
 	l3Tunnel, err := NewL3Tunnel(c)
 	if err != nil {
-		return nil, fmt.Errorf("failed to create L3 tunnel: %v", err)
+		return nil, err
 	}
 	c.l3TunnelMu.Lock()
 	if err := c.lifecycleCtx.Err(); err != nil {

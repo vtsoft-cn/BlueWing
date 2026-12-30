@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mythologyli/zju-connect/client"
 	"github.com/mythologyli/zju-connect/log"
 )
 
@@ -78,7 +79,23 @@ func (s *Session) fetchAuthConfig(ctx context.Context, mod, needTicket, maintena
 	var reader io.Reader = resp.Body
 	if maintenance {
 		if resp.StatusCode == http.StatusUnauthorized {
-			return 0, nil, ErrSessionExpired
+			// An HTTP rejection is authoritative even if the body is not JSON.
+			// Keep a supplied reason, but don't treat a login page as an error message.
+			var reply struct {
+				Code    int    `json:"code"`
+				Message string `json:"message"`
+			}
+			failure := client.NewGatewayError("authConfig", resp.StatusCode, resp.Status)
+			if json.NewDecoder(io.LimitReader(resp.Body, maxSessionReply)).Decode(&reply) == nil {
+				if reply.Code != 0 {
+					failure.ServerCode = strconv.Itoa(reply.Code)
+				}
+				if strings.TrimSpace(reply.Message) != "" {
+					failure.Message = reply.Message
+				}
+			}
+			failure.Cause = ErrSessionExpired
+			return 0, nil, failure
 		}
 		if resp.StatusCode != http.StatusOK {
 			return 0, nil, errCheckFailed
@@ -93,8 +110,9 @@ func (s *Session) fetchAuthConfig(ctx context.Context, mod, needTicket, maintena
 		return 0, nil, errCheckFailed
 	}
 	var re struct {
-		Code *int `json:"code"`
-		Data struct {
+		Code    *int   `json:"code"`
+		Message string `json:"message"`
+		Data    struct {
 			AuthServerInfoList []AuthInfo `json:"authServerInfoList"`
 			IsLogin            *int       `json:"isLogin"`
 			CSRF               string     `json:"csrfToken"`
@@ -113,8 +131,15 @@ func (s *Session) fetchAuthConfig(ctx context.Context, mod, needTicket, maintena
 	}
 	if maintenance {
 		if err := checkLoginStatus(re.Code, re.Data.IsLogin); err != nil {
+			if re.Code != nil && *re.Code != 0 {
+				failure := client.NewGatewayError("authConfig", *re.Code, re.Message)
+				failure.Cause = err
+				return 0, nil, failure
+			}
 			return 0, nil, err
 		}
+	} else if re.Code != nil && *re.Code != 0 && re.Data.IsLogin == nil && len(re.Data.AuthServerInfoList) == 0 {
+		return 0, nil, client.NewGatewayError("authConfig", *re.Code, re.Message)
 	}
 	responseCSRFToken := re.Data.CSRF
 	if responseCSRFToken == "" {
@@ -267,11 +292,15 @@ func (s *Session) reportEnv() error {
 	defer func(Body io.ReadCloser) {
 		_ = Body.Close()
 	}(resp.Body)
-	body, _ = io.ReadAll(resp.Body)
+	body, err = io.ReadAll(resp.Body)
+	if err != nil {
+		return err
+	}
 	log.DebugPrintf("Received report env: %s", string(body))
 
 	var re struct {
-		Code int `json:"code"`
+		Code    int    `json:"code"`
+		Message string `json:"message"`
 	}
 
 	err = json.Unmarshal(body, &re)
@@ -281,8 +310,7 @@ func (s *Session) reportEnv() error {
 	log.DebugPrintf("Parsed report env: %+v", re)
 
 	if re.Code != 0 {
-		log.Printf("reportEnv failed with code %d: %s", re.Code, string(body))
-		return fmt.Errorf("reportEnv failed with code %d", re.Code)
+		return client.NewGatewayError("reportEnv", re.Code, re.Message)
 	}
 
 	return nil
@@ -412,7 +440,10 @@ func (s *Session) authCheck() (authStep, error) {
 	defer func(Body io.ReadCloser) {
 		_ = Body.Close()
 	}(resp.Body)
-	body, _ := io.ReadAll(resp.Body)
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return authStep{}, err
+	}
 	log.DebugPrintf("Received auth check: %s", string(body))
 
 	var ac struct {
@@ -427,7 +458,7 @@ func (s *Session) authCheck() (authStep, error) {
 	log.DebugPrintf("Parsed auth check: %+v", ac)
 
 	if ac.Code != 0 {
-		return authStep{}, fmt.Errorf("authCheck failed with code %d: %s", ac.Code, ac.Message)
+		return authStep{}, client.NewGatewayError("authCheck", ac.Code, ac.Message)
 	}
 
 	return authStepFromData(ac.Data), nil
@@ -453,7 +484,10 @@ func (s *Session) phoneNumber(authID string) ([]string, error) {
 	defer func(Body io.ReadCloser) {
 		_ = Body.Close()
 	}(resp.Body)
-	body, _ := io.ReadAll(resp.Body)
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, err
+	}
 
 	var re struct {
 		Code    int    `json:"code"`
@@ -467,7 +501,7 @@ func (s *Session) phoneNumber(authID string) ([]string, error) {
 		return nil, err
 	}
 	if re.Code != 0 {
-		return nil, fmt.Errorf("phoneNumber failed with code %d: %s", re.Code, re.Message)
+		return nil, client.NewGatewayError("phoneNumber", re.Code, re.Message)
 	}
 
 	phoneNumbers, err := parsePhoneNumbers(re.Data.PhoneNumber)
@@ -535,7 +569,10 @@ func (s *Session) authSms(step authStep) error {
 	defer func(Body io.ReadCloser) {
 		_ = Body.Close()
 	}(resp.Body)
-	body, _ := io.ReadAll(resp.Body)
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return err
+	}
 	log.DebugPrintf("Received send sms: %s", string(body))
 
 	var re struct {
@@ -552,8 +589,7 @@ func (s *Session) authSms(step authStep) error {
 	log.DebugPrintf("Parsed send sms: %+v", re)
 
 	if re.Code != 0 && re.Code != 75500401 {
-		log.Printf("authSms failed with code %d: %s", re.Code, re.Message)
-		return fmt.Errorf("authSms failed with code %d: %s", re.Code, re.Message)
+		return client.NewGatewayError("authSms", re.Code, re.Message)
 	}
 
 	log.Printf("%s: %s", re.Message, re.Data.Tips)
@@ -624,7 +660,10 @@ func (s *Session) secondarySMSCheckCodeImpl(step authStep, code string, skipSeco
 	defer func(Body io.ReadCloser) {
 		_ = Body.Close()
 	}(resp.Body)
-	body, _ := io.ReadAll(resp.Body)
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return authStep{}, err
+	}
 	log.DebugPrintf("Received sms check: %s", string(body))
 
 	var re struct {
@@ -639,8 +678,7 @@ func (s *Session) secondarySMSCheckCodeImpl(step authStep, code string, skipSeco
 	log.DebugPrintf("Parsed sms check: %+v", re)
 
 	if re.Code != 0 {
-		log.Printf("smsCheckCode failed with code %d: %s", re.Code, string(body))
-		return authStep{}, fmt.Errorf("smsCheckCode failed with code %d: %s", re.Code, re.Message)
+		return authStep{}, client.NewGatewayError("smsCheckCode", re.Code, re.Message)
 	}
 
 	return authStepFromData(re.Data), nil
@@ -662,12 +700,16 @@ func (s *Session) onlineInfo() (string, error) {
 	defer func(Body io.ReadCloser) {
 		_ = Body.Close()
 	}(resp.Body)
-	body, _ := io.ReadAll(resp.Body)
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return "", err
+	}
 	log.DebugPrintf("Received online info: %s", string(body))
 
 	var re struct {
-		Code int `json:"code"`
-		Data struct {
+		Code    int    `json:"code"`
+		Message string `json:"message"`
+		Data    struct {
 			Username string `json:"username"`
 		}
 	}
@@ -679,8 +721,7 @@ func (s *Session) onlineInfo() (string, error) {
 	log.DebugPrintf("Parsed online info: %+v", re)
 
 	if re.Code != 0 {
-		log.Printf("onlineInfo failed with code %d: %s", re.Code, string(body))
-		return "", fmt.Errorf("onlineInfo failed with code %d", re.Code)
+		return "", client.NewGatewayError("onlineInfo", re.Code, re.Message)
 	}
 
 	return re.Data.Username, nil
@@ -715,7 +756,10 @@ func (s *Session) ClientResource() ([]byte, error) {
 	defer func(Body io.ReadCloser) {
 		_ = Body.Close()
 	}(resp.Body)
-	body, _ := io.ReadAll(resp.Body)
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, err
+	}
 	log.DebugPrintf("Received client resource: %s", string(body))
 
 	return body, nil
@@ -739,7 +783,10 @@ func (s *Session) checkCode() ([]byte, error) {
 	defer func(Body io.ReadCloser) {
 		_ = Body.Close()
 	}(resp.Body)
-	body, _ := io.ReadAll(resp.Body)
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, err
+	}
 	log.DebugPrintf("Received check code image: %d bytes", len(body))
 
 	return body, nil

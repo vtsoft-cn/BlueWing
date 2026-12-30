@@ -60,7 +60,7 @@ func TestServerVersionInfoRejectsInvalidResponse(t *testing.T) {
 	}{
 		{name: "HTTP failure", status: http.StatusBadGateway, body: `{}`, wantErrMsg: "HTTP status 502"},
 		{name: "invalid JSON", status: http.StatusOK, body: `{`, wantErrMsg: "failed to parse"},
-		{name: "manifest failure", status: http.StatusOK, body: `{"code":17}`, wantErrMsg: "code 17"},
+		{name: "manifest failure", status: http.StatusOK, body: `{"code":17}`, wantErrMsg: "17"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {

@@ -2,7 +2,6 @@ package atrust
 
 import (
 	"context"
-	"fmt"
 	"net"
 	"sync"
 	"time"
@@ -77,7 +76,7 @@ func NewL3Tunnel(aTrustClient *Client) (*L3Tunnel, error) {
 
 	ip, err := aTrustClient.IP()
 	if err != nil {
-		return nil, fmt.Errorf("failed to get client IP: %v", err)
+		return nil, err
 	}
 	t.ip = ip
 

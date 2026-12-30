@@ -20,6 +20,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/mythologyli/zju-connect/client"
 	"github.com/mythologyli/zju-connect/client/atrust/auth"
 	"github.com/mythologyli/zju-connect/internal/zctcpip"
 	"github.com/mythologyli/zju-connect/log"
@@ -531,7 +532,7 @@ func (c *l3TunnelConn) handleAuthResp(status byte, payload []byte) {
 	authID := ct.authID
 	if auth.IsSessionRejection(resp.Code) && c.info.recheck != nil {
 		c.info.recheck()
-		c.completeAuthentication(authID, "", auth.ErrSessionExpired)
+		c.completeAuthentication(authID, "", expiredSession("L3 authentication", resp.Code, resp.Message))
 		return
 	}
 	if status != 0 {
@@ -543,7 +544,7 @@ func (c *l3TunnelConn) handleAuthResp(status byte, payload []byte) {
 			c.scheduleAuthRetry(authID, defaultAuthRetryWait)
 			return
 		}
-		c.completeAuthentication(authID, "", fmt.Errorf("auth status %d: %s", status, resp.Message))
+		c.completeAuthentication(authID, "", tunnelRejection("L3 authentication", status, resp.Code, resp.Message))
 		return
 	}
 
@@ -916,7 +917,7 @@ func (c *l3TunnelConn) authTunnel() error {
 	}
 	log.DebugPrintf("l3-tunnel recv tunnel auth payload len=%d status=%d", len(payload), status)
 	if status != 0 {
-		return fmt.Errorf("l3-tunnel tunnel auth status %d", status)
+		return rejectedFrame("L3 tunnel", status, payload)
 	}
 	if len(payload) > 0 {
 		var resp authResponseSID
@@ -925,10 +926,10 @@ func (c *l3TunnelConn) authTunnel() error {
 		}
 		if auth.IsSessionRejection(resp.Code) && c.info.recheck != nil {
 			c.info.recheck()
-			return auth.ErrSessionExpired
+			return expiredSession("L3 tunnel", resp.Code, resp.Message)
 		}
 		if resp.Code != 0 {
-			return fmt.Errorf("l3-tunnel tunnel auth failed: %d %s", resp.Code, resp.Message)
+			return client.NewGatewayError("L3 tunnel", resp.Code, resp.Message)
 		}
 	}
 

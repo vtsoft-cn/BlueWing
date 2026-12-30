@@ -13,7 +13,9 @@ import (
 )
 
 type ClientResource struct {
-	Data struct {
+	Code    int    `json:"code"`
+	Message string `json:"message"`
+	Data    struct {
 		AppList struct {
 			Data struct {
 				AppInfo []struct {
@@ -93,6 +95,9 @@ func (c *Client) parseResource(resource []byte) error {
 	err := json.Unmarshal(resource, &clientResource)
 	if err != nil {
 		return err
+	}
+	if clientResource.Code != 0 {
+		return client.NewGatewayError("clientResource", clientResource.Code, clientResource.Message)
 	}
 
 	ipSetBuilder := netaddr.IPSetBuilder{}

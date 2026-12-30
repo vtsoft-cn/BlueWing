@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 
+	"github.com/mythologyli/zju-connect/client"
 	"github.com/mythologyli/zju-connect/log"
 )
 
@@ -25,11 +26,11 @@ func (m SMSLogin) LoginDomain() string {
 	return m.Domain
 }
 
-func (m SMSLogin) login(s *Session, _ AuthInfo) error {
-	if err := s.loginAuthSmsCheckCode(m.Phone, m.Domain, m.GraphCodeFile); err != nil {
+func (m SMSLogin) login(s *Session, entry AuthInfo) error {
+	if err := s.loginAuthSmsCheckCode(m.Phone, entry.LoginDomain, m.GraphCodeFile); err != nil {
 		return err
 	}
-	s.username = smsUsername(m.Phone, m.Domain)
+	s.username = smsUsername(m.Phone, entry.LoginDomain)
 	return nil
 }
 
@@ -87,7 +88,10 @@ func (s *Session) sendSms(phone, loginDomain, graphCheckCode string) (int, error
 	defer func(Body io.ReadCloser) {
 		_ = Body.Close()
 	}(resp.Body)
-	body, _ := io.ReadAll(resp.Body)
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return 0, err
+	}
 	log.DebugPrintf("Received sendSms: %s", string(body))
 
 	var re struct {
@@ -108,7 +112,7 @@ func (s *Session) sendSms(phone, loginDomain, graphCheckCode string) (int, error
 		if re.Data.GraphCheckCodeEnable == 1 {
 			return re.Data.GraphCheckCodeEnable, nil
 		}
-		return 0, fmt.Errorf("sendSms failed with code %d: %s", re.Code, re.Message)
+		return 0, client.NewGatewayError("sendSms", re.Code, re.Message)
 	}
 
 	return re.Data.GraphCheckCodeEnable, nil
@@ -142,7 +146,10 @@ func (s *Session) smsCheckCodeImpl(code, phone, loginDomain, graphCheckCode stri
 	defer func(Body io.ReadCloser) {
 		_ = Body.Close()
 	}(resp.Body)
-	body, _ := io.ReadAll(resp.Body)
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return 0, err
+	}
 	log.DebugPrintf("Received smsCheckCode: %s", string(body))
 
 	var re struct {
@@ -161,7 +168,7 @@ func (s *Session) smsCheckCodeImpl(code, phone, loginDomain, graphCheckCode stri
 		if re.Data.GraphCheckCodeEnable == 1 {
 			return re.Data.GraphCheckCodeEnable, nil
 		}
-		return 0, fmt.Errorf("SMS authentication failed with code %d: %s", re.Code, re.Message)
+		return 0, client.NewGatewayError("SMS authentication", re.Code, re.Message)
 	}
 	log.DebugPrintf("Parsed smsCheckCode: %+v", re)
 

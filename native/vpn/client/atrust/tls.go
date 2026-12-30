@@ -39,6 +39,16 @@ func dialTLSContext(ctx context.Context, dialer client.UnderlayDialer, network, 
 
 type tunnelPolicy func(string) (*tls.Config, func(tls.ConnectionState) error)
 
+// The tunnel endpoint can differ from the login gateway. Keep it available
+// for trust decisions without rewriting the TLS library's error.
+type TunnelTLSError struct {
+	Address string
+	Cause   error
+}
+
+func (e *TunnelTLSError) Error() string { return e.Cause.Error() }
+func (e *TunnelTLSError) Unwrap() error { return e.Cause }
+
 func openTLS(ctx context.Context, dialer client.UnderlayDialer, network, address string, config *tls.Config, policy tunnelPolicy) (*tls.Conn, error) {
 	if dialer == nil {
 		return nil, errors.New("underlay dialer is required")
@@ -72,7 +82,7 @@ func openTLS(ctx context.Context, dialer client.UnderlayDialer, network, address
 	}
 	if err != nil {
 		_ = rawConn.Close()
-		return nil, fmt.Errorf("aTrust tunnel TLS failed for %s: %w", address, err)
+		return nil, &TunnelTLSError{Address: address, Cause: err}
 	}
 	return tlsConn, nil
 }

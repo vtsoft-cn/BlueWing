@@ -16,10 +16,24 @@ import (
 
 const exampleRc = `<Rc type="1" proto="0" host="10.8.0.0/24" port="443" />`
 
-func TestGatewayRejectionRetainsOnlyNumericCode(t *testing.T) {
+func TestGatewayRejectionKeepsCodeAndOriginalMessageSeparate(t *testing.T) {
 	body := []byte("<Auth><TwfID>private</TwfID><ErrorCode>20004</ErrorCode><Note>private</Note></Auth>")
-	if got := gatewayRejection("Login", body).Error(); got != "Login failed with code 20004" {
+	if got := gatewayRejection("Login", body).Error(); got != "20004" {
 		t.Fatalf("unexpected rejection %q", got)
+	}
+	const want = "  登录失败 & retry\n  ref=af7  "
+	for _, field := range []string{"Message", "ErrorMsg", "ErrorMessage", "Reason"} {
+		response := "<Auth><TwfID>private</TwfID><ErrorCode>20004</ErrorCode><" + field + ">  登录失败 &amp; retry\n  ref=af7  </" + field + "></Auth>"
+		err := gatewayRejection("Login", []byte(response))
+		var failure *client.GatewayError
+		if !errors.As(err, &failure) || failure.Stage != "Login" || failure.ServerCode != "20004" || err.Error() != want {
+			t.Fatalf("lost %s, stage or code: %#v", field, err)
+		}
+		c := &Client{}
+		var resource *client.ResourceError
+		if err := c.parseResources(response); !errors.As(err, &resource) || resource.ServerCode != "20004" || resource.Reason != want {
+			t.Fatalf("lost %s in resources: %#v", field, err)
+		}
 	}
 	for _, data := range []string{"<Auth><ErrorCode>private</ErrorCode></Auth>", "<Auth>private"} {
 		if err := gatewayRejection("SMS verification", []byte(data)); err.Error() != "SMS verification failed" {

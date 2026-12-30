@@ -13,8 +13,8 @@ var ErrResourceNotFound = errors.New("resource not found")
 
 const MaxResourceTargets = 4096
 
-// ResourceError crosses the desktop IPC boundary. Reasons must contain only
-// local descriptions, counters and field names, never raw gateway data.
+// ResourceError crosses the desktop IPC boundary. Include local parser
+// errors or the explicit gateway error field, never the entire response.
 type ResourceError struct {
 	Code, Stage, Reason string
 	ServerCode          string

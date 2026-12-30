@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "name": "bluewing-vpn-core",
-  "revision": "5d7f5b11fcf231f72a0ec0d888bf0f2eadcce1da+bluewing.21",
+  "revision": "5d7f5b11fcf231f72a0ec0d888bf0f2eadcce1da+bluewing.22",
   "controlProtocol": 1,
   "upstream": {
     "repository": "https://github.com/Mythologyli/zju-connect",
@@ -19,9 +19,9 @@
       "source": "client/softether"
     }
   ],
-  "sourceSha256": "5462d458354656c6f15c7e8294d3de4a66be03a5a516ca6e79874fca8fcc2312",
-  "sha256": "7d9861db2b2119c4a4905a9ab98a8822b33f7cccc4dd17ced47e655b3701046c",
-  "sourceArchiveSha256": "6180f77c3f6658f88853bafe6d47efcda47046316b171e6d8449d216b76626fb",
+  "sourceSha256": "2b98c40b4f13f27d1afc681e2a6e45e4fb3a7811ddaaaea76f6a11bf0dcf0eb1",
+  "sha256": "2e8ae28c1519c45af081babe949569fea0c01ee843b17a68649550b7a8fbd581",
+  "sourceArchiveSha256": "fa2ff76e905da491780c799ccbac4de92eeea805a935fb76526b7bec10dbd91d",
   "protocols": [
     "easyconnect",
     "atrust",

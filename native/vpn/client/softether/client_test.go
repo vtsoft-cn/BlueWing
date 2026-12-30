@@ -12,6 +12,7 @@ import (
 	"crypto/x509/pkix"
 	"encoding/binary"
 	"encoding/pem"
+	"errors"
 	"io"
 	"math/big"
 	"net"
@@ -20,6 +21,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mythologyli/zju-connect/client"
 	protocol "github.com/mythologyli/zju-connect/client/softether/internal"
 )
 
@@ -216,8 +218,11 @@ func TestAuthenticationFailures(t *testing.T) {
 			}
 			c := NewClient(cfg)
 			defer c.Close()
-			if c.Setup(context.Background()) == nil {
-				t.Fatal("invalid login accepted")
+			err := c.Setup(context.Background())
+			want := map[string]string{"hub": "8", "password": "9"}[wrong]
+			var failure *client.GatewayError
+			if !errors.As(err, &failure) || failure.Stage != "softether/login" || failure.ServerCode != want || failure.Error() != want {
+				t.Fatalf("incorrect gateway rejection: %#v", err)
 			}
 		})
 	}

@@ -22,6 +22,29 @@ type staticResourceClient struct {
 	ips []client.IPResource
 }
 
+func TestTransportErrorPreservesOriginalReason(t *testing.T) {
+	for _, cause := range []error{io.EOF, net.ErrClosed, fmt.Errorf("socket 883: link reset\npeer closed: %w", io.ErrUnexpectedEOF)} {
+		got := failureDetail(&transportFailure{error: cause, operation: "read packet"})
+		if got["stage"] != "read packet" || got["message"] != cause.Error() {
+			t.Fatalf("lost operation or original message: %v", got)
+		}
+	}
+}
+
+func TestControlErrorKeepsNativeMessageSeparateFromCode(t *testing.T) {
+	for _, item := range []struct{ code, stage, message string }{
+		{"GATEWAY_UNREACHABLE", "gateway-dial", "dial tcp 192.0.2.1:443: connect: network is unreachable"},
+		{"TLS_HANDSHAKE_FAILED", "gateway-handshake", "remote error: tls: handshake failure"},
+		{"LOCAL_PORT_IN_USE", "configure", "listen tcp4 127.0.0.1:2080: bind: address already in use"},
+	} {
+		e := commandFailure("test", item.code, item.stage, fmt.Errorf("%s", item.message))
+		data := e.Data.(map[string]any)
+		if e.ID != "test" || e.Code != item.code || data["stage"] != item.stage || data["message"] != item.message {
+			t.Fatalf("incorrect command error: %+v", e)
+		}
+	}
+}
+
 func (f staticResourceClient) IPResources() ([]client.IPResource, error) { return f.ips, nil }
 func (staticResourceClient) DomainResources() (client.DomainResources, error) {
 	return client.DomainResources{}, nil
@@ -283,12 +306,27 @@ func TestCompanyDNSOfflineAndNoPublicFallback(t *testing.T) {
 	}
 }
 func TestTrustedEndpointFailureKeepsServerEvidence(t *testing.T) {
-	err := fmt.Errorf("authCheck failed with code 75500503: client is not installed")
+	const message = "  client is not installed\n  trace=office-42 "
+	err := fmt.Errorf("local wrapper: %w", client.NewGatewayError("authCheck", 75500503, message))
 	if safeCode(err) != "ATRUST_TRUSTED_ENDPOINT_REQUIRED" {
 		t.Fatal("trusted endpoint error misclassified")
 	}
 	d := failureDetail(err)
-	if d["stage"] != "authCheck" || d["serverCode"] != "75500503" || d["message"] != err.Error() {
+	if d["stage"] != "authCheck" || d["serverCode"] != "75500503" || d["message"] != message {
 		t.Fatal("original error lost", d)
+	}
+	err = client.NewGatewayError("password authentication", 401, "certificate failed, code 75500503")
+	if safeCode(err) != "AUTH_FAILED" || failureDetail(err)["serverCode"] != "401" {
+		t.Fatal("gateway text incorrectly changed the reported code")
+	}
+	raw := fmt.Errorf("dial failed: error code 112, port closed")
+	if d := failureDetail(raw); d["serverCode"] != nil || d["stage"] != "connection-setup" || d["message"] != raw.Error() {
+		t.Fatal("invented metadata from arbitrary error text", d)
+	}
+	for code, want := range map[int]string{8: "SOFTETHER_HUB_NOT_FOUND", 9: "AUTH_FAILED", 87: "SOFTETHER_CLIENT_VERSION_UNSUPPORTED"} {
+		rejection := client.NewGatewayError("softether/login", code, "")
+		if safeCode(rejection) != want || failureDetail(rejection)["message"] != fmt.Sprint(code) {
+			t.Fatal("SoftEther code missing", code)
+		}
 	}
 }

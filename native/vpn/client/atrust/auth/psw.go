@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"strconv"
 
+	"github.com/mythologyli/zju-connect/client"
 	"github.com/mythologyli/zju-connect/log"
 )
 
@@ -30,8 +31,8 @@ func (m PasswordLogin) LoginDomain() string {
 	return m.Domain
 }
 
-func (m PasswordLogin) login(s *Session, _ AuthInfo) error {
-	return s.loginAuthPsw(m.Username, m.Password, m.Domain, m.GraphCodeFile)
+func (m PasswordLogin) login(s *Session, entry AuthInfo) error {
+	return s.loginAuthPsw(m.Username, m.Password, entry.LoginDomain, m.GraphCodeFile)
 }
 
 func (s *Session) loginAuthPsw(username, password, loginDomain, graphCodeFile string) error {
@@ -88,7 +89,10 @@ func (s *Session) pswImpl(username, password, loginDomain, graphCheckCode string
 	defer func(Body io.ReadCloser) {
 		_ = Body.Close()
 	}(resp.Body)
-	body, _ := io.ReadAll(resp.Body)
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return 0, err
+	}
 	log.DebugPrintf("Received psw: %s", string(body))
 
 	var re struct {
@@ -107,7 +111,7 @@ func (s *Session) pswImpl(username, password, loginDomain, graphCheckCode string
 		if re.Data.GraphCheckCodeEnable == 1 {
 			return re.Data.GraphCheckCodeEnable, nil
 		}
-		return 0, fmt.Errorf("password authentication failed with code %d: %s", re.Code, re.Message)
+		return 0, client.NewGatewayError("password authentication", re.Code, re.Message)
 	}
 	log.DebugPrintf("Parsed psw: %+v", re)
 

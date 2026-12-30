@@ -83,8 +83,8 @@ func (s *Session) Connect(protocol, host string, port int, domain, user, passwor
 	s.meter = traffic.New(platform.Owner)
 	s.platform = platform
 	bridge.Configure(s.ctx, bridge.Policy{CAPEM: caPEM}, func(kind, title string, image []byte) (string, error) {
-		if s.ctx.Err() != nil {
-			return "", s.ctx.Err()
+		if cause := context.Cause(s.ctx); cause != nil {
+			return "", cause
 		}
 		if len(image) > 1024*1024 {
 			return "", errors.New("challenge image too large")
@@ -134,20 +134,39 @@ func (s *Session) Connect(protocol, host string, port int, domain, user, passwor
 					platform.Report("atrust-health", string(data))
 				}
 			},
-			OnSessionExpired: func() { s.cancel(auth.ErrSessionExpired) },
+			OnSessionExpired: func(reason error) { s.cancel(reason) },
 		})
 		s.client = ac
 		s.closeClient = ac.Close
 		setup = func() error {
 			_, err := ac.Setup(atrust.SetupOptions{ServerAddress: host, ServerPort: port,
+				ChooseLogin: func(entries []auth.AuthInfo) (int, error) {
+					if err := context.Cause(s.ctx); err != nil {
+						return 0, err
+					}
+					if len(entries) > 128 {
+						return 0, fmt.Errorf("too many aTrust login entries: %d", len(entries))
+					}
+					// Only labels and domains reach the chooser, never login URLs.
+					names := make([][2]string, len(entries))
+					for i, entry := range entries {
+						names[i] = [2]string{entry.AuthName, entry.LoginDomain}
+					}
+					data, err := json.Marshal(names)
+					if err != nil {
+						return 0, err
+					}
+					answer, err := platform.Challenge("login-domain", "选择登录方式", data)
+					if err != nil {
+						return 0, err
+					}
+					if err := context.Cause(s.ctx); err != nil {
+						return 0, err
+					}
+					return strconv.Atoi(answer)
+				},
 				LoginMethod:              auth.PasswordLogin{Username: user, Password: password, Domain: domain},
 				BestNodesRefreshInterval: time.Minute, SessionRefreshInterval: atrust.DefaultSessionInterval})
-			if errors.Is(err, atrust.ErrNoReachableNode) {
-				return errors.New("aTrust 网关已认证，但没有可用的接入线路，请检查网络后重试")
-			}
-			if errors.Is(err, auth.ErrSessionExpired) {
-				return errors.New("aTrust 登录已过期，请重新连接并完成身份验证")
-			}
 			return err
 		}
 	default:
@@ -157,25 +176,52 @@ func (s *Session) Connect(protocol, host string, port int, domain, user, passwor
 	s.mu.Unlock()
 	if err := setup(); err != nil {
 		s.Close()
-		return err
+		return s.connectionFailure(err)
 	}
-	if s.ctx.Err() != nil {
-		return s.ctx.Err()
+	if cause := context.Cause(s.ctx); cause != nil {
+		return s.connectionFailure(cause)
 	}
 	platform.Report("authenticated", "网关认证通过，准备数据隧道")
 	tunnel, err := s.client.NewL3Conn()
 	if err != nil {
 		s.Close()
-		return fmt.Errorf("L3 tunnel: %w", err)
+		return s.connectionFailure(err)
 	}
 	s.mu.Lock()
 	s.tunnel = tunnel
 	s.mu.Unlock()
-	if err = s.ctx.Err(); err != nil {
+	if err = context.Cause(s.ctx); err != nil {
 		_ = tunnel.Close()
-		return err
+		return s.connectionFailure(err)
 	}
 	return nil
+}
+
+// gomobile turns errors into a single string. Log the protocol fields
+// separately, so that the error string remains the original gateway text.
+func (s *Session) connectionFailure(err error) error {
+	var rejection *client.GatewayError
+	var resource *client.ResourceError
+	var tunnel *atrust.TunnelTLSError
+	var stage, code string
+	switch {
+	case errors.As(err, &tunnel):
+		stage, err = "aTrust tunnel TLS · "+tunnel.Address, tunnel
+	case errors.As(err, &rejection):
+		stage, code, err = rejection.Stage, rejection.ServerCode, rejection
+		if rejection.TunnelStatus != 0 {
+			stage += fmt.Sprintf(" · 隧道状态 %d", rejection.TunnelStatus)
+		}
+	case errors.As(err, &resource):
+		stage, code, err = resource.Stage, resource.ServerCode, resource
+	default:
+		return err
+	}
+	if code != "" {
+		stage += " · 代码 " + code
+	}
+	s.platform.Report("网关", stage)
+	return err
 }
 
 // Reprobe only wakes the active aTrust monitor. Never start another tunnel.
@@ -338,10 +384,10 @@ func (s *Session) Forward(fd int32, companySuffixes, publicServers string) error
 	for i := 1; i < pumps; i++ {
 		<-done
 	}
-	if errors.Is(context.Cause(s.ctx), auth.ErrSessionExpired) {
-		return errors.New("aTrust 登录已过期，请重新连接并完成身份验证")
+	if cause := context.Cause(s.ctx); errors.Is(cause, auth.ErrSessionExpired) {
+		return s.connectionFailure(cause)
 	}
-	return err
+	return s.connectionFailure(err)
 }
 
 func (s *Session) Close() {

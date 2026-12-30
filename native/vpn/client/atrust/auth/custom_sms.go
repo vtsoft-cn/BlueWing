@@ -3,13 +3,13 @@ package auth
 import (
 	"bytes"
 	"encoding/json"
-	"fmt"
 	"github.com/mythologyli/zju-connect/internal/bluewing"
 	"io"
 	"net/http"
 	"net/url"
 	"strings"
 
+	"github.com/mythologyli/zju-connect/client"
 	"github.com/mythologyli/zju-connect/log"
 )
 
@@ -80,7 +80,7 @@ func (s *Session) sendCustomSMS() error {
 		return err
 	}
 	if result.Code != 0 {
-		return fmt.Errorf("sendCustomSMS failed with code %d: %s", result.Code, result.Message)
+		return client.NewGatewayError("sendCustomSMS", result.Code, result.Message)
 	}
 
 	log.Printf("%s: %s", result.Message, result.Data.Tips)
@@ -142,7 +142,7 @@ func (s *Session) customSMSCheckCode(code string, skipSecondaryAuth bool) (authS
 		return authStep{}, err
 	}
 	if result.Code != 0 {
-		return authStep{}, fmt.Errorf("customSMSCheckCode failed with code %d: %s", result.Code, result.Message)
+		return authStep{}, client.NewGatewayError("customSMSCheckCode", result.Code, result.Message)
 	}
 
 	return authStepFromData(result.Data), nil

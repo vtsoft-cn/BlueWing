@@ -35,11 +35,16 @@ func TestCertificateReportDistinguishesTrustNameAndExpiry(t *testing.T) {
 	roots := x509.NewCertPool()
 	roots.AddCert(cert)
 	trusted := certificateReport(chain, "vpn.example.com", "", roots, now)
-	if !trusted.ChainTrusted || len(trusted.TrustIssues) > 0 || len(trusted.Fingerprint) != 64 {
+	if !trusted.ChainTrusted || len(trusted.TrustIssues) > 0 || len(trusted.Fingerprint) != 64 || trusted.VerificationError != "" {
 		t.Fatalf("trusted certificate rejected: %+v", trusted)
 	}
+	mismatch := certificateReport(chain, "wrong.example.com", "", roots, now)
+	if mismatch.VerificationError != cert.VerifyHostname("wrong.example.com").Error() {
+		t.Fatalf("hostname error changed: %s", mismatch.VerificationError)
+	}
 	expired := certificateReport(chain, "vpn.example.com", "", roots, now.Add(2*time.Hour))
-	if expired.ChainTrusted || !slices.Contains(expired.TrustIssues, "EXPIRED") {
+	_, cause := cert.Verify(x509.VerifyOptions{Roots: roots, CurrentTime: now.Add(2 * time.Hour)})
+	if expired.ChainTrusted || !slices.Contains(expired.TrustIssues, "EXPIRED") || expired.VerificationError != cause.Error() {
 		t.Fatal("expired certificate not reported")
 	}
 	invalid := certificateReport(chain, "vpn.example.com", "invalid CA", roots, now)

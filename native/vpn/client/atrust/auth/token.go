@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mythologyli/zju-connect/client"
 	"github.com/mythologyli/zju-connect/log"
 	"github.com/pquerna/otp/totp"
 )
@@ -133,7 +134,7 @@ func (s *Session) submitTokenAt(service string, payload map[string]interface{}) 
 		return authStep{}, err
 	}
 	if result.Code != 0 {
-		return authStep{}, fmt.Errorf("token authentication failed with code %d: %s", result.Code, result.Message)
+		return authStep{}, client.NewGatewayError("token authentication", result.Code, result.Message)
 	}
 	return authStepFromData(result.Data), nil
 }
@@ -165,7 +166,7 @@ func (s *Session) accessCheck() (authStep, error) {
 		return authStep{}, err
 	}
 	if result.Code != 0 {
-		return authStep{}, fmt.Errorf("accessCheck failed with code %d: %s", result.Code, result.Message)
+		return authStep{}, client.NewGatewayError("accessCheck", result.Code, result.Message)
 	}
 	return authStepFromData(result.Data), nil
 }

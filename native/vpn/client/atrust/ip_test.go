@@ -4,8 +4,11 @@ import (
 	"bytes"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
+
+	"github.com/mythologyli/zju-connect/client"
 )
 
 func TestReadIPTunnelResponses(t *testing.T) {
@@ -30,7 +33,8 @@ func TestReadIPTunnelResponsesRejectsAuthStatusWithoutLosingFraming(t *testing.T
 	reader := bytes.NewReader(response)
 
 	_, err := readIPTunnelResponses(reader)
-	if err == nil || !strings.Contains(err.Error(), "status 129") {
+	var rejection *client.GatewayError
+	if !errors.As(err, &rejection) || rejection.TunnelStatus != 129 || rejection.ServerCode != "1" || err.Error() != "denied" {
 		t.Fatalf("readIPTunnelResponses() error = %v", err)
 	}
 	if reader.Len() != 0 {
@@ -72,7 +76,7 @@ func TestParseIPAuthResponseUsesResponseCode(t *testing.T) {
 		wantErrMsg string
 	}{
 		{name: "success without OK message", response: `{"code":0,"message":"Successful"}`},
-		{name: "failed response containing OK", response: `{"code":73600007,"message":"NOT OK"}`, wantErrMsg: "code 73600007"},
+		{name: "failed response containing OK", response: `{"code":73600007,"message":"NOT OK"}`, wantErrMsg: "NOT OK"},
 		{name: "malformed response", response: `{"code":`, wantErrMsg: "failed to parse"},
 	}
 

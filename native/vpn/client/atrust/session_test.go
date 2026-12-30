@@ -21,7 +21,7 @@ func TestSessionMaintenanceRecoveryRotationAndExpiry(t *testing.T) {
 		defer other.Close()
 		c := NewClient(ClientOptions{Session: SessionOptions{SID: "original"},
 			OnSessionUpdated: func(b []byte) { saved <- b },
-			OnSessionExpired: func() { expired.Add(1) },
+			OnSessionExpired: func(error) { expired.Add(1) },
 		})
 		defer c.Close()
 		liveTunnel := clientInfo{sessionID: c.sessionID}
@@ -83,7 +83,7 @@ func TestTunnelSessionHintsAreVerifiedAndRateLimited(t *testing.T) {
 	}
 	synctest.Test(t, func(t *testing.T) {
 		var checks, expired atomic.Int32
-		c := NewClient(ClientOptions{Session: SessionOptions{SID: "valid"}, OnSessionExpired: func() { expired.Add(1) }})
+		c := NewClient(ClientOptions{Session: SessionOptions{SID: "valid"}, OnSessionExpired: func(error) { expired.Add(1) }})
 		defer c.Close()
 		go c.maintainSession(func(ctx context.Context) (auth.LoginResult, error) {
 			n := checks.Add(1)
@@ -113,7 +113,7 @@ func TestCloseDuringRefreshDiscardsLateCredentials(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		c := NewClient(ClientOptions{Session: SessionOptions{SID: "before"},
 			OnSessionUpdated: func([]byte) { t.Error("saved after disconnect") },
-			OnSessionExpired: func() { t.Error("expiry emitted after disconnect") },
+			OnSessionExpired: func(error) { t.Error("expiry emitted after disconnect") },
 		})
 		done := make(chan struct{})
 		go func() {

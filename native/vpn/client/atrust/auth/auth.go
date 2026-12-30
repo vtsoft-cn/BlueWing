@@ -61,8 +61,9 @@ type ClientAuthData struct {
 }
 
 type ServerVersionInfo struct {
-	Code int `json:"code"`
-	Data struct {
+	Code    int    `json:"code"`
+	Message string `json:"message"`
+	Data    struct {
 		Capacities struct {
 			ZeroRTT struct {
 				Version string `json:"version"`
@@ -82,7 +83,7 @@ func ParseServerVersionInfo(data []byte) (ServerVersionInfo, error) {
 		return info, fmt.Errorf("failed to parse aTrust server manifest: %w", err)
 	}
 	if info.Code != 0 {
-		return info, fmt.Errorf("aTrust server manifest failed with code %d", info.Code)
+		return info, client.NewGatewayError("manifest", info.Code, info.Message)
 	}
 	return info, nil
 }
@@ -146,9 +147,10 @@ type AuthInfo struct {
 }
 
 type LoginOptions struct {
-	DeviceID   string
-	Cookies    []Cookie
-	TOTPSecret string
+	ChooseLogin func([]AuthInfo) (int, error)
+	DeviceID    string
+	Cookies     []Cookie
+	TOTPSecret  string
 }
 
 type LoginResult struct {
@@ -320,6 +322,38 @@ func (s *Session) completeSMS(step authStep, refreshConfig bool) (authStep, erro
 	return s.smsCheckCode(step)
 }
 
+// Resolve the login entry before any credentials are submitted. Never try
+// another realm after a rejection or substitute a configured realm.
+func selectLogin(method LoginMethod, entries []AuthInfo, choose func([]AuthInfo) (int, error)) (AuthInfo, error) {
+	kind, domain := method.AuthType(), method.LoginDomain()
+	var matches []AuthInfo
+	for _, entry := range entries {
+		if entry.AuthType != kind {
+			continue
+		}
+		if entry.LoginDomain == domain {
+			return entry, nil
+		}
+		if domain == "" && (kind == "auth/psw" || kind == "auth/smsCheckCode") {
+			matches = append(matches, entry)
+		}
+	}
+	if len(matches) == 1 {
+		return matches[0], nil
+	}
+	if len(matches) > 1 && choose != nil {
+		index, err := choose(matches)
+		if err != nil {
+			return AuthInfo{}, err
+		}
+		if index < 0 || index >= len(matches) {
+			return AuthInfo{}, fmt.Errorf("invalid login entry index: %d", index)
+		}
+		return matches[index], nil
+	}
+	return AuthInfo{}, fmt.Errorf("auth type/login domain combination not found: auth type: %s, login domain: %s", kind, domain)
+}
+
 func (s *Session) Login(method LoginMethod, opts LoginOptions) (LoginResult, error) {
 	if len(opts.Cookies) > 0 {
 		for _, cookie := range opts.Cookies {
@@ -357,20 +391,12 @@ func (s *Session) Login(method LoginMethod, opts LoginOptions) (LoginResult, err
 	if method == nil {
 		return LoginResult{}, fmt.Errorf("login method is nil, but user is not logged in")
 	}
-	var foundAuthInfo *AuthInfo
-	for _, authInfo := range authInfoList {
-		if authInfo.AuthType == method.AuthType() && authInfo.LoginDomain == method.LoginDomain() {
-			foundAuthInfo = &authInfo
-			break
-		}
+	selected, err := selectLogin(method, authInfoList, opts.ChooseLogin)
+	if err != nil {
+		return LoginResult{}, err
 	}
-	if foundAuthInfo == nil {
-		log.Printf("Available authentication methods: %+v", authInfoList)
-		return LoginResult{}, fmt.Errorf("auth type/login domain combination not found: auth type: %s, login domain: %s", method.AuthType(), method.LoginDomain())
-	}
-
-	log.Printf("Starting login with auth type: %s, login domain: %s", method.AuthType(), method.LoginDomain())
-	err = method.login(s, *foundAuthInfo)
+	log.Printf("Starting login with auth type: %s, login domain: %s", selected.AuthType, selected.LoginDomain)
+	err = method.login(s, selected)
 	if err != nil {
 		return LoginResult{}, err
 	}

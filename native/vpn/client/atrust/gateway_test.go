@@ -25,6 +25,15 @@ import (
 	"github.com/mythologyli/zju-connect/resolve"
 )
 
+func TestRejectedResourceIsNotReplacedByEmptyRoutes(t *testing.T) {
+	c := &Client{}
+	err := c.parseResource([]byte(`{"code":403,"message":"  access denied\n  id=gw-5"}`))
+	var failure *client.GatewayError
+	if !errors.As(err, &failure) || failure.Stage != "clientResource" || failure.ServerCode != "403" || err.Error() != "  access denied\n  id=gw-5" {
+		t.Fatalf("resource gateway error lost: %v", err)
+	}
+}
+
 // The only IP socket in this test is an httptest server on loopback.
 // Tunnel peers live in memory and reject unknown destinations.
 type localGateway struct {

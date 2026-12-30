@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"crypto/tls"
 	"encoding/hex"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -107,10 +108,11 @@ func TestBlueWingATrustTunnelUsesItsOwnCertificatePin(t *testing.T) {
 
 	policy.Pin, policy.TunnelPin = policy.TunnelPin, policy.Pin
 	bluewing.Configure(t.Context(), policy, prompt)
+	var failure *TunnelTLSError
 	if conn, err := connect(); err == nil {
 		conn.Close()
 		t.Fatal("unmatched tunnel pin accepted with a matching gateway pin")
-	} else if !strings.Contains(err.Error(), "aTrust tunnel TLS failed for "+server.Listener.Addr().String()) || !strings.Contains(err.Error(), "pin mismatch") {
+	} else if !errors.As(err, &failure) || failure.Address != server.Listener.Addr().String() || failure.Cause.Error() != err.Error() || !strings.Contains(err.Error(), "pin mismatch") {
 		t.Fatalf("expected tunnel endpoint and pin mismatch in error, got %v", err)
 	}
 }

@@ -52,6 +52,19 @@ func TestRefreshOnlyUsesCurrentSessionAndCommitsSuccessfulRotation(t *testing.T)
 	}
 }
 
+func TestExpiredSessionPreservesTheGatewayMessage(t *testing.T) {
+	for _, status := range []int{http.StatusOK, http.StatusUnauthorized} {
+		s := maintenanceSession(t, func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(status)
+			fmt.Fprint(w, `{"code":75500002,"message":"会话已过期\n  ref=7"}`)
+		})
+		_, err := s.refresh(t.Context())
+		if !errors.Is(err, ErrSessionExpired) || err.Error() != "会话已过期\n  ref=7" {
+			t.Fatalf("HTTP %d: lost original session error: %v", status, err)
+		}
+	}
+}
+
 func TestRefreshSeparatesConfirmedExpiryFromTransientFailures(t *testing.T) {
 	for _, tc := range []struct {
 		name    string

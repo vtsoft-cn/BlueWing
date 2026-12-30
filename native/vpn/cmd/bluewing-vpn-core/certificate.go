@@ -21,13 +21,13 @@ func (c *controller) certificate(cmd command) {
 	defer cancel()
 	d, err := underlay.New(underlay.Options{InterfaceName: cmd.Profile.BindInterface, AutoDetect: cmd.Profile.BindInterface == ""})
 	if err != nil {
-		c.emit(event{Type: "error", ID: cmd.ID, Code: "GATEWAY_UNREACHABLE"})
+		c.emit(commandFailure(cmd.ID, "GATEWAY_UNREACHABLE", "interface", err))
 		return
 	}
 	defer d.Close()
 	raw, err := d.DialContext(ctx, "tcp", net.JoinHostPort(cmd.Profile.Gateway.Host, strconv.Itoa(cmd.Profile.Gateway.Port)))
 	if err != nil {
-		c.emit(event{Type: "error", ID: cmd.ID, Code: "GATEWAY_UNREACHABLE"})
+		c.emit(commandFailure(cmd.ID, "GATEWAY_UNREACHABLE", "gateway-dial", err))
 		return
 	}
 	defer raw.Close()
@@ -37,7 +37,7 @@ func (c *controller) certificate(cmd command) {
 	}
 	conn := tls.Client(raw, &tls.Config{InsecureSkipVerify: true, ServerName: name})
 	if err = conn.HandshakeContext(ctx); err != nil {
-		c.emit(event{Type: "error", ID: cmd.ID, Code: "TLS_HANDSHAKE_FAILED"})
+		c.emit(commandFailure(cmd.ID, "TLS_HANDSHAKE_FAILED", "gateway-handshake", err))
 		return
 	}
 	defer conn.Close()
@@ -54,15 +54,16 @@ func (c *controller) certificate(cmd command) {
 }
 
 type serverCertificate struct {
-	Fingerprint  string   `json:"fingerprint"`
-	Subject      string   `json:"subject"`
-	Issuer       string   `json:"issuer"`
-	ValidFrom    string   `json:"validFrom"`
-	ValidTo      string   `json:"validTo"`
-	ChainTrusted bool     `json:"chainTrusted"`
-	DNSNames     []string `json:"dnsNames"`
-	IPAddresses  []string `json:"ipAddresses"`
-	TrustIssues  []string `json:"trustIssues"`
+	Fingerprint       string   `json:"fingerprint"`
+	Subject           string   `json:"subject"`
+	Issuer            string   `json:"issuer"`
+	ValidFrom         string   `json:"validFrom"`
+	ValidTo           string   `json:"validTo"`
+	ChainTrusted      bool     `json:"chainTrusted"`
+	DNSNames          []string `json:"dnsNames"`
+	IPAddresses       []string `json:"ipAddresses"`
+	TrustIssues       []string `json:"trustIssues"`
+	VerificationError string   `json:"verificationError,omitempty"`
 }
 
 func certificateReport(certs []*x509.Certificate, name, caPEM string, roots *x509.CertPool, now time.Time) serverCertificate {
@@ -87,8 +88,9 @@ func certificateReport(certs []*x509.Certificate, name, caPEM string, roots *x50
 	if caPEM != "" && !roots.AppendCertsFromPEM([]byte(caPEM)) {
 		addIssue("INVALID_CA")
 	}
-	if leaf.VerifyHostname(name) != nil {
+	if err := leaf.VerifyHostname(name); err != nil {
 		addIssue("NAME_MISMATCH")
+		report.VerificationError = err.Error()
 	}
 	if now.Before(leaf.NotBefore) {
 		addIssue("NOT_YET_VALID")
@@ -102,6 +104,7 @@ func certificateReport(certs []*x509.Certificate, name, caPEM string, roots *x50
 	}
 	_, verifyErr := leaf.Verify(x509.VerifyOptions{Roots: roots, Intermediates: intermediates, CurrentTime: now})
 	if verifyErr != nil {
+		report.VerificationError = verifyErr.Error()
 		var authority x509.UnknownAuthorityError
 		if errors.As(verifyErr, &authority) {
 			addIssue("UNTRUSTED_AUTHORITY")

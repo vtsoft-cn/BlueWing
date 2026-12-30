@@ -57,7 +57,7 @@ func TestPswImplReturnsAuthenticationError(t *testing.T) {
 	session.antiReplayRand = "nonce"
 
 	_, err = session.pswImpl("user", "password", "domain", "")
-	if err == nil || !strings.Contains(err.Error(), "401: invalid credentials") {
+	if err == nil || err.Error() != "invalid credentials" {
 		t.Fatalf("expected authentication error, got %v", err)
 	}
 }

@@ -354,7 +354,7 @@ func TestParseTCPTunnelAuthResponse(t *testing.T) {
 		wantErrMsg string
 	}{
 		{name: "success without OK message", response: `{"code":0,"message":"Successful"}`},
-		{name: "failed response containing OK", response: `{"code":73600007,"message":"NOT OK"}`, wantErrMsg: "code 73600007"},
+		{name: "failed response containing OK", response: `{"code":73600007,"message":"NOT OK"}`, wantErrMsg: "NOT OK"},
 		{name: "malformed response", response: `{"code":`, wantErrMsg: "failed to parse"},
 	}
 

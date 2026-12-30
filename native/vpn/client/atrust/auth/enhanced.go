@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 
+	"github.com/mythologyli/zju-connect/client"
 	"github.com/mythologyli/zju-connect/log"
 )
 
@@ -75,7 +76,7 @@ func (s *Session) requestAuthStep(method string, step authStep, body []byte) (au
 		return authStep{}, err
 	}
 	if result.Code != 0 {
-		return authStep{}, fmt.Errorf("%s failed with code %d: %s", step.Service, result.Code, result.Message)
+		return authStep{}, client.NewGatewayError(step.Service, result.Code, result.Message)
 	}
 	return authStepFromData(result.Data), nil
 }

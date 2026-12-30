@@ -97,7 +97,11 @@ func (s *resourceSet) readXML(data string, includeDomains bool) error {
 						Reason: "gateway returned " + name + " instead of a resource list",
 					}
 					if name == "auth" {
-						rejection.ServerCode = gatewayErrorCode([]byte(data))
+						code, message := gatewayFailure([]byte(data))
+						rejection.ServerCode = code
+						if message != "" {
+							rejection.Reason = message
+						}
 					}
 					return rejection
 				default:
