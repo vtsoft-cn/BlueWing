@@ -261,6 +261,7 @@ final class Motion {
         private final TextView[] options;
         private final Consumer<Integer> change;
         private final float density;
+        private final LabelInk ink=new LabelInk();
         private float position;
         private ValueAnimator moving;
         Strip(Panel page,String[] names,int initial,Consumer<Integer> select){
@@ -301,18 +302,16 @@ final class Motion {
         }
         private void place(float x){
             position=x;
-            for(int i=0;i<options.length;i++){
-                TextView option=options[i];
-                float amount=Math.min(1,Math.abs(centre(i)-x)/Math.max(1,option.getWidth()));
-                int color=Skin.mix(back.ink,s.muted,amount);
-                if(option.getCurrentTextColor()!=color)option.setTextColor(color);
-            }
-            invalidate();
+            onLiftChanged();
         }
-        @Override protected void dispatchDraw(Canvas c){
+        @Override void onLiftChanged(){
             float half=(getWidth()-getPaddingLeft()-getPaddingRight())/(2f*options.length)+lift*density;
             float expansion=Math.min(getPaddingTop(),lift*density*1.65f);
             bounds.set(position-half,getPaddingTop()-expansion,position+half,getHeight()-getPaddingBottom()+expansion);
+            ink.apply(this,bounds,s.muted,back.ink);
+            invalidate();
+        }
+        @Override protected void dispatchDraw(Canvas c){
             back.drawTab(c,bounds,radius+lift*density,lift);
             super.dispatchDraw(c);
         }
@@ -324,12 +323,47 @@ final class Motion {
         }
     }
 
+    /** Draw each label once. Only text intersecting a moving edge needs
+     * a shader. At rest every label uses its ordinary solid text colour. */
+    private static final class LabelInk {
+        private final Matrix transform=new Matrix();
+        private static final float[] stops={0,1/3f,1/3f,2/3f,2/3f,1};
+        void apply(LinearLayout row,RectF glass,int base,int active){
+            for(int i=0;i<row.getChildCount();i++){
+                TextView v=(TextView)row.getChildAt(i);
+                float left=v.getLeft()+v.getCompoundPaddingLeft();
+                float right=v.getRight()-v.getCompoundPaddingRight();
+                Paint p=v.getPaint();
+                // Equal weights can distribute a spare pixel to either neighbour.
+                boolean inside=glass.left<=left+1&&glass.right>=right-1;
+                if(inside||glass.right<=left+1||glass.left>=right-1||glass.isEmpty()){
+                    if(p.getShader()!=null){p.setShader(null);v.invalidate();}
+                    int color=inside?active:base;
+                    if(v.getCurrentTextColor()!=color)v.setTextColor(color);
+                    continue;
+                }
+                Shader shader=p.getShader();
+                if(shader==null||v.getCurrentTextColor()!=active){
+                    v.setTextColor(active);
+                    shader=new LinearGradient(-1,0,2,0,new int[]{base,base,active,active,base,base},
+                        stops,Shader.TileMode.CLAMP);
+                    p.setShader(shader);
+                }
+                transform.setScale(glass.width(),1);
+                transform.postTranslate(glass.left-left+v.getScrollX(),0);
+                shader.setLocalMatrix(transform);
+                v.invalidate();
+            }
+        }
+    }
+
     /** Variable-width filters stay inside a horizontal scroll view. Only the
      * uncovered part of an offscreen label needs to scroll into view. */
     @android.annotation.SuppressLint("ViewConstructor") // Created with the current panel, like Strip.
     static final class Filters extends LinearLayout {
         private final Skin skin;
         private final Glass glass;
+        private final LabelInk ink=new LabelInk();
         private final HorizontalScrollView rail;
         private final RectF cursor=new RectF();
         private final int radius;
@@ -349,9 +383,9 @@ final class Motion {
         }
         void select(TextView next){
             if(next==active)return;
-            if(active!=null){active.setSelected(false);active.setTextColor(skin.muted);}
+            if(active!=null)active.setSelected(false);
             active=next;
-            active.setSelected(true);active.setTextColor(glass.ink);
+            active.setSelected(true);
             if(getWidth()>0)position(enabled(skin)&&isAttachedToWindow());
         }
         private void position(boolean animate){
@@ -361,7 +395,9 @@ final class Motion {
             int target=Math.max(right+getPaddingRight()-w,Math.min(left-getPaddingLeft(),x));
             if(!animate||cursor.isEmpty()){
                 rail.scrollTo(target,0);
-                cursor.set(left,active.getTop(),right,active.getBottom());invalidate();return;
+                cursor.set(left,active.getTop(),right,active.getBottom());
+                ink.apply(this,cursor,skin.muted,glass.ink);
+                invalidate();return;
             }
             // Keep the cursor inside the viewport throughout a long jump. If
             // the previous selection was scrolled away, enter from that edge.
@@ -380,6 +416,7 @@ final class Motion {
                 }
                 cursor.left=start+(left-start)*t;
                 cursor.right=end+(right-end)*t;
+                ink.apply(this,cursor,skin.muted,glass.ink);
                 invalidate();
             });
             moving.start();

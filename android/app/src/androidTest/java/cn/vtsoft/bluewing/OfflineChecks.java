@@ -2064,8 +2064,12 @@ public final class OfflineChecks extends Instrumentation {
             Motion.Strip strip=barFor(option);
             RectF pane=new RectF();strip.indicatorBounds(pane);
             check(Math.abs(pane.centerX()-fingerX(strip,slot))<2,"segment follows finger "+option+" "+slot+" "+pane);
-            for(int i=0;i<strip.getChildCount();i++)
-                check(strip.getChildAt(i).isSelected()==(i==selected),"no early selection "+option+" "+i);
+            for(int i=0;i<strip.getChildCount();i++){
+                TextView label=(TextView)strip.getChildAt(i);
+                check(label.isSelected()==(i==selected),"no early selection "+option+" "+i);
+                if(slot==selected&&!strip.touching())
+                    check(label.getPaint().getShader()==null,"settled label uses solid ink "+option);
+            }
         });
     }
     private void stripChecks()throws Exception{
@@ -2074,7 +2078,21 @@ public final class OfflineChecks extends Instrumentation {
         final int DOWN=MotionEvent.ACTION_DOWN,MOVE=MotionEvent.ACTION_MOVE,UP=MotionEvent.ACTION_UP;
         String nodes="节点列表",themes="主题库";
         go(NODE);
-        slide(nodes,DOWN,0,false);slide(nodes,MOVE,.68f,false);checkSlide(nodes,.68f,0);
+        slide(nodes,DOWN,0,false);slide(nodes,MOVE,.5f,false);checkSlide(nodes,.5f,0);
+        ui(()->{
+            Motion.Strip strip=barFor(nodes);
+            for(int i=0;i<2;i++){
+                TextView label=(TextView)strip.getChildAt(i);
+                int width=label.getWidth()-label.getCompoundPaddingLeft()-label.getCompoundPaddingRight();
+                Bitmap scan=Bitmap.createBitmap(width,1,Bitmap.Config.ARGB_8888);
+                new Canvas(scan).drawRect(0,0,width,1,label.getPaint());
+                int outside=scan.getPixel(i==0?width/4:width*3/4,0);
+                int inside=scan.getPixel(i==0?width*3/4:width/4,0);
+                scan.recycle();
+                check(outside!=inside&&inside==label.getCurrentTextColor(),"both edges change ink locally");
+            }
+        });
+        slide(nodes,MOVE,.68f,false);checkSlide(nodes,.68f,0);
         screenshot("slide-nodes");
         slide(nodes,MOVE,.24f,false);checkSlide(nodes,.24f,0);
         slide(nodes,UP,.24f,false);rest(330);checkSlide(nodes,0,0);
