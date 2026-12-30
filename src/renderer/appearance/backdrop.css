@@ -196,6 +196,16 @@ html[data-scene] .bw-wallpaper[data-wall=photo] + .bw-layout main {
 .bw-wallpaper[data-wall=photo] + .bw-layout .bw-traffic { --panel-clear:var(--photo-traffic) }
 .bw-wallpaper[data-wall=photo] + .bw-layout .bw-leaders { --panel-clear:var(--photo-leaders) }
 .bw-wallpaper[data-wall=photo] + .bw-layout .bw-quick-actions { --panel-clear:var(--photo-quick) }
+/* Let the same fixed photo show through the small selection as through
+   the rail. Blur only the moving patch underneath the text. */
+@media (prefers-contrast:no-preference) and (forced-colors:none) and (prefers-reduced-transparency:no-preference) {
+  html[data-scene]:not([data-clean]) .bw-wallpaper[data-wall=photo] + .bw-layout main {
+    & .bw-section-tabs > span, & .bw-segment.bw-sliding:not(.bw-policy)::before {
+      background-color:color-mix(in srgb,var(--glass-selection) 78%,transparent);
+      backdrop-filter:blur(var(--bw-glass-blur));
+    }
+  }
+}
 /* Treat the page as one piece of glass. Nested panels get a lighter wash
    so stacking a group, row and field doesn't paint the photo back out.
    Dialogs, popovers and the actual action/selection colours stay independent. */

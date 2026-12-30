@@ -172,10 +172,8 @@ html.dark {
   transition: color .18s; border-radius: 9px; white-space: nowrap;
 }
 .bw-section-tabs > span {
-  position: absolute; z-index: -1; left: 4px; top: 4px; bottom: 4px;
-  width: calc((100% - 8px) / var(--count)); border-radius: 9px;
-  background: var(--bw-tint);
-  transition: translate .26s cubic-bezier(.25,.76,.24,1), var(--control-depth);
+  position: absolute; z-index: -1; bottom: 4px; pointer-events:none;
+  background: var(--bw-tint); border-radius: 9px;
 }
 .bw-section-tabs button:hover, .bw-section-tabs button[aria-current] { color: var(--bw-accent); }
 @media(max-width: 1110px) {

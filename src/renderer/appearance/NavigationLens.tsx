@@ -33,6 +33,33 @@ function edgeMap(width: number, height: number, radius: number) {
   return { src: canvas.toDataURL(), width, height };
 }
 
+// There is one primary drag per window. Reuse the menu's optics host
+// and stretch the same displacement map between unequal-width choices.
+export function prepareControlLens(track: HTMLElement, origin: HTMLElement) {
+  const image = document.querySelector<SVGFEImageElement>('#bw-control-edge feImage');
+  if (!image || document.documentElement.matches('[data-reduce-motion],[data-clean]') ||
+      matchMedia('(prefers-reduced-motion:reduce),(prefers-reduced-transparency:reduce),(prefers-contrast:more),(forced-colors:active)').matches) return;
+  const width = origin.offsetWidth, height = origin.offsetHeight;
+  const marker = track.querySelector<HTMLElement>(':scope.bw-section-tabs > span');
+  const style = marker ? getComputedStyle(marker) : getComputedStyle(track, '::before');
+  const radius = Math.min(width / 2, height / 2, parseFloat(style.borderTopLeftRadius) || 0);
+  const key = [width,height,radius].join('/');
+  if (image.dataset.size !== key) {
+    const map = edgeMap(width,height,radius);
+    if (!map) return;
+    image.setAttribute('href',map.src);
+    image.setAttribute('height',String(height));
+    image.dataset.size = key;
+  }
+  let last = 0;
+  return (span: number) => {
+    const size = Math.round(span);
+    if (last === size) return;
+    image.setAttribute('width',String(size));
+    last = size;
+  };
+}
+
 /** The small pane follows its parent transform. Moving it never redraws a
  * bitmap or reads the screen. Only changes to its geometry need a new map. */
 export const NavigationLens = memo(function NavigationLens({ dock = false }: { dock?: boolean }) {
@@ -65,6 +92,10 @@ export const NavigationLens = memo(function NavigationLens({ dock = false }: { d
         <filter id={dock ? 'bw-dock-edge' : 'bw-menu-edge'} colorInterpolationFilters="sRGB" x="0" y="0" width="100%" height="100%">
           <feImage href={map.src} x="0" y="0" width={map.width} height={map.height} preserveAspectRatio="none" result="edge"/>
           <feDisplacementMap in="SourceGraphic" in2="edge" scale={dock ? 11 : 7} xChannelSelector="R" yChannelSelector="G"/>
+        </filter>
+        <filter id="bw-control-edge" colorInterpolationFilters="sRGB" x="0" y="0" width="100%" height="100%">
+          <feImage x="0" y="0" preserveAspectRatio="none" result="edge"/>
+          <feDisplacementMap in="SourceGraphic" in2="edge" scale="5" xChannelSelector="R" yChannelSelector="G"/>
         </filter>
       </defs>
     </svg>}

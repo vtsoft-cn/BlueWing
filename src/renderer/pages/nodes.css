@@ -28,8 +28,8 @@
   padding:5px 10px; border:1px solid transparent; border-radius:10px;
   transition:color .16s,background-color .16s; white-space:nowrap;
 }
-.bw-filter-row .bw-filter-strip > button:not([aria-pressed=true],[data-aim]) { color:var(--bw-muted); }
-.bw-filter-row .bw-filter-strip:not([data-scrub]) > button[aria-pressed=false]:hover { background:var(--bw-tint); color:var(--bw-accent); }
+.bw-filter-row .bw-filter-strip > button:not([aria-pressed=true]) { color:var(--bw-muted); }
+.bw-filter-row .bw-filter-strip:not([data-scrub]) > button[aria-pressed=false]:hover { background-color:var(--bw-tint); color:var(--bw-accent); }
 .bw-filter-row .bw-filter-strip > button > span {
   max-width:164px; overflow:hidden; text-overflow:ellipsis; border:none; padding:0;
 }

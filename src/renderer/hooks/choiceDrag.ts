@@ -1,4 +1,5 @@
 import { reduceMotion } from './motion';
+import { prepareControlLens } from '../appearance/NavigationLens';
 import { onDragInterrupt } from './pointerDrag';
 
 // Capture on the surrounding track only after an intentional drag. Ordinary
@@ -7,6 +8,7 @@ import { onDragInterrupt } from './pointerDrag';
 type Drag = {
   track: HTMLElement;
   vertical?: boolean;
+  follow?: boolean;
   preview: (event: PointerEvent) => void;
   finish: (commit: boolean, nativeClick?: boolean) => void;
 };
@@ -42,7 +44,7 @@ function settle(element: HTMLElement, distance: number, paint: (t: number) => vo
       const t = duration ? Math.min(1, elapsed / duration) : 1;
       paint(1 - (1-t) ** 3);
       landed = t === 1;
-    } else if (acknowledged || elapsed > 800) {
+    } else if (acknowledged || (elapsed > 800 && element.ariaBusy !== 'true')) {
       // The final coordinates have painted once. Hand over without
       // starting the normal click transition from the penultimate frame.
       end();
@@ -59,11 +61,12 @@ function choice(track: HTMLElement, origin: HTMLElement, vertical: boolean, down
   // the actual selection. An inactive row never needs a preparatory click.
   const box = track.getBoundingClientRect();
   const offset = vertical ? box.top + track.clientTop - track.scrollTop : box.left + track.clientLeft - track.scrollLeft;
+  const sidebar = track.matches('.bw-nav-list');
   const selector = track.matches('.vpn-profile-items') ? ':scope > .vpn-profile-item'
-    : track.matches('.bw-nav-list') ? 'button[data-nav]' : ':scope > button';
+    : sidebar ? 'button[data-nav]' : ':scope > button';
   // Match useSelectionMotion's layout pixels for these strips. Mixing
   // fractional bounds with offsetWidth can start a second slide on release.
-  const measured = !vertical && track.matches('.bw-sliding:not(.dock-track)');
+  const measured = !vertical && track.matches('.bw-sliding,.bw-section-tabs');
   const choices = Array.from(track.querySelectorAll<HTMLElement>(selector)).map(button => {
     if (measured) {
       const size = button.offsetWidth;
@@ -76,10 +79,13 @@ function choice(track: HTMLElement, origin: HTMLElement, vertical: boolean, down
   const from = choices.find(c => c.button === origin);
   if (!from || choices.length < 2 || (!vertical && choices.some(o => Math.abs(o.top - from.top) > 3))) return;
   const initial = choices.find(c => c.button.matches(selected));
+  let lens = !vertical && track.matches('.bw-section-tabs,.bw-segment:not(.dock-track),.bw-filter-strip')
+    ? prepareControlLens(track, origin) : undefined;
 
-  // The floating bottom bar owns horizontal touch gestures all the way to
-  // release. A thumb frequently arcs above the narrow strip on a phone.
-  const follow = down.pointerType === 'touch' && track.hasAttribute('data-follow-touch');
+  // Once grabbed, navigation uses a single axis even outside the rail.
+  // A mouse can leave the sidebar horizontally before moving down, just
+  // as a thumb can arc above the floating dock on a phone.
+  const follow = sidebar || (down.pointerType === 'touch' && track.hasAttribute('data-follow-touch'));
   const press = vertical ? down.clientY : down.clientX;
   // A second gesture may pick up a marker that is still settling.
   const pending = offset + parseFloat(track.style.getPropertyValue('--scrub-start')) +
@@ -90,11 +96,12 @@ function choice(track: HTMLElement, origin: HTMLElement, vertical: boolean, down
   let last: typeof from | undefined;
   let center = from.center, size = from.size;
   const paint = (mid: number, span: number) => {
+    lens?.(span);
     track.style.setProperty('--scrub-start', mid - span / 2 - offset + 'px');
     track.style.setProperty('--scrub-span', span + 'px');
   };
   return {
-    track, vertical,
+    track, vertical, follow,
     preview(event) {
       const {clientX:x, clientY:y} = event;
       const pad = event.pointerType === 'touch' ? 8 : 4;
@@ -108,7 +115,10 @@ function choice(track: HTMLElement, origin: HTMLElement, vertical: boolean, down
       const t = a === b ? 0 : (pos - anchor(a)) / (anchor(b) - anchor(a));
       size = a.size + (b.size - a.size) * t;
       center = a.center + (b.center - a.center) * t;
-      const target = t < .5 ? a : b;
+      // Keep the grab offset for the glass, but project the mouse itself
+      // onto the sidebar rows, including a grab at the very edge of a row.
+      const target = sidebar ? choices.reduce((near, c) =>
+        Math.abs(pos - c.center) < Math.abs(pos - near.center) ? c : near) : t < .5 ? a : b;
       // The empty space above Settings and section headings are not targets.
       const inRow = !vertical || Math.abs(pos - target.center) <= target.size / 2 + pad;
       const next = (follow || inside) && inRow && !target.button.matches(disabled) ? target : undefined;
@@ -117,11 +127,16 @@ function choice(track: HTMLElement, origin: HTMLElement, vertical: boolean, down
         last = next;
         last?.button.setAttribute('data-aim', '');
       }
-      if (event === down) track.dataset.scrub = 'press';
+      if (event === down) {
+        track.dataset.scrub = 'press';
+        if (lens) track.setAttribute('data-lens','');
+      }
       else if (track.dataset.scrub !== '') track.dataset.scrub = '';
       paint(center, size);
     },
     finish(commit, nativeClick) {
+      // A new press can reuse the filter while this marker is settling.
+      if (lens) { track.removeAttribute('data-lens'); lens = undefined; }
       const to = commit && last && track.contains(last.button) && !last.button.matches(disabled) ? last : initial;
       const clear = () => {
         last?.button.removeAttribute('data-aim');
@@ -129,23 +144,33 @@ function choice(track: HTMLElement, origin: HTMLElement, vertical: boolean, down
         track.style.removeProperty('--scrub-start');
         track.style.removeProperty('--scrub-span');
       };
-      if (nativeClick || !to || !track.contains(to.button) || (initial && !initial.button.matches(selected))) {
+      if (!to || !track.contains(to.button) || (initial && !initial.button.matches(selected))) {
         clear();
         return;
       }
       const button = to.button;
+      const state = () => {
+        if (button.matches(selected)) return 'selected';
+        return (!initial || initial.button.matches(selected)) && track.contains(button) ? 'pending' : 'replaced';
+      };
+      if (nativeClick) {
+        // pointerup precedes click. Navigation can commit several frames
+        // later (lazy pages, transitions, saving preferences). Keep the
+        // in-flight edges aimed at the pressed button until aria catches up.
+        if (!commit || to === initial) { clear(); return; }
+        track.dataset.scrub = 'release';
+        settle(track, 0, () => {}, state, clear);
+        return;
+      }
       // Do not release the temporary styles before focus/click: both can
       // force a paint of the stale position.
       track.dataset.scrub = 'landing';
       if (to !== last) last?.button.removeAttribute('data-aim');
       settle(track, Math.abs(to.center - center),
         t => paint(center + (to.center - center)*t, size + (to.size - size)*t),
-        () => {
-          if (button.matches(selected)) return 'selected';
-          return (!initial || initial.button.matches(selected)) && track.contains(button) ? 'pending' : 'replaced';
-        }, clear);
-      if (to === initial || button.matches(selected)) return;
-      if (!follow && !button.matches('[role=option]')) button.focus({preventScroll:true});
+        state, clear);
+      if ((to === initial || button.matches(selected)) && !(commit && last && track.ariaBusy === 'true')) return;
+      if ((!follow || sidebar) && !button.matches('[role=option]')) button.focus({preventScroll:true});
       button.click();
     },
   };
@@ -206,7 +231,7 @@ export function listenForChoiceDrags() {
     if (active) settling.get(active)?.();
     if (!drag) return;
 
-    const {track} = drag;
+    const {track, follow} = drag;
     const events = new AbortController();
     const options = { signal: events.signal, capture: true };
     const slop = down.pointerType === 'touch' ? 8 : 4;
@@ -214,7 +239,6 @@ export function listenForChoiceDrags() {
     // Horizontal controls respond to pressure before the drag threshold.
     // A regular click keeps native focus/activation. Lists wait for motion.
     const previewPress = !drag.vertical;
-    const follow = track.hasAttribute('data-follow-touch') && down.pointerType === 'touch';
     if (previewPress) drag.preview(down);
     const end = (commit: boolean) => {
       events.abort();
@@ -241,7 +265,7 @@ export function listenForChoiceDrags() {
     window.addEventListener('pointerup', e => {
       if (e.pointerId !== down.pointerId) return;
       if (dragging) drag.preview(e);
-      end(true);
+      end(dragging || (e.target instanceof Node && button.contains(e.target)));
     }, options);
     window.addEventListener('pointerdown', cancel, options);
     window.addEventListener('pointercancel', e => { if (e.pointerId === down.pointerId) cancel(); }, options);

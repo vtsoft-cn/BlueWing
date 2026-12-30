@@ -13,23 +13,46 @@ export function revealItem(el: HTMLElement) {
   el.scrollIntoView({block:'nearest', inline:'nearest', behavior: close && !reduceMotion() ? 'smooth' : 'instant'});
 }
 
-/** Measure the selected item only when the selection or its size changes.
- * No cloned text and no stale timers when the user clicks through a row. */
-export function useSelectionMotion(selected: string | number | boolean) {
-  const ref = useRef<HTMLDivElement>(null);
+/** The glass and its foreground use the same two edges, even between
+ * choices. Measure the local origins here, never during pointer moves. */
+export function useSelectionMotion<T extends HTMLElement = HTMLDivElement>(selected: string | number | boolean) {
+  const ref = useRef<T>(null);
+  const previous = useRef<HTMLElement | null>(null);
   useLayoutEffect(() => {
     const root = ref.current;
     const active = root?.querySelector<HTMLElement>(':scope > [aria-pressed=true],:scope > [aria-selected=true],:scope > [aria-current=page]');
     if (!root || !active) {
+      previous.current = null;
       root?.removeAttribute('data-placed');
+      root?.removeAttribute('data-slide');
       return;
     }
+    const horizontal = root.matches('.bw-section-tabs,.bw-segment,.bw-filter-strip,.bw-sliding[role=tablist]');
+    let changing = previous.current !== active && previous.current?.parentElement === root;
+    previous.current = active;
     const measure = () => {
       const {offsetLeft:left, offsetTop:top, offsetWidth:width, offsetHeight:height} = active;
-      const previous = parseFloat(root.style.getPropertyValue('--item-x'));
-      if (Number.isFinite(previous) && previous !== left) {
-        root.dataset.slide = left > previous ? 'right' : 'left';
+      if (horizontal && !root.classList.contains('bw-policy')) {
+        const slots = Array.from(root.querySelectorAll<HTMLElement>(':scope > button'), button => {
+          const icon = button.querySelector<SVGSVGElement>(':scope > svg')?.getBoundingClientRect();
+          return {button, x:button.offsetLeft, icon, offset:icon ? icon.left - button.getBoundingClientRect().left : 0};
+        });
+        for (const {button, x, icon, offset} of slots) {
+          button.style.setProperty('--slot-x', x + 'px');
+          if (icon?.width) {
+            button.style.setProperty('--icon-x', offset + 'px');
+            button.style.setProperty('--icon-w', icon.width + 'px');
+          }
+        }
       }
+      const oldX = parseFloat(root.style.getPropertyValue('--item-x'));
+      if (changing && Number.isFinite(oldX) && oldX !== left) {
+        root.dataset.slide = left > oldX ? 'right' : 'left';
+      } else if (oldX !== left || root.style.getPropertyValue('--item-width') !== width + 'px') {
+        // Resize, rotation or a changing count must not chase a stationary label.
+        root.removeAttribute('data-slide');
+      }
+      changing = false;
       root.style.setProperty('--item-x', left + 'px');
       root.style.setProperty('--item-y', top + 'px');
       root.style.setProperty('--item-width', width + 'px');
@@ -39,7 +62,7 @@ export function useSelectionMotion(selected: string | number | boolean) {
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(root);
-    for (const child of root.children) observer.observe(child);
+    for (const child of root.children) if (!horizontal || child.tagName === 'BUTTON') observer.observe(child);
     return () => observer.disconnect();
   }, [selected]);
   return ref;

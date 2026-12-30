@@ -136,7 +136,13 @@ if (!process.versions.electron) {
     const errors=[];
     page.on('render-process-gone',(_event,details)=>{console.error('Desktop renderer stopped',details);app.exit(1);});
     const coldPages = new Set();
+    const slowSections = new Set();
     page.session.webRequest.onBeforeRequest((d,cb)=>{
+      const pane=d.url.startsWith('file:') && /\/(About|Backup)-[^/]+\.js$/.exec(d.url);
+      if (pane && slowSections.delete(pane[1])) {
+        setTimeout(()=>cb({cancel:false}),1400);
+        return;
+      }
       const chunk=process.argv.includes('--node-workflows') && d.url.startsWith('file:') &&
         /\/(Nodes|Subscriptions|Diagnostics)-[^/]+\.js$/.exec(d.url);
       if (chunk) {
@@ -478,7 +484,7 @@ if (!process.versions.electron) {
     page.debugger.attach('1.3');
     try {
       await page.debugger.sendCommand('Emulation.setFocusEmulationEnabled',{enabled:true});
-      await require('./desktop-motion-checks.cjs')({ipcMain,settings,page,js,ready,click,press,fill,tab,geometry,apps,applyPreview});
+      await require('./desktop-motion-checks.cjs')({ipcMain,settings,page,js,ready,click,press,fill,tab,geometry,apps,applyPreview,slowSections});
     } finally { page.debugger.detach(); }
     page.send('core:traffic',lastTraffic);
     await tab('首页');

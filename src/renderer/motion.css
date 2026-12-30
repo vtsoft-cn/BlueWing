@@ -40,23 +40,64 @@ dialog.bw-popup[data-exiting]::backdrop { opacity: 0; transition: opacity .16s e
   transition: transform 255ms var(--bw-glide), width 235ms var(--bw-glide), height var(--bw-enter), var(--control-depth);
   background: var(--bw-card); border-radius: 7px; box-shadow: 0 1px 5px #091e4b14;
 }
-/* Horizontal tracks move as a single capsule. The leading edge goes
-   first, then the trailing edge catches up. A reverse click starts at
-   the interpolated position of both edges, without a queued animation. */
-.bw-segment.bw-sliding::before {
-  --lag-left: 0ms; --lag-right: 0ms;
-  --speed: var(--segment-time, 280ms);
+/* The surface, ink and lens share one pair of animated edges. During a
+   drag those edges are driven directly by the pointer, not by data-aim. */
+@property --bw-left { syntax:"<length>"; inherits:true; initial-value:0px; }
+@property --bw-end { syntax:"<length>"; inherits:true; initial-value:0px; }
+@property --bw-grow { syntax:"<number>"; inherits:true; initial-value:0; }
+:is(.bw-section-tabs,.bw-segment,.bw-filter-strip,.bw-sliding[role=tablist]) {
+  --bw-left: var(--item-x,0px);
+  --bw-end: calc(var(--item-x,0px) + var(--item-width,0px));
+  --edge-speed: 0s;
+  --lift-time: .235s var(--lens-return);
   --curve: cubic-bezier(.33,.06,.19,1);
-  transform: none; width: auto;
-  left: var(--item-x,0px); right: calc(100% - var(--item-x,0px) - var(--item-width,0px));
-  top: var(--item-y,0px);
-  transition: left var(--speed) var(--curve) var(--lag-left),
-    right var(--speed) var(--curve) var(--lag-right), top var(--bw-enter),
-    background-color .25s, var(--control-depth);
+  --overhang: calc((var(--bw-end) - var(--bw-left)) * var(--bw-grow,0));
+  transition: --bw-left var(--edge-speed) var(--curve) var(--lag-left,0s),
+    --bw-end var(--edge-speed) var(--curve) var(--lag-right,0s), --bw-grow var(--lift-time);
 }
-.bw-segment[data-slide=right]::before { --lag-left: var(--segment-lag,45ms); }
-.bw-segment[data-slide=left]::before { --lag-right: var(--segment-lag,45ms); }
+:is(.bw-section-tabs,.bw-segment,.bw-filter-strip,.bw-sliding[role=tablist])[data-slide]:not([data-scrub]) {
+  --edge-speed: var(--segment-time, 265ms);
+}
+.bw-segment[data-slide=right]:not([data-scrub]) { --lag-left:var(--segment-lag,45ms); }
+.bw-segment[data-slide=left]:not([data-scrub]) { --lag-right:var(--segment-lag,45ms); }
+:is(.bw-section-tabs,.bw-segment,.bw-filter-strip,.bw-sliding[role=tablist]):is([data-scrub=press],[data-scrub=release]) {
+  --edge-speed: .15s; --curve:var(--bw-glide);
+}
+.bw-section-tabs > span, .bw-segment.bw-sliding::before, .bw-filter-strip.bw-sliding::before,
+.bw-sliding[role=tablist]::before {
+  left: var(--bw-left); width: calc(var(--bw-end) - var(--bw-left));
+  transform: none; top: var(--item-y,0px);
+  transition: background-color .25s, var(--control-depth);
+}
 .bw-segment.bw-sliding > button[aria-pressed=true] { background: transparent; box-shadow: none; }
+/* Fill only the part of each glyph under the moving pane. Keep all text
+   and focus targets native, including truncated labels and status badges. */
+@media (forced-colors:none) {
+  :is(.bw-section-tabs,.bw-segment:not(.bw-policy),.bw-filter-strip,.bw-sliding[role=tablist])[data-placed] > button {
+    --ink-a: calc(var(--bw-left) - var(--slot-x,0px) - var(--overhang));
+    --ink-b: calc(var(--bw-end) - var(--slot-x,0px) + var(--overhang));
+    --normal: var(--bw-muted);
+    --lit: var(--bw-accent);
+    -webkit-text-fill-color: transparent;
+    background-image: linear-gradient(90deg, var(--normal) var(--ink-a), var(--lit) var(--ink-a),
+      var(--lit) var(--ink-b),var(--normal) var(--ink-b));
+    background-origin: border-box;
+    -webkit-background-clip: text;
+    background-clip: text;
+    text-shadow:none;
+  }
+  :is(.bw-section-tabs,.bw-segment,.bw-filter-strip,.bw-sliding[role=tablist])[data-placed]:not([data-scrub]) > button:hover {
+    --normal:var(--bw-ink);
+  }
+  .bw-filter-row .bw-filter-strip.bw-sliding[data-placed] > button { --lit: var(--bw-on); }
+  .vpn-detail-tabs[role=tablist] > button > span { -webkit-text-fill-color:var(--bw-muted); }
+  @supports (color:color-mix(in srgb,red calc(1px / 1px * 100%), blue)) {
+    :is(.bw-segment:not(.bw-policy),.bw-sliding[role=tablist])[data-placed] > button > svg {
+      --covered: calc(min(var(--ink-b),var(--icon-x) + var(--icon-w)) - max(var(--ink-a),var(--icon-x)));
+      color: color-mix(in srgb, var(--lit) clamp(0%,var(--covered) / var(--icon-w) * 100%,100%),var(--normal));
+    }
+  }
+}
 /* Keep a single surface during direct manipulation and the short landing.
    Native clicks and keyboard changes use the longer transitions above. */
 .bw-segment, .bw-sliding[role=tablist], .bw-section-tabs { touch-action: pan-y pinch-zoom; }
@@ -66,7 +107,7 @@ dialog.bw-popup[data-exiting]::backdrop { opacity: 0; transition: opacity .16s e
 .bw-nav-list[data-scrub] button[data-aim], .vpn-profile-items[data-scrub] .vpn-profile-item[data-aim] {
   color: var(--bw-accent);
 }
-.bw-sliding[data-scrub]:not(.vpn-profile-items) {
+:is(.bw-sliding,.bw-section-tabs)[data-scrub]:not(.vpn-profile-items) {
   --item-x: var(--scrub-start) !important;
   --item-width: var(--scrub-span) !important;
 }
@@ -76,23 +117,10 @@ dialog.bw-popup[data-exiting]::backdrop { opacity: 0; transition: opacity .16s e
 }
 /* Only the moving surface lifts. Position follows the pointer immediately
    once captured. Keep its scale transition alive across drag and release. */
-.bw-select-list[data-scrub]::before, .bw-policy.bw-segment[data-scrub]:not([data-scrub=press]),
+.bw-select-list[data-scrub]::before,
 .vpn-profile-items[data-scrub]::before, .dock-track[data-scrub]::before,
 .bw-nav-list[data-scrub] > .bw-nav-marker,
 .bw-app-list[data-scrub]::before { transition: none !important; }
-.bw-sliding:not(.vpn-profile-items,.dock-track)[data-scrub]:not([data-scrub=press])::before,
-.bw-section-tabs[data-scrub]:not([data-scrub=press]) > span {
-  transition: var(--control-depth) !important;
-}
-.bw-segment[data-scrub=press]:not(.dock-track)::before {
-  --speed: .15s; --lag-left: 0ms; --lag-right: 0ms;
-}
-.bw-section-tabs[data-scrub=press] > span {
-  transition: translate .15s var(--bw-glide), var(--control-depth);
-}
-.bw-section-tabs[data-scrub] > span {
-  width: var(--scrub-span); translate: calc(var(--scrub-start) - 4px) !important;
-}
 .bw-nav-list[data-scrub] > .bw-nav-marker {
   transform: translate3d(0,var(--scrub-start),0) !important;
   height: var(--scrub-span) !important;
@@ -107,24 +135,7 @@ dialog.bw-popup[data-exiting]::backdrop { opacity: 0; transition: opacity .16s e
   box-shadow: inset 0 0 0 1px color-mix(in srgb,var(--bw-accent) 28%,transparent),
     0 3px 8px color-mix(in srgb,var(--bw-accent) 16%,transparent);
 }
-.bw-sliding[data-scrub]:not(.bw-filter-strip, .bw-policy) button[data-aim],
-.bw-section-tabs[data-scrub] button[data-aim], .bw-app-list[data-scrub] button[data-aim] {
-  color: var(--bw-accent);
-}
-/* Keep the intrinsic width of labels fixed. A font-weight change can move
-   both ends of a variable-width segment during the last frame of a drag. */
-:is(.bw-segment:not(.bw-policy,.dock-track),.bw-section-tabs,.bw-sliding[role=tablist])
-  > button:is([aria-pressed=true],[aria-current=page],[aria-selected=true],[data-aim]) {
-  -webkit-text-stroke: .3px currentColor;
-}
-:is(.bw-segment:not(.bw-policy,.dock-track),.bw-section-tabs,.bw-sliding[role=tablist])[data-scrub]:has(> button[data-aim])
-  > button:is([aria-pressed=true],[aria-current=page],[aria-selected=true]):not([data-aim]) {
-  color: var(--bw-muted);
-  -webkit-text-stroke: 0;
-}
-.bw-filter-strip[data-scrub] > button[data-aim],
-.bw-filter-strip[data-scrub] > button[data-aim] span { color: var(--bw-on); }
-.bw-filter-strip[data-scrub] > button[aria-pressed=true]:not([data-aim]) { color: var(--bw-muted); }
+.bw-app-list[data-scrub] button[data-aim] { color:var(--bw-accent); }
 .bw-filter-strip { gap: 6px; }
 .bw-filter-strip::before { background: var(--bw-accent); border-radius: 10px; }
 .bw-filter-strip > button[aria-pressed=true], .bw-filter-strip > button[aria-pressed=true] span {

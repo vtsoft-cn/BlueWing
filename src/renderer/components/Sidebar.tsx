@@ -1,6 +1,7 @@
 import { linux } from '../platform';
 import React, { useLayoutEffect } from 'react';
 import { useMenuMarker } from '../hooks/useMenuMarker';
+import { useSelectionMotion } from '../hooks/motion';
 import { NavigationLens } from '../appearance/NavigationLens';
 import { listenForIconMotion } from '../appearance/iconMotion';
 import { SplitRoute, SplitApps } from './NetworkGlyphs';
@@ -57,6 +58,7 @@ interface SidebarProps {
 
 export function Sidebar({ currentTab, onSelectTab, updateBadge, recording }: SidebarProps) {
   const selected = primaryPage(currentTab);
+  const [pending, open] = React.useTransition();
   const { root, marker } = useMenuMarker(selected);
   useLayoutEffect(() => listenForIconMotion(root.current!), [root]);
   return <aside className="bw-sidebar">
@@ -65,14 +67,14 @@ export function Sidebar({ currentTab, onSelectTab, updateBadge, recording }: Sid
       <h1>BlueWing<span>Connect</span></h1>
     </div>
     <nav aria-label="主导航" className="no-drag">
-      <div className="bw-nav-list" ref={root}>
+      <div className="bw-nav-list" ref={root} aria-busy={pending || undefined}>
         <span className="bw-nav-marker" aria-hidden="true" ref={marker}><NavigationLens/></span>
         {groups.map(group =>
       <section key={group.name} aria-label={group.name}>
         <h2>{group.name}</h2>
         {group.items.map(([id, label, Icon]) =>
           <button key={id} type="button" data-nav={id} aria-current={id === selected ? 'page' : undefined}
-            onClick={() => onSelectTab(id)}><Icon size={17} strokeWidth={1.8}/>{label}
+            onClick={() => open(() => onSelectTab(id))}><Icon size={17} strokeWidth={1.8}/>{label}
             {id === 'logs' && recording && <i className="bw-log-recording" title="正在录制原始日志" aria-label="正在录制原始日志"/>}
           </button>
         )}
@@ -91,17 +93,21 @@ export function Sidebar({ currentTab, onSelectTab, updateBadge, recording }: Sid
 }
 
 export function SectionNavigation({currentTab, onSelectTab, updateBadge}: SidebarProps) {
+  const track = useSelectionMotion<HTMLElement>(currentTab);
+  const [pending, open] = React.useTransition();
   const section = primaryPage(currentTab);
   if (section !== 'paths' && section !== 'settings') return null;
   const tabs = section === 'paths' ? tools : linux ? preferences.filter(([id]) => id !== 'tun') : preferences;
   const title = section === 'paths' ? '网络工具' : '设置';
-  const selected = tabs.findIndex(([id]) => id === currentTab);
   return <div className="bw-titlebar bw-section-head">
     <h2>{title}</h2>
-    <nav aria-label={title} className="bw-section-tabs" style={{'--count': tabs.length} as React.CSSProperties}>
-      <span aria-hidden="true" style={{translate: selected * 100 + '%'}}/>
+    <nav ref={track} aria-label={title} aria-busy={pending || undefined} className="bw-section-tabs" style={{'--count': tabs.length} as React.CSSProperties}>
+      <span aria-hidden="true"/>
       {tabs.map(([id, label]) => <button type="button" key={id} data-target={id}
-        aria-current={id === currentTab ? 'page' : undefined} onClick={() => id !== currentTab && onSelectTab(id)}>
+        aria-current={id === currentTab ? 'page' : undefined} onClick={() => {
+          // Choosing the visible page again supersedes a still-loading page.
+          if (id !== currentTab || pending) open(() => onSelectTab(id));
+        }}>
         {label}
         {id === 'about' && updateBadge && <i className="bw-update-dot" title={updateBadge} aria-label={updateBadge}>
           {updateBadge === '下载中' && <UpdateRing/>}

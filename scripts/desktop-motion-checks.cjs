@@ -3,7 +3,7 @@
 const assert = require('node:assert/strict');
 const { setTimeout: wait } = require('node:timers/promises');
 
-module.exports = async function checkTrafficMotion({ipcMain, settings, page, js, ready, click, press, fill, tab, geometry, apps, applyPreview}) {
+module.exports = async function checkTrafficMotion({ipcMain, settings, page, js, ready, click, press, fill, tab, geometry, apps, applyPreview, slowSections}) {
   const locationOf = async selector => js(`(()=>{
     const bounds=document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();
     return {x:Math.round(bounds.left+bounds.width/2),y:Math.round(bounds.top+bounds.height/2)};
@@ -346,6 +346,82 @@ module.exports = async function checkTrafficMotion({ipcMain, settings, page, js,
   assert.equal((await geometry()).tab,'paths');
   await scrub('.bw-section-tabs','[data-target=website]','[data-target=diagnostics]',{gap:9});
   assert.equal((await geometry()).tab,'diagnostics');
+
+  // Park the two edges inside adjacent words. Use contrasting test inks so
+  // a whole-button highlight, or a missing label, cannot pass on either skin.
+  await tab('设置');
+  const section='.bw-section-tabs';
+  const theme=await locationOf(section+' [data-target=appearance]');
+  const proxy=await locationOf(section+' [data-target=system-proxy]');
+  const between={x:Math.round((theme.x+proxy.x)/2),y:theme.y};
+  await js(`(()=>{
+    const bar=document.querySelector('.bw-section-tabs');
+    bar.style.setProperty('--bw-accent','#20ff45');
+    bar.style.setProperty('--bw-muted','#ff3030');
+  })()`);
+  await pointer('mouseMove',theme);
+  await pointer('mouseDown',theme,true);
+  await expectLift(section,true);
+  await pointer('mouseMove',between,true,170);
+  assert.equal((await geometry()).tab,'settings');
+  for (const [at,firstLit] of [[theme,false],[proxy,true]]) {
+    const img=await page.capturePage({x:at.x-14,y:at.y-8,width:28,height:16});
+    const {width,height}=img.getSize(), pixels=img.toBitmap();
+    const colors=[0,0];
+    for(let y=0;y<height;y++) for(let x=0;x<width;x++){
+      if(Math.abs(x-width/2)<width/10) continue;
+      const i=4*(y*width+x);
+      const contrast=pixels[i+1]-pixels[i+2];
+      if(Math.abs(contrast)>65) colors[Number(x>=width/2)]+=Math.sign(contrast);
+    }
+    assert.ok(colors.every((n,i)=>(firstLit!==!!i ? n : -n)>2),'ink must follow both glass edges '+JSON.stringify(colors));
+  }
+  await key('Escape');
+  await pointer('mouseUp',between);
+  await ready('!document.querySelector("[data-scrub]")');
+  await js(`(()=>{
+    const bar=document.querySelector('.bw-section-tabs');
+    bar.style.removeProperty('--bw-accent');
+    bar.style.removeProperty('--bw-muted');
+    // A real click releases capture before React commits the next page.
+    // Make that interval visible even on fast build machines.
+    const option=bar.querySelector('[data-target=appearance]');
+    option.addEventListener('click',e=>{
+      e.preventDefault();e.stopPropagation();
+      setTimeout(()=>option.click(),235);
+    },{once:true});
+  })()`);
+  await pointer('mouseMove',theme);
+  await pointer('mouseDown',theme,true,270);
+  const verifyPress=await watchLanding(section);
+  await pointer('mouseUp',theme);
+  await ready('document.querySelector("main[data-page=appearance]") && !document.querySelector("[data-scrub]")');
+  await verifyPress();
+  const landed=await locationOf(section+' > span');
+  assert.ok(Math.hypot(landed.x-theme.x,landed.y-theme.y)<=1,'theme switch must stay centred');
+  // Slow local chunks must not pull the marker back after the ordinary
+  // rollback deadline. A second click on the visible page cancels the first.
+  const slowPage=async name=>{
+    slowSections.add(name);
+    const point=await locationOf(section+' [data-target='+name.toLowerCase()+']');
+    await pointer('mouseMove',point);
+    await pointer('mouseDown',point,true,250);
+    await pointer('mouseUp',point);
+    await ready('document.querySelector(".bw-section-tabs").ariaBusy==="true"');
+  };
+  await slowPage('About');
+  await pointer('mouseMove',theme);
+  await pointer('mouseDown',theme,true);
+  await pointer('mouseUp',theme);
+  await ready('!document.querySelector(".bw-section-tabs[aria-busy=true],[data-scrub]")');
+  assert.equal((await geometry()).tab,'appearance');
+  await slowPage('Backup');
+  const verifyCold=await watchLanding(section);
+  await ready('document.querySelector("main[data-page=backup]") && !document.querySelector("[data-scrub]")');
+  await verifyCold();
+  assert.equal(slowSections.size,0);
+  await tab('连接诊断');
+  console.log('PASS local ink on adjacent labels and delayed native page selection');
   // Pressing an inactive item leaves the page alone until intentional drag
   // and release. A cancelled drag returns to the active page, not the origin.
   const start=await locationOf('[data-nav=nodes]');
@@ -370,6 +446,25 @@ module.exports = async function checkTrafficMotion({ipcMain, settings, page, js,
   await pointer('mouseUp',heading);
   await ready('!document.querySelector("[data-scrub]")');
   assert.equal((await geometry()).tab,'diagnostics');
+  // Once a menu row is grabbed, only y matters. Cover both a horizontal
+  // exit before the first vertical move and the opposite order. Releasing
+  // over the content must not click through or return to the old page.
+  const dns=await locationOf('[data-nav=dns]');
+  for (const [from,to,sidewaysFirst,id] of [[source,dns,true,'dns'],[dns,source,false,'paths']]) {
+    const outside={x:from.x+260,y:to.y};
+    await pointer('mouseMove',from);
+    await pointer('mouseDown',from,true);
+    await pointer('mouseMove',sidewaysFirst ? {...outside,y:from.y} : to,true);
+    await pointer('mouseMove',outside,true);
+    assert.equal(await js('document.querySelector(".bw-nav-list [data-aim]")?.dataset.nav'),id);
+    assert.notEqual((await geometry()).tab,id);
+    const verify=await watchLanding('.bw-nav-list');
+    await pointer('mouseUp',outside);
+    await ready('!document.querySelector("[data-scrub],[data-aim]")');
+    await verify();
+    assert.equal((await geometry()).tab,id);
+  }
+  console.log('PASS sidebar projection and release over page content in either drag order');
   await scrub('.bw-nav-list','[data-nav=nodes]','[data-nav=app-routing]',{grab:8,gap:6});
   assert.equal((await geometry()).tab,'app-routing');
   const policies=()=>js('document.querySelector(".bw-policy")?.getAttribute("data-action")');

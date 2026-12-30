@@ -152,12 +152,14 @@ html[data-scene][data-clean] .bw-switch::after {box-shadow:none;}
   /* About a pixel per edge. The scrolling strip has only 1px of clearance
      and the VPN underline should rise from its bottom edge. */
   .bw-switch { --lift-size:var(--knob-lift); }
-  .bw-filter-strip { --lift-size:1 1.055; }
-  .bw-sliding[role=tablist] { --lift-size:1 1.4; }
+  .bw-filter-strip { --lift-size:1 1.055; --lift-width:0; }
+  .bw-sliding[role=tablist] { --lift-size:1 1.4; --lift-width:0; }
   .bw-sliding[role=tablist]::before { transform-origin:center bottom; }
   html[data-scene]:not([data-reduce-motion],[data-clean])
     :is(.bw-section-tabs,.bw-segment:not(.dock-track),.bw-filter-strip,.bw-sliding[role=tablist]):is([data-scrub=press],[data-scrub=""]),
   html[data-scene]:not([data-reduce-motion],[data-clean]) .bw-switch[data-held] {
+    --lift-time:.17s var(--lens-pickup);
+    --bw-grow:var(--lift-width,.008);
     --control-depth:scale .17s var(--lens-pickup),box-shadow .15s;
     --control-scale:var(--lift-size,1.016 1.068);
     --control-shadow:var(--stack-shadow);
@@ -165,6 +167,23 @@ html[data-scene][data-clean] .bw-switch::after {box-shadow:none;}
   .bw-section-tabs > span, .bw-switch::after,
   .bw-sliding:is(.bw-segment,.bw-filter-strip,[role=tablist]):not(.dock-track)::before {
     scale:var(--control-scale,none);
+  }
+}
+/* A transparent rim samples the real label and icon layer, like the
+   sidebar. The centre stays sharp. No bitmap is sampled while idle. */
+@media (prefers-reduced-motion:no-preference) and (prefers-contrast:no-preference) and (forced-colors:none) and (prefers-reduced-transparency:no-preference) {
+  html[data-scene]:not([data-reduce-motion],[data-clean]) [data-lens]::after {
+    content:""; position:absolute; pointer-events:none; z-index:3;
+    left:var(--bw-left); top:var(--item-y); width:calc(var(--bw-end) - var(--bw-left)); height:var(--item-height);
+    border-radius:max(0px,calc(var(--bw-control) - 3px));
+    scale:var(--control-scale,none); transition:var(--control-depth);
+    backdrop-filter:saturate(1.12) url("#bw-control-edge");
+    box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--bw-ink) 9%,transparent),
+      inset 1px 1px 1px #ffffff5c,inset -1px -1px 1.5px #ffffff29;
+  }
+  html[data-scene]:not([data-reduce-motion],[data-clean]) .bw-policy[data-lens]::after { border-radius:9px; }
+  @starting-style {
+    html[data-scene]:not([data-reduce-motion],[data-clean]) [data-lens]::after {scale:1;}
   }
 }
 @media (prefers-contrast:more),(forced-colors:active) {
