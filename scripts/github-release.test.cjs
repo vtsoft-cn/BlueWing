@@ -278,6 +278,19 @@ test('missing evidence leaves an uploaded draft even for a stable tag', async ()
   assert.deepEqual(calls, ['draft', ...options.assets]);
 });
 
+test('a local Windows installer holds the entire release for verified replacement', async () => {
+  const {options, calls} = fixture();
+  const notes = {windowsInstaller: 'local', 优化: ['切换更顺畅']};
+  const result = await createRelease({...options, notes});
+  assert.equal(result.draft, true);
+  assert.match(result.body, /等待本机 Windows 安装包/);
+  assert.match(result.body, /切换更顺畅/);
+  assert.deepEqual(calls, ['draft', ...options.assets]);
+  assert.equal(releaseBody(notes), '**🚀 优化**\n\n- 切换更顺畅');
+  await assert.rejects(createRelease({...options, notes: {windowsInstaller: 'typo'}}), /Unknown Windows/);
+  assert.deepEqual(calls, ['draft', ...options.assets]);
+});
+
 test('complete evidence allows publish only after upload, with RC marked as prerelease', async () => {
   for (const tag of ['v1.2.3', 'v1.2.3-rc.1']) {
     const {options, calls} = fixture();

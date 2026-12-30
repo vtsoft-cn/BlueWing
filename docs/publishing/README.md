@@ -26,6 +26,10 @@ git push origin refs/tags/v1.2.3
 
 两个 Windows 内核均使用 `CGO_ENABLED=0`。打包脚本使用锁文件中的 Electron 和 electron-builder，生成 x64 NSIS 安装包。客户端通过自己的更新模块读取 GitHub Releases，打包时关闭 electron-builder 自动推断的更新地址。构建结束后解出安装包内的应用文件，与 `win-unpacked` 逐个比对 SHA-256。
 
+如果某一版要用本机生成的 Windows 包，在对应的 `docs/versions/v版本号.json` 顶层加上 `"windowsInstaller": "local"`。流水线仍会检查所有平台并生成来源证明，上传完会停在草稿。其他版本默认自动发布。
+
+发布前确认材料检查通过、标签和本机构建提交一致。对照草稿中 Windows 包的文件清单，逐个核对本机安装包内文件的 SHA-256。用核对过的本机安装包替换草稿中的同名附件，更新外层 `SHA256SUMS.txt` 并复核全部下载项。保留源码包内原始清单和构建证明，在发布说明中注明它们对应自动构建。清除草稿提示后再公开。
+
 **v1.1.0 的 Windows 包** 由维护者从原标签在本机打包。[GitHub 独立核验](https://github.com/vtsoft-cn/BlueWing/actions/runs/51783742945) 检查了其中的 370 个文件。该版本请按源码包内的 `VERIFY.md` 核对，Windows 使用 `windows-verification.jsonl`，Android 保留原始构建证明。后续标签仍由 GitHub Actions 构建并生成来源证明。
 
 Windows 版尚未使用 Authenticode 发行者签名。通过浏览器下载后仍可能出现 [SmartScreen 提示](https://learn.microsoft.com/zh-cn/windows/apps/package-and-deploy/smartscreen-reputation)。

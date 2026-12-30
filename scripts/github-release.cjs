@@ -168,10 +168,16 @@ async function createRelease({ api, find, repo, tag, sha, pending, assets, read,
     assert.ok(existing.draft && existing.target_commitish === sha && existing.body?.includes(marker),
       'Refusing to overwrite an existing publication or unrelated draft');
   }
-  const body = releaseBody(notes ?? versionNotes(tag) ?? {});
+  const releaseNotes = notes ?? versionNotes(tag) ?? {};
+  // Opt in per tag. Keep the CI installer and its attestation in the draft
+  // for comparison. Never publish it in place of the maintainer's build.
+  const localWindows = releaseNotes.windowsInstaller === 'local';
+  assert.ok(releaseNotes.windowsInstaller === undefined || localWindows, 'Unknown Windows installer source');
+  const body = releaseBody(releaseNotes);
   const draftBody = [
     marker,
     pending.length ? '**待审核，请勿公开发布。**\n\n缺少材料\n\n' + pending.map(k => '- `' + k + '`').join('\n') : '',
+    localWindows ? '**等待本机 Windows 安装包。** 请核对包内文件，替换安装包和 SHA256SUMS.txt 后再发布。' : '',
     body,
   ].filter(Boolean).join('\n\n');
   const draft = existing || (await api.createRelease({
@@ -192,7 +198,7 @@ async function createRelease({ api, find, repo, tag, sha, pending, assets, read,
     assert.equal(response.data.digest, digest, name);
   }
   await checkTag();
-  if (pending.length || reissue) return draft;
+  if (pending.length || reissue || localWindows) return draft;
   return (await api.updateRelease({ ...ref, draft: false, prerelease, body, name: tag })).data;
 }
 
