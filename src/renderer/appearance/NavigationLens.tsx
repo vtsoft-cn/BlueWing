@@ -36,20 +36,29 @@ function edgeMap(width: number, height: number, radius: number) {
 // There is one primary drag per window. Reuse the menu's optics host
 // and stretch the same displacement map between unequal-width choices.
 export function prepareControlLens(track: HTMLElement, origin: HTMLElement) {
-  const image = document.querySelector<SVGFEImageElement>('#bw-control-edge feImage');
-  if (!image || document.documentElement.matches('[data-reduce-motion],[data-clean]') ||
+  const filter = document.getElementById('bw-control-edge');
+  if (!filter || document.documentElement.matches('[data-reduce-motion],[data-clean]') ||
       matchMedia('(prefers-reduced-motion:reduce),(prefers-reduced-transparency:reduce),(prefers-contrast:more),(forced-colors:active)').matches) return;
   const width = origin.offsetWidth, height = origin.offsetHeight;
+  if (!width || !height) return;
   const marker = track.querySelector<HTMLElement>(':scope.bw-section-tabs > span');
   const style = marker ? getComputedStyle(marker) : getComputedStyle(track, '::before');
   const radius = Math.min(width / 2, height / 2, parseFloat(style.borderTopLeftRadius) || 0);
   const key = [width,height,radius].join('/');
+  // An empty feImage records an invalid resource URL in Chromium. Attach
+  // the shared image only once the first press has supplied a real map.
+  const image = filter.querySelector('feImage') ?? document.createElementNS('http://www.w3.org/2000/svg', 'feImage');
   if (image.dataset.size !== key) {
     const map = edgeMap(width,height,radius);
     if (!map) return;
     image.setAttribute('href',map.src);
     image.setAttribute('height',String(height));
     image.dataset.size = key;
+    if (!image.parentNode) {
+      image.setAttribute('preserveAspectRatio','none');
+      image.setAttribute('result','edge');
+      filter.prepend(image);
+    }
   }
   let last = 0;
   return (span: number) => {
@@ -94,7 +103,6 @@ export const NavigationLens = memo(function NavigationLens({ dock = false }: { d
           <feDisplacementMap in="SourceGraphic" in2="edge" scale={dock ? 11 : 7} xChannelSelector="R" yChannelSelector="G"/>
         </filter>
         <filter id="bw-control-edge" colorInterpolationFilters="sRGB" x="0" y="0" width="100%" height="100%">
-          <feImage x="0" y="0" preserveAspectRatio="none" result="edge"/>
           <feDisplacementMap in="SourceGraphic" in2="edge" scale="5" xChannelSelector="R" yChannelSelector="G"/>
         </filter>
       </defs>

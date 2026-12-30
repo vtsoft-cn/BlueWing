@@ -19,6 +19,9 @@ module.exports = async function checkTrafficMotion({ipcMain, settings, page, js,
     await wait(delay);
   };
   const blur = () => js('window.dispatchEvent(new Event("blur"));void 0');
+  // Chromium registers an empty feImage as a request for an invalid URL,
+  // even while the filter is hidden and before the first press.
+  assert.ok(await js(`[...document.querySelectorAll('#bw-control-edge feImage')].every(image => image.getAttribute('href'))`));
   const key = async keyCode => {
     page.sendInputEvent({type:'keyDown',keyCode});
     page.sendInputEvent({type:'keyUp',keyCode});
@@ -363,6 +366,10 @@ module.exports = async function checkTrafficMotion({ipcMain, settings, page, js,
   await pointer('mouseDown',theme,true);
   await expectLift(section,true);
   await pointer('mouseMove',between,true,170);
+  assert.ok(await js(`(() => {
+    const maps=document.querySelectorAll('#bw-control-edge feImage');
+    return maps.length===1 && maps[0].getAttribute('href')?.startsWith('data:image/png') && maps[0].width.baseVal.value>0;
+  })()`));
   assert.equal((await geometry()).tab,'settings');
   for (const [at,firstLit] of [[theme,false],[proxy,true]]) {
     const img=await page.capturePage({x:at.x-14,y:at.y-8,width:28,height:16});
