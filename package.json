@@ -1,7 +1,7 @@
 {
   "name": "bluewing-connect",
   "productName": "BlueWing Connect",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "BlueWing Connect · 青翼连接，支持多 VPN 接入、代理订阅和智能分流的 Windows 客户端",
   "main": "dist/main/index.js",
   "author": {

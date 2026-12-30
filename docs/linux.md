@@ -6,14 +6,14 @@
 | Ubuntu 或 Debian 桌面，从应用菜单启动 | `Linux-Desktop-*.deb` |
 | 其他支持 Electron 的 Linux 桌面 | `Linux-Desktop-*.tar.gz` |
 
-运行 `uname -m`，`x86_64` 选 x64，`aarch64` 选 arm64。从[最新版本](https://github.com/vtsoft-cn/BlueWing/releases/latest)下载对应文件和 `SHA256SUMS.txt`。在下载目录运行 `sha256sum --ignore-missing -c SHA256SUMS.txt`，确认所选文件显示 `OK`。以下命令以 v1.2.0 的 x64 包为例。
+运行 `uname -m`，`x86_64` 选 x64，`aarch64` 选 arm64。从[最新版本](https://github.com/vtsoft-cn/BlueWing/releases/latest)下载对应文件和 `SHA256SUMS.txt`。在下载目录运行 `sha256sum --ignore-missing -c SHA256SUMS.txt`，确认所选文件显示 `OK`。以下命令以 v1.2.1 的 x64 包为例。
 
 ## 没有桌面的服务器
 
 使用普通 Linux 用户。包内有 Node.js 运行时、网页、路由核心、企业 VPN 核心和规则，不需要图形环境、Electron 或 npm。需要 glibc、libstdc++、util-linux 提供的 `flock` 和 `setpriv`。自动创建 HTTPS 证书需要 OpenSSL。建议先用 Ubuntu 24.04。
 
 ```sh
-tar -xzf BlueWing-1.2.0-Linux-Web-x64.tar.gz
+tar -xzf BlueWing-1.2.1-Linux-Web-x64.tar.gz
 cd bluewing-web
 ./bluewing-web init
 ```
@@ -154,7 +154,7 @@ systemctl --user status bluewing-web
 ## Linux 桌面
 
 ```sh
-sudo apt install ./BlueWing-1.2.0-Linux-Desktop-x64.deb
+sudo apt install ./BlueWing-1.2.1-Linux-Desktop-x64.deb
 bluewing-connect
 ```
 
