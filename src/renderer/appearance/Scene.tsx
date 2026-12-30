@@ -8,6 +8,22 @@ import { ambientTime, createDrive } from './linkMotion';
 
 type Props = { id: string; active?: boolean; thumbnail?: boolean; speed?: number; signal?: CoreState };
 
+// A gallery can contain a dozen independent renderers. Share a small
+// first-frame budget instead of drawing every tile in one React commit.
+const waiting = new Set<() => void>();
+const stills = new Map<string, { key: string; image: HTMLCanvasElement }>();
+let nextBatch = 0;
+function drawBatch() {
+  const until = performance.now() + 5;
+  nextBatch = 0;
+  for (const draw of waiting) {
+    waiting.delete(draw);
+    draw();
+    if (performance.now() >= until) break;
+  }
+  if (waiting.size) nextBatch = requestAnimationFrame(drawBatch);
+}
+
 /** Scenes use a shared monotonic clock. Tab changes, traffic samples and
  * connection updates must not rewind a scene or schedule extra frame loops. */
 export const Scene = memo(function Scene({ id, active = false, thumbnail = false, speed=100, signal }: Props) {
@@ -41,9 +57,11 @@ export const Scene = memo(function Scene({ id, active = false, thumbnail = false
     const animate = () => running.current && !motion.matches && !document.hidden && visible
       && (!thumbnail || container?.matches(':hover'));
     let seconds = 0;
+    let initialized = false;
     const advance=createDrive();
     let interval=1000/30;
     const paint = () => {
+      initialized = true;
       c.setTransform(canvas.width / 402,0,0,canvas.height / 300,0,0);
       const props=current.current;
       const moving=animate();
@@ -57,6 +75,33 @@ export const Scene = memo(function Scene({ id, active = false, thumbnail = false
       else if (id === 'orbit') paintGlobe(c,clock,drive.position,cue);
       else if (id === 'city') paintCity(c,clock,drive.position,cue);
     };
+    // One static frame per preset. Never retain a mounted canvas or a
+    // running animation. The live emblem remains a separate, current layer.
+    const stillKey = () => [canvas.width, canvas.height, current.current?.daylight, current.current?.state].join('/');
+    const firstFrame = () => {
+      if (!visible || document.hidden || initialized) return;
+      paint();
+      if (seconds !== 0 || animate()) return;
+      const image = document.createElement('canvas');
+      image.width = canvas.width;
+      image.height = canvas.height;
+      const context = image.getContext('2d');
+      if (!context) return;
+      context.drawImage(canvas,0,0);
+      stills.set(id,{ key:stillKey(), image });
+    };
+    const schedulePreview = () => {
+      if (initialized || !visible || document.hidden) return;
+      const cached = stills.get(id);
+      if (seconds === 0 && cached?.key === stillKey()) {
+        c.resetTransform();
+        c.drawImage(cached.image,0,0);
+        initialized = true;
+        return;
+      }
+      waiting.add(firstFrame);
+      if (!nextBatch) nextBatch = requestAnimationFrame(drawBatch);
+    };
     const update = (now: number) => {
       if (!animate()) return;
       if (now - last >= interval - 1) {
@@ -67,31 +112,40 @@ export const Scene = memo(function Scene({ id, active = false, thumbnail = false
       frame = requestAnimationFrame(update);
     };
     repaint.current = () => {
+      // The selected tile can change palette or link state while scrolled
+      // out of view. Its previous pixels are no longer a valid first frame.
+      if (thumbnail && (!visible || document.hidden)) { initialized = false; return; }
+      if (thumbnail && !initialized) { schedulePreview(); return; }
       if (visible && !document.hidden && !animate()) paint();
     };
     const sync = () => {
       cancelAnimationFrame(frame);
       frame=0;
-      if (!animate()) { repaint.current?.(); return; }
+      if (!animate()) {
+        if (thumbnail) schedulePreview();
+        else repaint.current?.();
+        return;
+      }
+      if (thumbnail) waiting.delete(firstFrame);
       last = performance.now();
       frame = requestAnimationFrame(update);
     };
     // Pause in place. Changing a motion preference never resets the canvas,
     // projection or observers, including those of the preset thumbnails.
     resume.current = sync;
-    let initialized = false;
     const resize = () => {
       const width = Math.ceil(canvas.clientWidth * (thumbnail ? 2 : Math.min(2, window.devicePixelRatio)));
       if (!width) return;
       const w = Math.min(thumbnail ? 385 : 1280, width);
       const h = Math.max(1, Math.round(w * (artwork ? canvas.clientHeight / canvas.clientWidth : 300 / 402)));
-      if (canvas.width === w && canvas.height === h && initialized) return;
+      if (canvas.width === w && canvas.height === h && (initialized || thumbnail)) return;
       canvas.width = w;
       canvas.height = h;
-      paint();
-      initialized = true;
+      initialized = false;
+      if (thumbnail) schedulePreview();
+      else paint();
     };
-    resize();
+    if (!thumbnail) resize();
     const size = new ResizeObserver(resize);
     size.observe(canvas);
     const observer = new IntersectionObserver(([entry]) => {
@@ -103,6 +157,7 @@ export const Scene = memo(function Scene({ id, active = false, thumbnail = false
     const events = thumbnail ? ['pointerenter','pointerleave'] : [];
     for (const name of events) container?.addEventListener(name,sync);
     return () => {
+      waiting.delete(firstFrame);
       cancelAnimationFrame(frame);
       resume.current = undefined;
       repaint.current = undefined;
