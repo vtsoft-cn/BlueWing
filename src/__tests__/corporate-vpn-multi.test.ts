@@ -43,6 +43,32 @@ async function fixture(t: any, retryDelays: number[] = []) {
   return { dir, profiles, policy, manager, cores, emit, ready, applications: () => applications };
 }
 
+test('stale confirmations cannot interrupt a new generation or an additional VPN', async t => {
+  const f = await fixture(t);
+  await f.manager.connect('alpha', 'fixture-a');
+  await f.ready('alpha');
+  const check = (profileId: string) => {
+    const { state, generation } = f.manager.snapshot().states[profileId];
+    return { profileId, state, generation };
+  };
+  const original = check('alpha');
+  await f.manager.disconnect('alpha', [original]);
+  await f.manager.connect('alpha', 'fixture-a');
+  await f.ready('alpha');
+  await assert.rejects(f.manager.disconnect('alpha', [original]), /连接状态已变化/);
+  const current = check('alpha');
+  await f.manager.connect('beta', 'fixture-b');
+  const pending = check('beta');
+  await f.ready('beta');
+  await assert.rejects(f.manager.disconnect(undefined, [current]), /连接状态已变化/);
+  await assert.rejects(f.manager.disconnect(undefined, [current, pending]), /连接状态已变化/);
+  assert.equal(check('alpha').state, 'connected');
+  assert.equal(check('beta').state, 'connected');
+  await f.manager.disconnect(undefined, [current, check('beta')]);
+  assert.equal(check('alpha').state, 'idle');
+  assert.equal(check('beta').state, 'idle');
+});
+
 test('Two profiles own separate native endpoints, states and independently revocable rules', async t => {
   const f = await fixture(t);
   await Promise.all([f.manager.connect('alpha', 'fixture-a'), f.manager.connect('beta', 'fixture-b')]);

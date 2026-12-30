@@ -3,6 +3,12 @@
  * 注意:IPv6 不接受 IPv4 映射形式 (::ffff:1.2.3.4),需要 IPv4 时请直接填写 IPv4。
  */
 
+/** Brackets keep an IPv6 literal distinct from its port in both links and labels. */
+export function formatEndpoint(host: string, port: number) {
+  const address = host.includes(':') && !host.startsWith('[') ? '[' + host + ']' : host;
+  return address + ':' + port;
+}
+
 /** IPv4 / IPv6 字面量校验,支持 "::" 压缩形式与方括号包裹的 v6 */
 export function isValidIpLiteral(input: string): boolean {
   const v = String(input || '')

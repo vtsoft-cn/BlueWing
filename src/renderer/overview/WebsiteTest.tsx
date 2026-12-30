@@ -1,9 +1,9 @@
-import { Activity, ArrowRight, ChevronDown, CircleAlert, Globe2, Info, LoaderCircle,
-  Play, RefreshCw, ScanLine, Square, Timer } from 'lucide-react';
+import { Activity, ArrowRight, ChevronDown, CircleAlert, Globe2, Info, ScanLine, Timer } from 'lucide-react';
 import { runningWebsite, type WebsiteRun } from '../../types/website';
 import { targets } from '../../utils/website';
 import { finding, phases } from '../../utils/websiteResult';
 import { Segment } from '../components/Segment';
+import { ProbeButton } from '../components/ProbeButton';
 import type { useWebsiteTest } from './useWebsiteTest';
 import { elapsed, WebsitePaths } from './WebsitePaths';
 
@@ -52,7 +52,6 @@ function Insight({ run, onDns, onRules, onNodes }: Pick<Props, 'onDns' | 'onRule
 export function WebsiteTest({ test, node, server, ...actions }: Props) {
   const { run, busy, url, seconds, pending, edit, submit, error, available } = test;
   const locked = busy || pending;
-  const ButtonIcon = pending ? LoaderCircle : busy ? Square : run ? RefreshCw : Play;
   return <div className="bw-webtest">
     <section className="bw-card wt-controls">
       <div className="wt-heading">
@@ -68,11 +67,10 @@ export function WebsiteTest({ test, node, server, ...actions }: Props) {
               inputMode="url" readOnly={locked}/>
           </div>
           {!node && !busy ? <button type="button" className="bw-primary" onClick={actions.onNodes}>选择节点<ArrowRight size={16}/></button>
-            : <button type="submit" className={busy ? 'bw-button wt-stop' : 'bw-primary'}
+            : <ProbeButton type="submit" active={busy} aria-busy={pending}
               disabled={pending || !available || (!busy && !url.trim())}>
-              <ButtonIcon size={15} className={pending ? 'wt-spin' : ''}/>
-              {busy ? '停止实测' : run ? '重新实测' : '开始实测'}
-            </button>}
+              {pending ? (busy ? '正在停止' : '正在准备') : busy ? '停止实测' : run ? '重新实测' : '开始实测'}
+            </ProbeButton>}
         </div>
         <div className="wt-options">
           <div className="wt-targets" role="group" aria-label="常用网站">

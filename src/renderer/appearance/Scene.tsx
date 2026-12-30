@@ -1,6 +1,7 @@
 import { memo, useLayoutEffect, useRef } from 'react';
 import { createMatrix, type CoreState } from './matrix';
 import { createGalleryScene, procedural } from './gallery';
+import { sceneCue } from './wingCue';
 import { paintGlobe } from './globe';
 import { paintCity } from './landscapes';
 import { ambientTime, createDrive } from './linkMotion';
@@ -45,14 +46,16 @@ export const Scene = memo(function Scene({ id, active = false, thumbnail = false
     const paint = () => {
       c.setTransform(canvas.width / 402,0,0,canvas.height / 300,0,0);
       const props=current.current;
-      const drive=advance(seconds,props?.state,animate());
+      const moving=animate();
+      const drive=advance(seconds,props?.state,moving);
+      const cue=moving && !thumbnail ? sceneCue(canvas) : undefined;
       // Keep ambient reflections and wind alive when the switch is off.
       // Only slow the frame cadence once the motor has actually coasted down.
-      interval=drive.position===0 && drive.speed===0 ? 1000/15 : 1000/30;
+      interval=!cue && drive.position===0 && drive.speed===0 ? 1000/15 : 1000/30;
       const clock=ambientTime(seconds,drive);
-      if (artwork) artwork(clock,{...props,drive});
-      else if (id === 'orbit') paintGlobe(c,clock,drive.position);
-      else if (id === 'city') paintCity(c,clock,drive.position);
+      if (artwork) artwork(clock,{...props,drive,cue});
+      else if (id === 'orbit') paintGlobe(c,clock,drive.position,cue);
+      else if (id === 'city') paintCity(c,clock,drive.position,cue);
     };
     const update = (now: number) => {
       if (!animate()) return;

@@ -1,9 +1,11 @@
 import { Segment } from '../components/Segment';
 import React, { useLayoutEffect, useState } from 'react';
+import type { DiagnosticMatch } from '../overview/DiagnosticMatch';
 import { useListMotion } from '../hooks/motion';
 import { ModalShell } from '../components/ModalShell';
 import { Portal } from '../components/Portal';
-import { Search, SlidersHorizontal, Trash2, Pencil, RefreshCw, GitFork, Globe, Slash, ArrowUp, ArrowDown, ArrowUpToLine, GripVertical } from 'lucide-react';
+import { Search, SlidersHorizontal, Trash2, Pencil, RefreshCw, Globe, Slash, ArrowUp, ArrowDown, ArrowUpToLine, GripVertical } from 'lucide-react';
+import { SplitRoute } from '../components/NetworkGlyphs';
 import { RouteRule, RuleHealth, AppSettings, ProxyNode } from '../../types';
 import { toast } from '../components/Toast';
 import { useRouteHealth } from './ProtocolRouting';
@@ -32,15 +34,19 @@ const healthText: Record<RuleHealth['reason'], string> = {
 function getDropSlot(event: React.DragEvent<HTMLDivElement>): number {
   const rows = event.currentTarget.children;
   const y = event.clientY - event.currentTarget.getBoundingClientRect().top;
-  for (let index = 0; index < rows.length; index++) {
+  let low = 0, high = rows.length;
+  while (low < high) {
+    const index = Math.floor((low + high) / 2);
     const row = rows[index] as HTMLElement;
-    if (y < row.offsetTop + row.offsetHeight / 2) return index;
+    if (y < row.offsetTop + row.offsetHeight / 2) high = index;
+    else low = index + 1;
   }
-  return rows.length;
+  return low;
 }
 
 interface RoutingProps {
   initialHost?: string;
+  match?: DiagnosticMatch;
   rules: RouteRule[];
   activeNodeId: string;
   onSaveRules: (rules: RouteRule[]) => void | Promise<boolean>;
@@ -52,6 +58,7 @@ interface RoutingProps {
 export const Routing: React.FC<RoutingProps> = ({
   rules,
   initialHost,
+  match,
   activeNodeId,
   onSaveRules,
   settings,
@@ -72,6 +79,10 @@ export const Routing: React.FC<RoutingProps> = ({
   const [isUpdatingRuleSets, setIsUpdatingRuleSets] = useState(false);
   const [draggedRuleId, setDraggedRuleId] = useState<string | null>(null);
   const [dropSlot, setDropSlot] = useState<number | null>(null);
+  // Retain the drop position through the impact check and confirmation.
+  // Only the list uses this preview. New data always supersedes it.
+  const [placement, setPlacement] = useState<{before: RouteRule[]; after: RouteRule[]; id: string}>();
+  const pendingOrder = placement?.before === rules ? placement : undefined;
 
   // 内置默认规则:可勾选启停,不可删除/编辑
   const isDefaultRule = (ruleId: string) => Object.hasOwn(defaultNames, ruleId);
@@ -94,11 +105,12 @@ export const Routing: React.FC<RoutingProps> = ({
   };
 
   const handleMoveRule = (fromIndex: number, toIndex: number) => {
-    if (fromIndex === toIndex || toIndex < 0 || toIndex >= rules.length) return;
+    if (saving || fromIndex === toIndex || toIndex < 0 || toIndex >= rules.length) return;
     const updated = [...rules];
     const [rule] = updated.splice(fromIndex, 1);
     updated.splice(toIndex, 0, rule);
-    void applyRules(updated);
+    setPlacement({before: rules, after: updated, id: rule.id});
+    void applyRules(updated).finally(() => setPlacement(undefined));
   };
 
   const clearRuleDrag = () => {
@@ -169,12 +181,12 @@ export const Routing: React.FC<RoutingProps> = ({
     void applyRules(next);
   };
 
-  const visible = rules.map((rule, index) => ({rule, index})).filter(({rule}) => {
+  const visible = (pendingOrder?.after ?? rules).map((rule, index) => ({rule, index})).filter(({rule}) => {
     if (excludedOnly && !(rule.outbound === 'direct' && isSiteOnly(rule))) return false;
     return !query || [rule.name, ...rule.domains || [], ...rule.ip || [], ...rule.processName || [],
       nodes.find(n => n.id === rule.outbound)?.name || ''].join('\n').toLowerCase().includes(query.trim().toLowerCase());
   });
-  const filtered = !!query || excludedOnly;
+  const filtered = !!query.trim() || excludedOnly;
   const drag = rules.length > 1 && !filtered && !saving;
   const list = useListMotion<HTMLDivElement>(JSON.stringify(visible.map(item => item.rule.id)));
   // Keep the drag source in place until drop. Offsets are measured in the
@@ -202,8 +214,10 @@ export const Routing: React.FC<RoutingProps> = ({
   const mode = settings.routingMode;
   const exclusions = rules.filter(r => r.outbound === 'direct' && isSiteOnly(r) && r.enabled).length;
   const resetFilter = () => { setExcludedOnly(false); setQuery(''); };
+  const matchId = match?.id;
+  useLayoutEffect(() => { if (match) resetFilter(); }, [match]);
   const options = [
-    ['rule', '规则分流', GitFork], ['global', '全局代理', Globe], ['direct', '全局直连', Slash],
+    ['rule', '规则分流', SplitRoute], ['global', '全局代理', Globe], ['direct', '全局直连', Slash],
   ] as const;
   return (
     <div className="bw-sites">
@@ -248,7 +262,7 @@ export const Routing: React.FC<RoutingProps> = ({
         {(!visible.length) && <div className="bw-quiet">{filtered ? '没有符合条件的规则' : '从上方添加第一条分流规则'}
           {filtered && <button className="bw-link" onClick={resetFilter}>显示全部规则</button>}</div>}
         <div
-          ref={list} className="bw-sites-list"
+          ref={list} className="bw-sites-list" data-placing={!!placement || undefined} aria-busy={saving}
           onDragOver={handleRuleDragOver}
           onDragLeave={event => {
             const to = event.relatedTarget;
@@ -272,7 +286,9 @@ export const Routing: React.FC<RoutingProps> = ({
             const name = builtin ? defaultNames[rule.id] : rule.name;
             const summary = builtin ? '' : [...patterns.filter(p => p !== name), rule.port && '端口 ' + rule.port,
               rule.network?.toUpperCase()].filter(Boolean).join(' · ');
-            return <div key={rule.id} className="bw-rule" data-enabled={rule.enabled} data-dragging={draggedRuleId === rule.id}>
+            return <div key={rule.id} className="bw-rule" data-enabled={rule.enabled} data-dragging={draggedRuleId === rule.id}
+              data-placed-rule={pendingOrder?.id === rule.id || undefined}
+              data-diagnostic-match={rule.id === matchId || undefined} tabIndex={rule.id === matchId ? -1 : undefined}>
               <span draggable={drag}
                 onDragStart={event => {
                   const row = event.currentTarget.parentElement!;
@@ -311,7 +327,7 @@ export const Routing: React.FC<RoutingProps> = ({
           })}
         </div>
         <div className="bw-sites-foot">
-          <span>{saving ? '正在应用规则…' : filtered ? '显示全部规则后可拖动排序' : '拖动左侧手柄可调整优先级，越靠上越优先'}</span>
+          <span role="status">{pendingOrder ? '正在确认规则顺序…' : saving ? '正在应用规则…' : filtered ? '显示全部规则后可拖动排序' : '拖动左侧手柄可调整优先级，越靠上越优先'}</span>
           {mode === 'rule' && !settings.tunEnabled && nodes.length > 0 &&
             <label title="对部分未匹配的 HTTPS 请求测试直连和代理，首次访问可能变慢">
               <input type="checkbox" checked={settings.adaptivePublicRouting === true}

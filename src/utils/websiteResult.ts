@@ -1,10 +1,17 @@
-import { firstByte, runningWebsite, websiteModes, type WebsiteMode, type WebsiteRun, type WebsiteSample } from '../types/website';
+import { finished, firstByte, runningWebsite, websiteModes, type WebsiteMode, type WebsiteRun, type WebsiteSample } from '../types/website';
 
 export const modeNames = { rule: '规则分流', global: '全局代理' };
 export const stages = {
   prepare: '准备实测', dns: '解析域名', connect: '建立连接', tls: 'TLS 握手', response: '等待响应',
   idle: '保持空闲', reuse: '复用连接', done: '已完成',
 };
+
+// The paths finish independently. Show the next retry only when no request is in flight.
+export function nextWebsiteRetry(run: WebsiteRun) {
+  const active = websiteModes.map(mode => run[mode]).filter(sample => !finished(sample));
+  if (!active.length || active.some(sample => sample.stage !== 'idle')) return;
+  return Math.min(...active.map(sample => sample.remaining ?? run.seconds));
+}
 
 export const phases = [
   { name: '域名解析', key: 'dns' },

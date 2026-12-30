@@ -39,6 +39,9 @@
 .bw-policy[data-slide=left] {
   transition: --policy-left var(--policy-move), --policy-right var(--policy-move) 68ms;
 }
+.bw-policy.bw-segment[data-scrub=press] {
+  transition: --policy-left .15s var(--bw-glide), --policy-right .15s var(--bw-glide);
+}
 .bw-policy[data-action=direct] { --policy: #077e67; }
 .bw-policy[data-action=block] { --policy: #be3949; }
 .dark .bw-policy { --policy:#78b4ff; --policy-text:#071c34; }
@@ -48,7 +51,7 @@
   left: var(--policy-left); right: var(--policy-right);
   background-color: var(--policy); border-radius: 9px;
   box-shadow: 0 2px 7px color-mix(in srgb, var(--policy) 22%,transparent);
-  transition: background-color .26s, box-shadow .26s;
+  transition: background-color .26s, var(--control-depth);
 }
 .bw-policy-ink {
   position: absolute; inset: 0; display: flex; padding: 4px; pointer-events: none;

@@ -3,9 +3,10 @@ import React, { useLayoutEffect } from 'react';
 import { useMenuMarker } from '../hooks/useMenuMarker';
 import { NavigationLens } from '../appearance/NavigationLens';
 import { listenForIconMotion } from '../appearance/iconMotion';
+import { SplitRoute, SplitApps } from './NetworkGlyphs';
 import {
-  Activity, CheckCircle2, Download, GitFork, Globe, Home,
-  LayoutGrid, Network, Rss, Server, Settings, Terminal,
+  Activity, CheckCircle2, Download, Globe, Home,
+  Network, Rss, Server, Settings, Terminal,
 } from 'lucide-react';
 import { BrandMark } from './BrandMark';
 import { useAppUpdates } from '../hooks/useAppUpdates';
@@ -25,7 +26,7 @@ const groups = [
     ['subscriptions', '订阅', Rss],
   ] },
   { name: '分流', items: [
-    ['routing', '网站分流', GitFork], ['app-routing', '应用分流', LayoutGrid], ['dns', 'DNS', Globe],
+    ['routing', '网站分流', SplitRoute], ['app-routing', '应用分流', SplitApps], ['dns', 'DNS', Globe],
   ] },
   { name: '工具', items: [
     ['paths', '网络工具', Activity], ['logs', '日志', Terminal],
@@ -98,7 +99,7 @@ export function SectionNavigation({currentTab, onSelectTab, updateBadge}: Sideba
   return <div className="bw-titlebar bw-section-head">
     <h2>{title}</h2>
     <nav aria-label={title} className="bw-section-tabs" style={{'--count': tabs.length} as React.CSSProperties}>
-      <span aria-hidden="true" style={{transform: 'translateX(' + selected * 100 + '%)'}}/>
+      <span aria-hidden="true" style={{translate: selected * 100 + '%'}}/>
       {tabs.map(([id, label]) => <button type="button" key={id} data-target={id}
         aria-current={id === currentTab ? 'page' : undefined} onClick={() => id !== currentTab && onSelectTab(id)}>
         {label}

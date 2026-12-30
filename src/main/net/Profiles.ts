@@ -23,13 +23,7 @@ export function validNode(n: ProxyNode) {
   }
 }
 
-export function subscriptionUrl(text: string): URL | undefined {
-  if (!/^https?:\/\/[^\s]+$/i.test(text)) return;
-  try {
-    const url = new URL(text);
-    if (!url.username && !url.password && url.hostname) return url;
-  } catch {}
-}
+export { subscriptionUrl } from '../../utils/subscriptionLink';
 
 // A local SMUX choice does not turn a subscription node into a different
 // account. Keep the stricter key for ordinary imports and raw outbounds.

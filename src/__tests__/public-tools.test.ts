@@ -9,8 +9,9 @@ import { lookupRules } from '../main/net/LocalRules';
 import { QualityTests, measure, parseMeasurement } from '../main/net/QualityTests';
 import { qualityPayload, type WebsiteContext } from '../main/net/WebsitePlan';
 import { PolicyHistory } from '../main/core/PolicyHistory';
-import { inspectPolicy, inspectProcess, nearbyEvents } from '../renderer/overview/reportEvidence';
+import { inspectPolicy, inspectProcess, nearbyEvents, reportAppChoices } from '../renderer/overview/reportEvidence';
 import { policyDelta, projectSite } from '../renderer/overview/routeProjection';
+import { pinLimit, pinnedOrigins, targetChoices } from '../renderer/overview/targetPins';
 import { recommend,score } from '../utils/quality';
 import { websiteFixture } from '../../scripts/website-fixture.cjs';
 import { existsSync } from 'node:fs';
@@ -21,6 +22,33 @@ import type { Candidate,Comparison,QualitySample } from '../types/quality';
 
 const node = {id:'a',type:'socks',name:'样例',groupId:'',server:'127.0.0.1',port:10101} as const;
 const binary=path.resolve(process.platform==='win32'?'bin/sing-box.exe':'work/linux-cores/sing-box');
+
+test('diagnostic app options use stable names without changing the selected process key', () => {
+  const names = ['chrome.exe','lark.exe','feishu.exe','msedge.exe','Codex.exe'];
+  const rows = reportAppChoices(names, '');
+  assert.deepEqual(rows, reportAppChoices([...names].reverse(), ''));
+  assert.deepEqual(rows.filter(item => item.title === 'Google Chrome'), [{title:'Google Chrome',value:'chrome.exe'}]);
+  assert.equal(rows.filter(item => item.title === 'Codex').length, 1);
+  assert.equal(rows.filter(item => item.title.startsWith('飞书 · ')).length, 2);
+  assert.ok(reportAppChoices(names,'chrome').some(item => item.value === 'chrome'));
+  assert.ok(reportAppChoices([], 'gone.exe').some(item => item.value === 'gone.exe' && item.title === 'gone'));
+});
+
+test('pinned diagnostic targets contain unique valid origins, never authentication data or resource paths', () => {
+  assert.deepEqual(pinnedOrigins({ domain:'example.org' }), []);
+  assert.deepEqual(pinnedOrigins([
+    'https://user:pw@example.org/a', 'ftp://example.org', null, true, 42, 'broken hostname',
+    'HTTPS://DEV.EXAMPLE.ORG:443/path?token=value#part', 'https://dev.example.org/', 'http://dev.example.org',
+    'https://192.168.50.10:8443/test', 'http://[fd00::1]:8080/',
+  ]), ['https://dev.example.org', 'http://dev.example.org', 'https://192.168.50.10:8443','http://[fd00::1]:8080']);
+  assert.equal(pinnedOrigins(Array.from({length:10},(_,i) => 'dev'+i+'.example.org')).length, pinLimit);
+  const choices = targetChoices(['https://www.figma.com','http://dev.example.org:8443']);
+  assert.equal(choices.filter(c => c.label === 'Figma').length, 1);
+  assert.equal(choices[0].pinned, true);
+  assert.equal(choices[1].host, 'http://dev.example.org:8443');
+  for (const item of choices) assert.deepEqual(pinnedOrigins([item.host]), [item.origin]);
+});
+
 function context(port=10101):WebsiteContext{
   return {binary,selected:'a',nodes:[{...node,port},{...node,id:'b',name:'备用',port:port+1}],
     companies:{profiles:{list:()=>[]},policy:{}} as unknown as WebsiteContext['companies'],
@@ -65,6 +93,22 @@ test('public predictions consult tunnel scope first, including offline cached re
   for(const host of ['corp.example.invalid','notcorp.example','192.168.45.28','fd00:43::4'])
     assert.equal((await lookupRules('unused',host,scope)).managed,undefined);
   assert.equal(projectSite(p,'www.example.org',{matches:null,hasProxy:true,names:{}}).label,'正在匹配');
+});
+
+test('an explicit Windows process block precedes company routing, unlike ordinary app defaults',()=>{
+  const p=routePolicy(loadProfile('unused-probe-profile-73d16ccf',8787));
+  p.apps=[{id:'web',name:'Browser',exePath:'C:\\Tools\\Browser.exe',enabled:true,action:'block'}];
+  const company={label:'企业 VPN · 研发',reason:'匹配自定义规则'};
+  const ctx={hasProxy:true,names:{}};
+  const check=()=>inspectPolicy(p,'work.example.org','browser',ctx,company);
+  assert.equal(check().label,'拦截');
+  assert.match(check().reason,/应用拦截优先/);
+  assert.equal(inspectPolicy(p,'work.example.org','editor',ctx,company).label,company.label);
+  p.apps[0].enabled=false;
+  assert.equal(check().label,company.label);
+  p.apps[0].enabled=true;
+  p.apps[0].action='direct';
+  assert.equal(check().label,company.label);
 });
 
 test('policy review and undo use the applied snapshot without retaining a company or selected node',()=>{

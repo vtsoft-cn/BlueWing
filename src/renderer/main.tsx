@@ -1,6 +1,7 @@
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import App from './App';
+import { NetworkProviders } from './NetworkProviders';
 import './index.css';
 import './appearance/shell.css';
 import './appearance/scene.css';
@@ -19,6 +20,6 @@ import './appearance/classic.css';
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
-    <App />
+    <NetworkProviders><App /></NetworkProviders>
   </React.StrictMode>
 );

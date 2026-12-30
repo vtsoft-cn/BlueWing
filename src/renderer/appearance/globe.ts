@@ -1,4 +1,5 @@
 import rows from './artwork/land.json';
+import type { WingCue } from './wingCue';
 
 type Vector = [number, number, number];
 type Point = { x: number; y: number; z: number };
@@ -68,7 +69,7 @@ function halo(c: CanvasRenderingContext2D, x: number, y: number, r: number, colo
   c.fillStyle = light; c.fillRect(x-r, y-r, r*2, r*2);
 }
 
-export function paintGlobe(c: CanvasRenderingContext2D, time: number, power=1) {
+export function paintGlobe(c: CanvasRenderingContext2D, time: number, power=1, cue?:WingCue) {
   land ??= landMask();
   grid ??= gridLines();
   const spin = (time % 80) * tau / 80 - 95 * deg;
@@ -145,7 +146,10 @@ export function paintGlobe(c: CanvasRenderingContext2D, time: number, power=1) {
     if (z < .02 || y > 316) return;
     const pulse = (time * .45 + i*.31) % 1;
     c.globalAlpha = Math.min(1,z*5) * Math.max(.14, Math.min(1,power*2-(i%5)/4));
-    halo(c,x,y,(i%3 ? 12 : 20) + Math.sin(pulse*tau)*3,'#55ffecca');
+    // A single wave crosses the ground stations that are actually visible.
+    const response=cue ? (cue.reply+cue.follow)*Math.max(0,1-Math.abs(x-402*cue.sweep)/100) : 0;
+    c.globalAlpha=Math.min(1,c.globalAlpha*(1+response));
+    halo(c,x,y,(i%3 ? 12 : 20)+Math.sin(pulse*tau)*3+12*response,'#55ffecca');
     dot(c,x,y,i%3 ? 1.8 : 2.9,'#d0ffff');
     if (i%3 === 0) {
       c.beginPath(); c.arc(x,y,4+pulse*10,0,tau); c.globalAlpha *= 1-pulse;

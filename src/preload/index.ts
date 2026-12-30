@@ -7,7 +7,7 @@ import type { RecordingState, SubscriptionView, SubscriptionOutcome, RemovalPlan
 import type { AppUpdateState } from '../types/updates';
 import type { RuleHealth, QuickImportResult, ApplicationIdentity } from '../types';
 import { ProxyNode, Subscription, RouteRule, AppRule, DnsConfig, AppSettings, LogBatch, DownloadResult, LatencyResult, TrafficStats, WireGuardProfile, WireGuardRuntime } from '../types';
-import { CorporateVpnAPI, VpnProfile, VpnState } from '../types/corporateVpn';
+import { CorporateVpnAPI, VpnDisconnectCheck, VpnProfile, VpnState } from '../types/corporateVpn';
 
 async function syncCall<T>(channel:string,...args:unknown[]): Promise<T> {
   const reply = await ipcRenderer.invoke(channel,...args);
@@ -24,7 +24,7 @@ export const api = {
     save: (profile: VpnProfile) => ipcRenderer.invoke('vpn:save', profile),
     remove: (id: string) => ipcRenderer.invoke('vpn:remove', id),
     connect: (id: string, password: string) => ipcRenderer.invoke('vpn:connect', id, password),
-    disconnect: (id?: string) => ipcRenderer.invoke('vpn:disconnect', id),
+    disconnect: (id?: string, expected?: VpnDisconnectCheck[]) => ipcRenderer.invoke('vpn:disconnect', id, expected),
     discover: (id: string) => ipcRenderer.invoke('vpn:discover', id),
     certificate: (id: string) => ipcRenderer.invoke('vpn:certificate', id),
     respond: (id: string, generation: number, value: string, profileId: string) => ipcRenderer.invoke('vpn:respond', id, generation, value, profileId),
@@ -33,6 +33,7 @@ export const api = {
     apply: () => ipcRenderer.invoke('vpn:apply'),
     listHttp: (id: string) => ipcRenderer.invoke('vpn:listHttp', id),
     readHttp: (id: string, name: string) => ipcRenderer.invoke('vpn:readHttp', id, name),
+    readDiagnostics: (id: string, attempt?: string) => ipcRenderer.invoke('vpn:readDiagnostics', id, attempt),
     openDiagnostics: (id: string) => ipcRenderer.invoke('vpn:openDiagnostics', id),
     clearDiagnostics: (id: string) => ipcRenderer.invoke('vpn:clearDiagnostics', id),
     reprobe: (id: string, generation: number) => ipcRenderer.invoke('vpn:reprobe', id, generation),
@@ -71,7 +72,12 @@ export const api = {
   // Sing-box core control
   core: {
     start: () => ipcRenderer.invoke('core:start'),
-    stop: () => ipcRenderer.invoke('core:stop'),
+    stop: async (onAccepted?: () => void) => {
+      const accepted = () => onAccepted?.();
+      ipcRenderer.once('core:stopAccepted', accepted);
+      try { return await ipcRenderer.invoke('core:stop'); }
+      finally { ipcRenderer.removeListener('core:stopAccepted', accepted); }
+    },
     getState: () => ipcRenderer.invoke('core:getState'),
     getRuleHealth: (): Promise<RuleHealth[]> => ipcRenderer.invoke('core:getRuleHealth'),
     onRuleHealth: (callback: (health: RuleHealth[]) => void) => {

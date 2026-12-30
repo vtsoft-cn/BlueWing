@@ -81,7 +81,8 @@ html[data-scene] .bw-wallpaper:not([data-wall=minimal]) + .bw-layout .bw-sidebar
 .bw-wallpaper:not([data-wall=minimal]) + .bw-layout .bw-brand span {color:var(--nav-text)}
 .bw-wallpaper:not([data-wall=minimal]) + .bw-layout .bw-sidebar nav {padding:0}
 .bw-wallpaper:not([data-wall=minimal]) + .bw-layout .bw-nav-list {
-  padding:0 7% 10px;
+  --glass-inset:7%;
+  padding:0 var(--glass-inset) 10px;
   overflow-clip-margin:0;
 }
 /* The small pane samples the fixed background in place. Keep the label
@@ -89,9 +90,47 @@ html[data-scene] .bw-wallpaper:not([data-wall=minimal]) + .bw-layout .bw-sidebar
 .bw-menu-glass {
   display:block;position:absolute;inset:0;border-radius:inherit;pointer-events:none;
   background-color:color-mix(in srgb,var(--bw-glass) var(--bw-glass-mix),transparent);
+  backdrop-filter:blur(var(--bw-glass-blur));
   backdrop-filter:blur(var(--bw-glass-blur)) var(--bend,);
-  box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--bw-ink) 14%,transparent),0 2px 5px #05102712;
+  box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--bw-ink) 15%,transparent),
+    inset 0 1.5px 1px #ffffff32,inset 0 -1px 1px #081a3514,0 2px 5px #05102712;
+  transition:scale .28s var(--lens-return),box-shadow .2s;
 }
+/* Only lift the glass as it is picked up. The label, hit box and the
+   wallpaper's sampling origin stay fixed, even during a fast reversal. */
+@media (prefers-reduced-motion:no-preference) {
+  html:not([data-reduce-motion],[data-clean]) .bw-nav-list:is([data-scrub=""],:has(button[aria-current]:active)) .bw-menu-glass {
+    scale:1.021 1.11;
+    transition:scale .21s var(--lens-pickup),box-shadow .18s;
+    box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--bw-glass-ink) 24%,transparent),
+      inset 1px 1.5px 1px #ffffff59,inset -1px -1px 1.5px #ffffff28,
+      inset 0 -3px 4px #06162b12,0 4px 9px #04112424;
+  }
+}
+/* During a drag the optical edge crosses glyphs as well as the background.
+   They remain normal live buttons. Keyboard and click transitions leave
+   all labels undistorted. The focus ring and pointer hit area never move. */
+@media (prefers-reduced-motion:no-preference) and (prefers-contrast:no-preference) and (forced-colors:none) and (prefers-reduced-transparency:no-preference) {
+  html:not([data-reduce-motion],[data-clean]) .bw-nav-list[data-scrub]:has(.bw-menu-glass svg)::after {
+    content:"";position:absolute;z-index:3;pointer-events:none;
+    inset-inline:var(--glass-inset,0px);top:0;height:var(--scrub-span);translate:0 var(--scrub-start);
+    border-radius:max(9px,var(--rail-radius));
+    backdrop-filter:saturate(1.12) url("#bw-menu-edge");
+    box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--bw-glass-ink) 19%,transparent),
+      inset 1px 1.5px 1px #ffffff61,inset -1px -1.5px 1.5px #ffffff32;
+    transition:scale .28s var(--lens-return);
+  }
+  html[data-scene][data-shaped] .bw-nav-list[data-scrub]:has(.bw-menu-glass svg)::after {
+    border-radius:var(--bw-control);
+  }
+  html:not([data-reduce-motion],[data-clean]) .bw-nav-list[data-scrub=""]:has(.bw-menu-glass svg)::after {
+    scale:1.021 1.11;transition:scale .21s var(--lens-pickup);
+  }
+  html:not([data-clean]) .bw-nav-list[data-scrub] .bw-menu-glass {
+    backdrop-filter:blur(var(--bw-glass-blur));
+  }
+}
+
 .bw-menu-glass > svg {position:absolute}
 html[data-clean] .bw-menu-glass {box-shadow:none;backdrop-filter:blur(var(--bw-glass-blur))}
 @media (prefers-reduced-transparency:reduce), (prefers-contrast:more), (forced-colors:active) {
@@ -100,18 +139,30 @@ html[data-clean] .bw-menu-glass {box-shadow:none;backdrop-filter:blur(var(--bw-g
 /* The outline veils the area outside the glass. It is clipped by the nav,
    doesn't change layout, and moves together with the one composited marker. */
 html[data-scene] .bw-wallpaper:not([data-wall=minimal]) + .bw-layout .bw-nav-marker {
-  left:7%;right:7%;
+  left:var(--glass-inset);right:var(--glass-inset);
   outline:105vh solid var(--rail-veil);
   /* The veil stops here. The child only refracts the visible pixels. */
   background:transparent;
   box-shadow:none;
   backdrop-filter:none;
 }
-html[data-scene] .bw-wallpaper[data-wall=photo] + .bw-layout .bw-sidebar button[aria-current][data-ink=dark] {
+html[data-scene] .bw-wallpaper[data-wall=photo] + .bw-layout .bw-sidebar :is(.bw-nav-list:not([data-scrub]) button[aria-current],.bw-nav-list[data-scrub] button[data-aim])[data-ink=dark] {
   color:#0b192e;text-shadow:0 0 2px #ffffff68;
 }
-html[data-scene] .bw-wallpaper[data-wall=photo] + .bw-layout .bw-sidebar button[aria-current][data-ink=light] {
-  color:#f8fbff;text-shadow:0 1px 2px #061025b0;
+/* A photo can flip the contrast while the glass crosses a row. Protect
+   the live glyphs at the boundary, including a row that is only previewed. */
+.bw-sidebar button[data-ink=dark] { --photo-ink:#0b192e;--photo-halo:#ffffffcf; }
+.bw-sidebar button[data-ink=light] { --photo-ink:#f8fbff;--photo-halo:#061025ed; }
+html[data-scene] .bw-wallpaper[data-wall=photo] + .bw-layout .bw-sidebar
+  :is(.bw-nav-list:not([data-scrub]) button[aria-current],.bw-nav-list[data-scrub] button[data-aim])[data-ink] {
+  color:var(--photo-ink);text-shadow:0 0 2px var(--photo-halo);
+}
+html[data-scene] .bw-nav-list[data-scrub] button[data-aim][data-ink] {
+  transition:none;
+  -webkit-text-stroke:.15px var(--photo-ink);
+}
+html[data-scene] .bw-nav-list[data-scrub] button[data-aim][data-ink] svg {
+  color:currentColor;filter:drop-shadow(0 0 1px var(--photo-halo));
 }
 html[data-scene] .bw-wallpaper:not([data-wall=minimal]) + .bw-layout .bw-nav-marker::after {display:none}
 html[data-scene] .bw-wallpaper[data-wall=minimal] + .bw-layout .bw-sidebar button[aria-current] {color:var(--bw-glass-ink)}
@@ -121,7 +172,7 @@ html[data-scene] .bw-wallpaper[data-wall=photo] + .bw-layout .bw-sidebar {
   /* On a photograph, keep preview labels readable even on very bright spots. */
   --bw-nav-underlay:color-mix(in srgb,var(--bw-card) 84%,transparent);
 }
-html[data-scene] .bw-wallpaper:not([data-wall=minimal],[data-wall=photo]) + .bw-layout main :is(.bw-card,.vpn-connection-card,.vpn-resource-card,.vpn-proxy-card,.vpn-routing-overview):not([role=dialog]) {
+html[data-scene] .bw-wallpaper:not([data-wall=minimal],[data-wall=photo]) + .bw-layout main :is(.bw-card,.vpn-connection-card,.vpn-resource-card,.vpn-proxy-card,.vpn-routing-overview):not(dialog,dialog *,[role=dialog],[data-current-node]) {
   background-color:color-mix(in srgb,var(--bw-card) 94%,transparent);
 }
 
@@ -154,26 +205,26 @@ html[data-scene] .bw-wallpaper[data-wall=photo] + .bw-layout main .bw-content {
   --photo-field:color-mix(in srgb,var(--bw-base),transparent min(82%,var(--photo-cards)));
   --photo-choice:color-mix(in srgb,var(--bw-accent) 14%,var(--bw-card));
 
-  & :is(.bw-card,.vpn-connection-card,.vpn-resource-card,.vpn-proxy-card,.vpn-routing-overview,
-        .vpn-profile-item,.vpn-empty-state,.bg-white.rounded-2xl.border,.bw-section-tabs,.bw-import:not(.dragging)):not([role=dialog],[role=dialog] *, .overlay-enter *, .overlay-exit *) {
+  & :where(.bw-card,.vpn-connection-card,.vpn-resource-card,.vpn-proxy-card,.vpn-routing-overview,
+        .vpn-profile-item,.vpn-empty-state,.bw-care-notice,.bg-white.rounded-2xl.border,.bw-section-tabs,.bw-import:not(.dragging)):not(dialog,dialog *,[role=dialog],[role=dialog] *, .overlay-enter *, .overlay-exit *) {
     background:color-mix(in srgb,var(--bw-card),transparent var(--panel-clear,var(--photo-cards)));
   }
   & :is(.vpn-multi-summary,.vpn-notice:not(.danger,.warning)) {
     background:var(--photo-base);
   }
-  & :is(.vpn-profile-item.selected,.vpn-profile-item:hover,.rounded-2xl.border.border-blue-500):not(.overlay-enter *, .overlay-exit *, [role=dialog] *) {
-    background:color-mix(in srgb,var(--photo-choice),transparent var(--photo-cards));
+  & :is(.vpn-profile-item.selected,.vpn-profile-item:hover,.bw-card[data-current-node]):not(dialog,dialog *,.overlay-enter *, .overlay-exit *, [role=dialog] *) {
+    background:color-mix(in srgb,var(--photo-choice),transparent var(--panel-clear,var(--photo-cards)));
   }
-  & :is(.vpn-proxy-fields,.vpn-flow-strip,.vpn-outlet-item,.vpn-auth-settings,.vpn-certificate-panel,.vpn-auto-discovery,
-        .bw-usage-metrics,.bw-usage-title details > div,.bw-test-hint):not(.overlay-enter *, .overlay-exit *, [role=dialog] *) {
+  & :is(.vpn-proxy-fields,.vpn-auth-entry,.vpn-outlet-item,.vpn-auth-settings,.vpn-certificate-panel,.vpn-auto-discovery,
+        .bw-usage-metrics,.bw-usage-title details > div,.bw-test-hint):not(dialog,dialog *,.overlay-enter *, .overlay-exit *, [role=dialog] *) {
     background:var(--photo-inset);
   }
   & :is(.bw-search,.bw-select,.bw-segment,.bw-sites-input,.bw-site-node,.bw-rule-tools label,.bw-pref-field input,
-        .bw-log-toolbar select,.bw-send select,.bw-import-text textarea,.bw-cloud-controls input:not([type=checkbox]),
-        .vpn-input,.vpn-password-input,.vpn-search,input.bg-slate-50):not(.overlay-enter *, .overlay-exit *, [role=dialog] *) {
+        .bw-native-select,.bw-report-address,.bw-import-text textarea,.bw-cloud-controls input:not([type=checkbox]),
+        .vpn-input,.vpn-password-input,.vpn-search,input.bg-slate-50):not(dialog,dialog *,.overlay-enter *, .overlay-exit *, [role=dialog] *) {
     background:var(--photo-field);
   }
-  & :is(.bw-button,.vpn-button:not(.primary,.danger,.text-danger),.vpn-heading-icon,.bw-icon-samples button:not([aria-pressed=true])):not(:hover,.overlay-enter *, .overlay-exit *, [role=dialog] *) {
+  & :is(.bw-button,.vpn-button:not(.primary,.danger,.text-danger),.vpn-heading-icon,.bw-icon-samples button:not([aria-pressed=true])):not(:hover,dialog,dialog *,.overlay-enter *, .overlay-exit *, [role=dialog] *) {
     background:color-mix(in srgb,var(--bw-card),transparent min(78%,var(--photo-cards)));
   }
 }
@@ -215,7 +266,7 @@ html[data-scene] .bw-wallpaper[data-wall=photo] + .bw-layout .bw-desk {
   display:flex;flex-direction:column;width:330px;max-width:100%;max-height:100%;
   padding:14px 17px 4px;isolation:isolate;
   background:var(--bw-card);color:var(--bw-ink);border-color:var(--detail);
-  box-shadow:0 18px 60px #04153440,0 2px 10px #04153420;
+  box-shadow:var(--popup-shadow);
 }
 .bw-photo-editor :is(header,footer,.bw-photo-pages) {
   display:flex;align-items:center;justify-content:space-between;gap:8px;flex:none;

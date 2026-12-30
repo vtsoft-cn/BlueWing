@@ -1,4 +1,3 @@
-import { redactLogMessage } from '../security/DiagnosticRedaction';
 import { EventEmitter } from 'events';
 import { createHash, randomBytes } from 'crypto';
 import http from 'http';
@@ -14,7 +13,7 @@ import {
 import { ProfileRepository, validateProfile } from './ProfileRepository';
 import { CredentialVault } from './CredentialVault';
 import { CorporatePolicy } from './CorporatePolicy';
-import { VpnCoreEvent, VpnCoreProcess } from './VpnCoreProcess';
+import { failureFields, VpnCoreEvent, VpnCoreProcess, VpnRequestError } from './VpnCoreProcess';
 import { physicalInterface } from './PhysicalInterface';
 import { gatewayTrust } from './GatewayTrust';
 import { VpnDiagnostics } from './VpnDiagnostics';
@@ -92,9 +91,9 @@ export class CorporateVpnSession extends EventEmitter {
     this.diagnostics = diagnostics ?? new VpnDiagnostics(profiles.dir);
     policy.prepare(profiles.list());
     core.on('event', (e: VpnCoreEvent) => {
-      this.event(e).catch(() => {
+      this.event(e).catch(error => {
         if (e.generation === this.state.generation)
-          this.fail('POLICY_APPLY_FAILED');
+          this.fail('POLICY_APPLY_FAILED', {stage:e.type, message:error instanceof Error ? error.message : String(error)});
       });
     });
     core.on('exit', () => {
@@ -105,10 +104,11 @@ export class CorporateVpnSession extends EventEmitter {
       )
         this.fail('CORE_EXITED');
     });
-    core.on('fault', (code) => {
+    core.on('fault', (code, cause?: unknown) => {
       if (this.disposing || ['idle', 'failed', 'reconnect_wait'].includes(this.state.state)) return;
       this.fail(
         code === 'CORE_PIPE_CLOSED' ? 'CORE_EXITED' : 'CORE_PROTOCOL_INVALID',
+        cause === undefined ? undefined : {stage:'core', message:cause instanceof Error ? cause.message : String(cause)},
       );
     });
   }
@@ -250,8 +250,7 @@ export class CorporateVpnSession extends EventEmitter {
         if (
           allowReassign &&
           attempt < 5 &&
-          e instanceof Error &&
-          e.message === 'LOCAL_PORT_IN_USE'
+          (e instanceof VpnRequestError ? e.code : e instanceof Error ? e.message : '') === 'LOCAL_PORT_IN_USE'
         ) {
           this.profiles.reassignPorts(this.scopeId);
           this.emit('state');
@@ -278,22 +277,27 @@ export class CorporateVpnSession extends EventEmitter {
       stopped.then(() => {
         if (this.state.generation !== generation) return;
         this.desired = undefined;
+        if (this.state.profileId) this.diagnostics.write(this.state.profileId, {
+          event: 'connection-error', generation, stage: 'routing', code: 'PUBLIC_CORE_CHANGED', keepGuard: true,
+        });
         this.change({ state: 'failed', error: 'PUBLIC_CORE_CHANGED' });
       }).catch(() => {});
       return;
     }
     this.disconnect().catch(() => {});
   }
-  async connect(id: string, password: string, permitted: () => boolean = () => true): Promise<void> {
+  async connect(id: string, password: string, permitted: () => boolean = () => true,
+    prepareShared?: () => Promise<VpnRuntime>): Promise<void> {
     if (id !== this.scopeId) throw new Error('VPN_PROFILE_MISMATCH');
     const revision = this.intentRevision;
-    return this.connectInternal(id, password, false, () => revision === this.intentRevision && permitted());
+    return this.connectInternal(id, password, false, () => revision === this.intentRevision && permitted(), prepareShared);
   }
   private async connectInternal(
     id: string,
     password: string,
     retry: boolean,
     permitted: () => boolean = () => true,
+    prepareShared?: () => Promise<VpnRuntime>,
   ): Promise<void> {
     return this.exclusive(async () => {
       if (this.disposing || !permitted()) return;
@@ -323,6 +327,7 @@ export class CorporateVpnSession extends EventEmitter {
         preparingRouting: needsRouting,
       });
       const isCurrent = () => this.state.generation === generation && this.state.state === 'starting' && permitted();
+      let stage = 'credentials';
       try {
         const key = credentialKey(p, 'password');
         let savedPassword: string | undefined;
@@ -331,12 +336,20 @@ export class CorporateVpnSession extends EventEmitter {
         }
         const secret = password || savedPassword || '';
         if (!secret && p.authMethod !== 'auth/smsCheckCode') throw new Error('请输入密码');
+        stage = 'runtime';
         this.diagnostics.write(id, { event: 'runtime-start', generation });
+        // Include failures before the native process starts in the same
+        // attempt, so the dashboard and the log agree on what failed.
+        if (prepareShared) {
+          await prepareShared();
+          if (!isCurrent()) return;
+        }
         this.policy.begin(p.id, this.profiles.list());
         await this.prepareRuntime(true);
         if (!isCurrent()) return;
         needsRouting = !this.publicCore.running() || signature(this.policy.runtime()) !== this.registered;
         this.diagnostics.write(id, { event: 'runtime-ready', generation });
+        stage = 'routing';
         this.diagnostics.write(id, { event: 'routing-prepare', generation, rebuild: needsRouting, tun: !!this.publicCore.settings().tunEnabled });
         this.change({ preparingRouting: needsRouting });
         if (needsRouting) {
@@ -350,15 +363,18 @@ export class CorporateVpnSession extends EventEmitter {
         await this.prepareRuntime();
         if (!isCurrent()) return;
         this.diagnostics.write(id, { event: 'routing-ready', generation });
+        stage = 'interface';
         if (this.publicCore.settings().tunEnabled && !p.bindInterface)
           p.bindInterface = await physicalInterface();
         if (!isCurrent()) return;
         if (!this.publicCore.running()) throw new Error('PUBLIC_CORE_CHANGED');
         this.diagnostics.write(id, { event: 'interface-selected', generation, mode: p.bindInterface ? 'bound' : 'system', interface: p.bindInterface });
+        stage = 'gateway';
         this.diagnostics.write(id, { event: 'gateway-trust', generation, mode: p.tls.trustMode || 'auto' });
         p = await this.trustedProfile(p, generation);
         if (!isCurrent()) return;
         this.diagnostics.write(id, { event: 'gateway-ready', generation });
+        stage = 'auth';
         this.diagnostics.input(id, 'password', secret);
         this.desired = { id, password: secret };
         if (p.rememberPassword && password) {
@@ -386,8 +402,10 @@ export class CorporateVpnSession extends EventEmitter {
         this.change({ state: 'authenticating' });
         this.armTimeout(45000, generation);
       } catch (e) {
-        if (this.state.generation !== generation) return;
-        this.fail(e instanceof Error ? e.message : '连接准备失败');
+        if (!isCurrent()) return;
+        const message = e instanceof Error ? e.message : String(e);
+        const reply = e instanceof VpnRequestError ? e : undefined;
+        this.fail(reply?.code || message, {stage, ...reply?.fields, message});
         throw e;
       }
     });
@@ -409,7 +427,8 @@ export class CorporateVpnSession extends EventEmitter {
       this.policy.deactivate(this.profiles.list(), preserveIntent, this.scopeId);
       if (id) this.diagnostics.write(id, {event: 'policy-removed', generation: before, keepGuard: preserveIntent});
     } catch (error) {
-      if (id) this.diagnostics.write(id, {event: 'policy-error', generation: before, code: 'POLICY_APPLY_FAILED'});
+      if (id) this.diagnostics.write(id, {event: 'policy-error', generation: before, code: 'POLICY_APPLY_FAILED',
+        message: error instanceof Error ? error.message : String(error)});
       throw error;
     } finally {
       this.change({
@@ -431,29 +450,41 @@ export class CorporateVpnSession extends EventEmitter {
       let p = this.profiles.get(id);
       if (p.protocol !== 'atrust')
         throw new Error('仅 aTrust 需要发现认证方式');
-      if (this.publicCore.settings().tunEnabled && !p.bindInterface)
-        p.bindInterface = await physicalInterface();
-      p = await this.trustedProfile(p, this.state.generation);
-      this.discovery = { id, generation:this.state.generation };
-      this.diagnostics.begin(p,this.state.generation,0,true);
-      const e = await this.core.request(
-        'discoverAuth',
-        { profile: p, generation: this.state.generation },
-        35000,
-      ).finally(() => { this.discovery = undefined; });
-      if (!Array.isArray(e.data) || e.data.length > 128)
-        throw new Error('认证方式响应不正确');
-      const methods: VpnAuthMethod[] = e.data.map((x: any) => ({
-        authType: String(x.authType).slice(0, 100),
-        authName: String(x.authName).slice(0, 100),
-        loginDomain: String(x.loginDomain).slice(0, 100),
-        supported: x.supported === true,
-      }));
-      const latest = this.profiles.get(id);
-      const selected = methods.find(m => m.loginDomain === latest.loginDomain && m.authType === latest.authMethod);
-      this.profiles.save({ ...latest, authChoices: methods, authName: selected?.authName || '' });
-      this.emit('state');
-      return methods;
+      const generation = this.state.generation;
+      const finishLookup = this.diagnostics.begin(p, generation, 0, true);
+      let stage = 'interface';
+      try {
+        if (this.publicCore.settings().tunEnabled && !p.bindInterface)
+          p.bindInterface = await physicalInterface();
+        stage = 'gateway';
+        p = await this.trustedProfile(p, generation);
+        stage = 'discoverAuth';
+        this.discovery = {id, generation};
+        const e = await this.core.request('discoverAuth', {profile: p, generation}, 35000);
+        if (!Array.isArray(e.data) || e.data.length > 128)
+          throw new Error('认证方式响应不正确');
+        const methods: VpnAuthMethod[] = e.data.map((x: any) => ({
+          authType: String(x.authType).slice(0, 100),
+          authName: String(x.authName).slice(0, 100),
+          loginDomain: String(x.loginDomain).slice(0, 100),
+          supported: x.supported === true,
+        }));
+        stage = 'save';
+        const latest = this.profiles.get(id);
+        const selected = methods.find(m => m.loginDomain === latest.loginDomain && m.authType === latest.authMethod);
+        this.profiles.save({ ...latest, authChoices: methods, authName: selected?.authName || '' });
+        this.diagnostics.write(id, {event: 'discovery-ready', generation, records: methods.length});
+        return methods;
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        const reply = error instanceof VpnRequestError ? error : undefined;
+        this.diagnostics.write(id, {event:'discovery-error', generation, stage, ...reply?.fields, message, code:reply?.code});
+        throw error;
+      } finally {
+        this.discovery = undefined;
+        finishLookup();
+        this.emit('state');
+      }
     });
   }
   async certificate(id: string): Promise<VpnCertificate> {
@@ -470,7 +501,15 @@ export class CorporateVpnSession extends EventEmitter {
     if (profile.tls.trustMode === 'strict') return profile;
     const certificate = await this.inspectCertificate(profile);
     if (this.state.generation !== generation) throw new Error('AUTH_CANCELLED');
-    const tls = gatewayTrust(profile.tls, certificate);
+    let tls;
+    try {
+      tls = gatewayTrust(profile.tls, certificate);
+    } catch (error) {
+      // The local pin comparison has no X.509 cause. Do not attribute an
+      // unrelated trust-chain warning to a changed fingerprint.
+      if (!(error instanceof Error) || error.message === 'TLS_CERT_CHANGED' || !certificate.verificationError) throw error;
+      throw new VpnRequestError(error.message, {stage:'certificate',message:certificate.verificationError});
+    }
     if (JSON.stringify(tls) !== JSON.stringify(profile.tls)) {
       const saved = this.profiles.save({
         ...this.profiles.get(profile.id),
@@ -502,6 +541,7 @@ export class CorporateVpnSession extends EventEmitter {
       issuer: String(d.issuer).slice(0, 500),
       validTo: String(d.validTo).slice(0, 100),
       chainTrusted: d.chainTrusted === true,
+      verificationError: typeof d.verificationError === 'string' ? d.verificationError : undefined,
       validFrom:
         typeof d.validFrom === 'string' ? d.validFrom.slice(0, 100) : undefined,
       dnsNames: Array.isArray(d.dnsNames)
@@ -580,11 +620,10 @@ export class CorporateVpnSession extends EventEmitter {
     try { this.policy.deactivate(this.profiles.list(), keepGuard, this.scopeId); }
     catch (cause) {
       if (this.state.profileId) this.diagnostics.write(this.state.profileId, { event:'policy-error',
-        generation:this.state.generation, code:'POLICY_APPLY_FAILED', message:cause instanceof Error ? cause.message : undefined });
+        generation:this.state.generation, code:'POLICY_APPLY_FAILED', message:cause instanceof Error ? cause.message : String(cause) });
     }
-    error = redactLogMessage(error);
-    if (errorDetail) errorDetail = { stage: redactLogMessage(errorDetail.stage), message: redactLogMessage(errorDetail.message),
-      ...(errorDetail.serverCode ? {serverCode: redactLogMessage(errorDetail.serverCode)} : {}) };
+    // Keep the provider's exact text in the local session. Persistence and
+    // network-facing APIs apply their own policies at their boundaries.
     if (this.state.profileId) this.diagnostics.write(this.state.profileId, { event: 'connection-error', generation: this.state.generation, state: this.state.state, keepGuard, code: error, ...errorDetail });
     this.change({ state: 'failed', generation, error, errorDetail, challenge: undefined, preparingRouting: false });
     this.notifyDisconnect(generation);
@@ -743,8 +782,8 @@ export class CorporateVpnSession extends EventEmitter {
         catch { console.warn('未能清除过期的 aTrust 会话'); }
       }
       const d = e.data;
-      const detail = d && typeof d.message === 'string' && typeof d.stage === 'string'
-        ? { stage: d.stage, message: d.message, serverCode: typeof d.serverCode === 'string' ? d.serverCode : undefined } : undefined;
+      const detail = d && (typeof d.message === 'string' || typeof d.serverCode === 'string')
+        ? {stage:'', ...failureFields(d), message:typeof d.message === 'string' ? d.message : ''} : undefined;
       this.fail(e.code || 'VPN_TRANSPORT_DOWN', detail);
     }
   }

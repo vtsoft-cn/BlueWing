@@ -36,10 +36,40 @@ html[data-scene] :is(.bw-head-actions button,.bw-kind,.bw-top-frame .vpn-global-
 html[data-scene] .bw-company-footer > svg:first-child,
 html[data-scene] .vpn-type-picker-icon {color:var(--bw-icon);}
 html[data-scene] .bw-connection-details span:last-child svg {color:var(--bw-highlight);}
-html[data-scene] .bw-window [data-core-status=running] {
- background:var(--bw-positive);box-shadow:0 0 0 3px color-mix(in srgb,var(--bw-positive) 12%,transparent);
+.bw-window [data-core-status] {
+ overflow:visible; flex: none; color:var(--bw-muted); --joint:2px; --pin:0; --gap:1;
+ transition: color .24s;
 }
-html[data-scene] .bw-window :is([data-core-status=starting],[data-core-status=stopping]) {background:var(--bw-warn);}
+.bw-window [data-core-status=running] {
+ color:var(--bw-positive); --joint:0px; --pin:1; --gap:0;
+}
+.bw-window :is([data-core-status=starting],[data-core-status=stopping]) {
+ color:var(--bw-warn); --joint:1px; --pin:.32; --gap:0;
+}
+.bw-window :is([data-core-status=error],[data-core-status=crashed]),
+.bw-dashboard[data-power-failed] .bw-kind span {
+ color:var(--bw-danger);
+}
+.bw-window [data-core-status] path {
+ transform-origin:12px 12px;
+ transition:transform .28s cubic-bezier(.22,.75,.28,1), opacity .15s ease-out;
+}
+.bw-coupler-left { transform:translateX(calc(-1 * var(--joint))); }
+.bw-coupler-right { transform:translateX(var(--joint)); }
+.bw-coupler-pin { transform:scaleX(var(--pin)); opacity:var(--pin); }
+.bw-coupler-gap { opacity:var(--gap); }
+/* Both actions use the same four points. The tip opens into the stop square. */
+.bw-probe.bw-primary { border:1px solid transparent; }
+.bw-probe { white-space:nowrap; }
+:root:not([data-effect=none]) .bw-probe path { transition:d .2s ease-in-out; }
+/* One needle follows actual completed tests. Avoid per-row animation. */
+.bw-test-dial { color:var(--bw-icon); }
+.bw-test-dial .bw-dial-needle {
+ transform-origin:12px 14px;
+ transform:rotate(var(--dial-angle));
+ transition:transform .27s cubic-bezier(.26,.68,.26,1);
+}
+:root[data-effect=none] :is(.bw-test-dial .bw-dial-needle,.bw-window [data-core-status],.bw-window [data-core-status] path,.bw-kind span) { transition:none; }
 html[data-scene] .bw-window [data-core-status=running] ~ .font-mono {
  color:var(--bw-positive);background:color-mix(in srgb,var(--bw-positive) 10%,transparent);border-radius:calc(var(--bw-control) * .56);
 }

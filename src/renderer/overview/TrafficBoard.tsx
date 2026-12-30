@@ -1,7 +1,7 @@
 import { colors, directions, Graph } from './Graph';
 import { useListMotion } from '../hooks/motion';
 import { Segment } from '../components/Segment';
-import { AppMark, useAppDirectory } from '../components/AppIdentity';
+import { AppMark, useTrafficApps } from '../components/AppIdentity';
 import React, { useEffect, useRef, useState } from 'react';
 import { Activity, ArrowDown, ArrowUp, ChevronRight, History, Layers3, Radio } from 'lucide-react';
 import type { ApplicationTraffic, TrafficStats } from '../../types';
@@ -40,8 +40,8 @@ export function TrafficBoard({ running, traffic, history, onPaths, nodes, snapsh
   const replay = selected && points.includes(selected) ? selected : undefined;
   useEffect(() => { if (selected && !replay) setSelected(undefined); }, [selected, replay]);
   const stats = replay?.stats ?? traffic;
-  const leaders = topApps(stats, direction);
-  const appInfo = useAppDirectory((stats.applications ?? []).map(app => app.name));
+  const {applications, appInfo} = useTrafficApps(stats.applications);
+  const leaders = topApps({...stats, applications}, direction);
   const best = peakOf(points, direction);
   const rankings = useListMotion<HTMLOListElement>(JSON.stringify(leaders.map(app=>app.name)), 'viewport');
   const magnitude = Math.max(1, ...leaders.map(app => rateOf(app, direction)));
@@ -49,7 +49,7 @@ export function TrafficBoard({ running, traffic, history, onPaths, nodes, snapsh
   const row = (app: ApplicationTraffic) => {
     const identity = appInfo(app.name);
     return <li key={app.name} title={identity.detail}>
-    <button type="button" aria-expanded={replay ? expanded === app.name : undefined} onClick={() => {
+    <button type="button" data-handoff={replay ? undefined : 'paths'} aria-expanded={replay ? expanded === app.name : undefined} onClick={() => {
       if (replay) expand(expanded === app.name ? undefined : app.name);
       else onPaths(app.name);
     }}>

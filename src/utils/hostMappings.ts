@@ -44,9 +44,13 @@ export function activeHostMappings(rows: readonly HostsRecord[] = []): HostsReco
 }
 
 export function matchingRecords(rows: readonly HostsRecord[] | undefined, query: string) {
+  return query ? matchingActiveRecords(activeHostMappings(rows), query) : [];
+}
+
+/** Use the same normalized, specificity-ordered list for successive keystrokes. */
+export function matchingActiveRecords(valid: readonly HostsRecord[], query: string) {
   if (!isHostName(query)) return [];
   const host = hostName(query);
-  const valid = activeHostMappings(rows);
   const pattern = valid.find(r => matchesHost(host, r.domain))?.domain;
-  return valid.filter(r => r.domain === pattern);
+  return pattern ? valid.filter(r => r.domain === pattern) : [];
 }

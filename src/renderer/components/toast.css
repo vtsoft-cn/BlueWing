@@ -1,0 +1,41 @@
+.bw-toasts {
+  position:fixed; inset:auto var(--bw-inset) clamp(14px, 2.8vh, 28px) calc(var(--bw-rail-width) + var(--bw-inset));
+  z-index:220; display:flex; flex-direction:column; align-items:center;
+  pointer-events:none;
+}
+.bw-toast-slot {
+  display:grid; grid-template-rows:1fr; opacity:1;
+  max-width:min(100%, 540px);
+  transition:grid-template-rows .18s var(--bw-glide),opacity .15s, translate .2s var(--bw-glide);
+}
+.bw-toast-slot > div { min-height:0; overflow:clip; padding-inline:12px; }
+.bw-toast-slot[data-leaving] { grid-template-rows:0fr; opacity:0; translate:0 5px; }
+@starting-style {
+  .bw-toast-slot { grid-template-rows:0fr; opacity:0; translate:0 7px; }
+}
+.bw-toast {
+  --notice:var(--bw-accent); background:var(--bw-card); color:var(--bw-ink);
+  display:flex; gap:10px; align-items:center; padding:8px 8px 8px 12px; margin:4px 0;
+  font-size:12px; line-height:1.55; font-weight:500;
+  border:1px solid color-mix(in srgb,var(--notice) 42%, var(--bw-line));
+  border-radius:clamp(9px,var(--bw-control,12px),16px);
+  box-shadow:0 4px 10px -5px #020b214a;
+  pointer-events:auto;
+}
+.bw-toast-slot[data-leaving] .bw-toast { pointer-events:none; }
+.bw-toast[data-kind=success] { --notice:var(--bw-positive); }
+.bw-toast[data-kind=error] { --notice:var(--bw-danger,#dc5754); }
+.bw-toast[data-kind=warn] { --notice:var(--bw-warn); }
+.bw-toast > svg { color:var(--notice); flex:none; }
+.bw-toast-message {
+  min-width:0; white-space:pre-wrap; overflow-wrap:anywhere; max-height:10vh;
+  overflow:auto; overscroll-behavior:contain; user-select:text;
+}
+.bw-toast-count {
+  font-variant-numeric:tabular-nums; font-size:11px; font-weight:650; border-radius:6px;
+  background:color-mix(in srgb,var(--notice) 12%,transparent); color:var(--notice); padding:1px 6px;
+}
+.bw-toast-close { display:grid; place-items:center; width:24px; height:24px; border-radius:7px; color:var(--bw-muted); flex:none; }
+.bw-toast-close:is(:hover,:focus-visible) { color:var(--bw-ink); background:var(--bw-tint); }
+.bw-toast[data-kind=success] > svg path { animation:bw-toast-draw .28s var(--bw-glide) both; }
+@keyframes bw-toast-draw { from { stroke-dasharray:20; stroke-dashoffset:20; } to { stroke-dasharray:20; stroke-dashoffset:0; } }

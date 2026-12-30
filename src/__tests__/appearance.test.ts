@@ -1,4 +1,7 @@
 import { connectionLook, photoOptions } from '../utils/windowPhoto';
+import { flightPath } from '../renderer/appearance/flight';
+import { grip, wingCue } from '../renderer/appearance/wingCue';
+import { defaultAppearance } from '../types/appearance';
 import { ambientTime, createDrive, platterAngle, tonearm, tonearmPose, type LinkState } from '../renderer/appearance/linkMotion';
 import { controlCenter, controlX } from '../renderer/appearance/mounts';
 import { formatSpeed } from '../renderer/overview/format';
@@ -13,6 +16,80 @@ import {
   buttonPaint, contrast, createPalette, emblemFor, getScene, hasEarpiece, mix, normalizeAppearance,
   presetIcons, saveScene, scenes, themeVariables,
 } from '../utils/appearance';
+
+test('Both trips leave the perch, operate the latch, then settle back on it', () => {
+  const logo = {x:35,y:33}, status = {x:210,y:18};
+  for (const disconnect of [false,true]) {
+    const {frames}=flightPath(logo,status,disconnect)!;
+    assert.deepEqual(frames[0],{x:0,y:0,scale:1,angle:0,offset:0});
+    assert.deepEqual(frames.at(-1),{...frames[0],offset:1});
+    const pose=(t:number)=>frames.find(frame=>frame.offset===t)!;
+    assert.ok(Math.abs(pose(.38).y+logo.y-status.y)<1);
+    assert.equal(pose(.42).x>pose(.38).x,!disconnect,'push to close, pull to open');
+    assert.ok(pose(.82).y < -8 && pose(.91).y>0,'flare above the perch before landing');
+    for (let i=1;i<frames.length;i++) {
+      const a=frames[i-1],b=frames[i];
+      assert.ok(b.offset>a.offset && b.scale>.4);
+      assert.ok(Math.hypot(b.x-a.x,b.y-a.y)<18,'no position jump');
+    }
+  }
+});
+
+test('The header path rejects a reflowed page and bounds the effect duration', () => {
+  const logo = {x:35,y:33}, status = {x:210,y:18};
+  assert.equal(flightPath(logo,{x:57,y:44},false),undefined);
+  assert.equal(flightPath(logo,{x:212,y:192},false),undefined);
+  assert.equal(flightPath(logo,{x:NaN,y:11},false),undefined);
+  assert.ok(flightPath(logo,status,false,10)!.duration <= 1740);
+  assert.ok(flightPath(logo,status,false,.01)!.duration >= 1060);
+});
+
+test('The scene settles at contact, waits for the result and reverses the wave on disconnect', () => {
+  for (const t of [0,grip,grip+1e-8,grip-1e-8,.96,1,NaN]) assert.equal(wingCue(t),undefined);
+  assert.equal(wingCue(.225)?.gust,1);
+  assert.equal(wingCue(.56)?.reply,1);
+  assert.equal(wingCue(.73)?.follow,1);
+  let sweep=0;
+  for (let i=1; i<100; i++) {
+    const t=i/100;
+    const cue=wingCue(t);
+    if (!cue) continue;
+    const back=wingCue(t,true)!;
+    for (const amplitude of Object.values(cue)) assert.ok(amplitude>=0 && amplitude<=1);
+    if (t<grip) assert.equal(cue.reply+cue.follow,0);
+    assert.ok(cue.sweep>=sweep);
+    assert.equal(cue.sweep+back.sweep,1);
+    sweep=cue.sweep;
+  }
+});
+
+test('The preview keeps the lamp state and only taps the existing jaw', () => {
+  for (const live of [true,false]) {
+    const route=flightPath({x:35,y:28},{x:208,y:18},live,1,{menuTop:80,titleRight:146,preview:true})!;
+    assert.equal(route.clasp.from,route.clasp.to);
+    assert.equal(route.clasp.grip,route.clasp.from);
+    assert.ok(route.frames[43].x>route.frames[37].x);
+  }
+  // Insufficient clearance: play the small gesture on the perch instead.
+  assert.equal(flightPath({x:35,y:28},{x:208,y:18},false,1,{menuTop:68,titleRight:146}),undefined);
+  assert.equal(flightPath({x:35,y:28},{x:208,y:18},false,1,{menuTop:105,titleRight:178}),undefined);
+});
+
+test('Flights default to on, including missing preferences and a first run', () => {
+  assert.equal(defaultAppearance().flight,true);
+  for (const raw of [undefined, null, {}, {ambient:false}, {scene:'minimal'}, {flight:'false'}]) {
+    assert.equal(normalizeAppearance(raw).flight,true);
+  }
+  assert.equal(normalizeAppearance({reducedMotion:true}).flight,true);
+});
+
+test('The flight opt-out is independent of the selected theme and other motion', () => {
+  const pref=normalizeAppearance({flight:false,scene:'orbit'});
+  assert.equal(pref.reducedMotion,false);
+  assert.equal(normalizeAppearance({...pref,scene:'alpine'}).flight,false);
+  assert.equal(normalizeAppearance({...pref,flight:true}).flight,true);
+  assert.equal(normalizeAppearance(saveScene(pref,'light','雾蓝')).flight,false);
+});
 
 test('Traffic rates remain readable for fractional bytes per second between samples', () => {
   assert.equal(formatSpeed(0), '0 B/s');
@@ -107,7 +184,7 @@ test('Presets and extreme custom colors keep labels, icon and status colors read
       const colors={icon:sample,highlight:sample,panel:sample,background:sample,upload:sample};
       const options=normalizeAppearance({scene:scene.id,accent:sample,details:{light:colors,dark:colors}});
       const p=createPalette(options,dark);
-      for(const bg of [p.base,p.surface,p.tint]) for(const ink of [p.accent,p.ink,p.muted,p.secondary,p.icon,p.highlight,p.positive,p.warning]) {
+      for(const bg of [p.base,p.surface,p.tint]) for(const ink of [p.accent,p.ink,p.muted,p.secondary,p.icon,p.highlight,p.positive,p.warning,p.danger]) {
         assert.ok(contrast(ink,bg)>=4.5,[scene.id,sample,ink,bg].join(' '));
       }
       assert.ok(contrast(p.onAccent,p.accent)>=4.5,scene.id);
@@ -291,6 +368,21 @@ test('The tonearm reverses without jumping and reduced motion settles in the req
     if(r>=95 && r<=105) assert.equal(tonearmPose(n/100).lift,1);
   }
   assert.ok(tipRadius(1)>40 && tipRadius(1)<95);
+});
+
+test('Compact glass selections keep labels and secondary text readable in every palette', () => {
+  for (const scene of scenes) {
+    for (const dark of [true,false]) {
+      for (const glass of [undefined,{tint:'none'},...['#ffffff','#000000','#ff2277'].map(color=>({tint:'custom',color,strength:50}))]) {
+        const options=normalizeAppearance({scene:scene.id,details:{glass}});
+        const vars=themeVariables(options,dark);
+        const fill=vars['--bw-choice'];
+        assert.ok(contrast(vars['--bw-ink'],fill)>=7,scene.id);
+        for (const key of ['--bw-muted','--bw-accent']) assert.ok(contrast(vars[key],fill)>=4.5,scene.id+' '+key);
+        if (glass?.tint==='none') assert.equal(fill,vars['--bw-tint']);
+      }
+    }
+  }
 });
 
 test('Menu glass follows the selected palette and supports clear or custom glass after saving', () => {

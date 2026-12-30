@@ -1,15 +1,15 @@
-import React, { useState } from 'react';
-import { ArrowRight, Globe2, Plus, Search, Trash2 } from 'lucide-react';
+import React, { useMemo, useRef, useState } from 'react';
+import { ArrowRight, Crosshair, Plus, Search, Trash2 } from 'lucide-react';
 import type { DnsConfig, HostsRecord } from '../../types';
-import { hostName, isHostName, matchingRecords, validateRecord } from '../../utils/hostMappings';
+import { activeHostMappings, hostName, isHostName, matchingActiveRecords, validateRecord } from '../../utils/hostMappings';
 import { addressPattern } from '../../utils/sitePatterns';
 import { parseDnsAddress } from '../../utils/dnsAddress';
 import { Row, SettingField, Toggle } from '../components/Preferences';
 import { Segment } from '../components/Segment';
-import { useListMotion } from '../hooks/motion';
+import { reduceMotion, useListMotion } from '../hooks/motion';
 import './dns.css';
 
-type Props = { dns:DnsConfig; onSaveDns:(value:DnsConfig)=>Promise<boolean> };
+type Props = { dns:DnsConfig; onSaveDns:(value:DnsConfig)=>Promise<boolean>; matchId?:string; initialName?:string };
 function validateServer(input:string) {
   try { parseDnsAddress(input); } catch (error) { return (error as Error).message; }
 }
@@ -21,42 +21,73 @@ function validateRange(input:string) {
   } catch { /* Inline feedback below. */ }
   return '请填写 IPv4 网段，例如 198.18.0.0/15';
 }
-function Lookup({rows}:{rows:HostsRecord[]}) {
-  const [name,setName]=useState('');
-  const [result,setResult]=useState('');
-  const [busy,setBusy]=useState(false);
-  const matches=matchingRecords(rows,name);
+type LookupState =
+  | {state:'reading'}
+  | {state:'answer'; host:string; addresses:string; latency?:number}
+  | {state:'error'; reason:string};
+
+function Lookup({rows,initialName = '',locate}: {
+  rows: HostsRecord[]; initialName?: string; locate:(id:string)=>void;
+}) {
+  const [name,setName] = useState(initialName);
+  const [result,setResult] = useState<LookupState>();
+  const request = useRef(0);
+  const records = useMemo(() => activeHostMappings(rows), [rows]);
+  const matches = useMemo(() => matchingActiveRecords(records,name), [records,name]);
+  const mapped = matches[0];
+  const busy = !mapped && result?.state === 'reading';
+
   async function lookup(event:React.FormEvent) {
     event.preventDefault();
-    if (busy || matches.length) return;
-    const host=hostName(name);
-    if (!isHostName(name)) { setResult('请填写具体域名'); return; }
-    setBusy(true);
-    setResult('');
+    if (mapped) { locate(mapped.id); return; }
+    if (busy) return;
+    const host = hostName(name);
+    if (!isHostName(name)) { setResult({state:'error',reason:'请填写具体域名'}); return; }
+    const id = ++request.current;
+    setResult({state:'reading'});
     try {
-      const res=await window.electronAPI.dns.testResolve(host);
-      const addresses=res.allIps?.join('、') || res.ip;
-      setResult(res.success ? host + ' → ' + addresses + ' · ' + res.latency + ' ms' : res.error || '未返回解析结果');
-    } catch (e) { setResult((e as Error).message); }
-    finally { setBusy(false); }
+      const res = await window.electronAPI.dns.testResolve(host);
+      if (request.current !== id) return;
+      const addresses = res.allIps?.join('、') || res.ip;
+      if (res.success && addresses) setResult({state:'answer',host,addresses,latency:res.latency});
+      else setResult({state:'error',reason:res.error || '未返回解析结果'});
+    } catch (e) {
+      if (request.current === id) setResult({state:'error',reason:(e as Error).message || '查询失败，请重试'});
+    }
   }
-  return <section className="bw-card">
+
+  return <section className="bw-card bw-dns-lookup">
     <h3>解析测试</h3>
-    <p>输入完整域名即可预览映射。未匹配时，可查询本机 DNS。企业 VPN 下发的解析规则优先。</p>
-    <form className="bw-dns-form" onSubmit={lookup}>
-      <label className="bw-search"><Globe2 size={16}/>
-        <input aria-label="测试域名" spellCheck={false} placeholder="api.example.com" value={name} disabled={busy}
-          onChange={e=>{setName(e.target.value);setResult('');}}/>
+    <p>输入域名预览地址映射，未匹配时可手动查询本机 DNS。企业 VPN 下发的解析规则优先。</p>
+    <form className="bw-dns-form" onSubmit={lookup} aria-busy={busy}>
+      <label className="bw-search">
+        <svg className="bw-lookup-globe" width="17" height="17" viewBox="0 0 24 24"
+          stroke="currentColor" strokeWidth="1.9" fill="none" aria-hidden="true">
+          <circle cx="12" cy="12" r="9.5"/><path d="M2.5 12h19"/>
+          <ellipse cx="12" cy="12" rx="4.4" ry="9.5"/>
+        </svg>
+        <input aria-label="测试域名" spellCheck={false} autoComplete="off" placeholder="api.example.com" value={name}
+          onChange={e => { request.current++; setName(e.target.value); setResult(undefined); }}/>
       </label>
-      {!matches.length && <button className="bw-button" disabled={!name.trim() || busy}><Search size={15}/>{busy?'正在查询':'查询本机'}</button>}
+      <button className="bw-button" disabled={!name.trim() || busy}>
+        {mapped ? <><Crosshair size={15}/>定位映射</> :
+          <><Search size={15}/>{busy ? '正在查询' : '查询本机'}</>}
+      </button>
     </form>
-    {matches.length ? <p className="bw-dns-match" role="status">
-      <strong>匹配 {matches[0].domain}</strong> → {matches.map(r=>r.ip).join('、')}
-    </p> : result && <p role="status">{result}</p>}
+    <div className="bw-lookup-result" data-open={!!mapped || result?.state === 'answer' || result?.state === 'error'}>
+      <div>
+        {mapped ? <p className="bw-dns-match" role="status">
+          <strong>匹配 {mapped.domain}</strong> → {matches.map(r=>r.ip).join('、')}
+        </p> : result?.state === 'answer' ? <p role="status">
+          <strong>{result.host}</strong> → {result.addresses}
+          {result.latency !== undefined && <> <span>{result.latency} ms</span></>}
+        </p> : result?.state === 'error' && <p role="alert">{result.reason}</p>}
+      </div>
+    </div>
   </section>;
 }
 
-export function DNS({dns,onSaveDns}:Props) {
+export function DNS({dns,onSaveDns,matchId,initialName}:Props) {
   const [domain,setDomain]=useState('');
   const [ip,setIp]=useState('');
   const [error,setError]=useState('');
@@ -67,7 +98,7 @@ export function DNS({dns,onSaveDns}:Props) {
   const replace=(next:HostsRecord)=>{
     const issue=validateRecord(next,rows);
     setError(issue || '');
-    if (!issue || !next.enabled) void apply({hosts:rows.map(r=>r.id===next.id?
+    if (!issue || !next.enabled) return apply({hosts:rows.map(r=>r.id===next.id?
       {...next,domain:hostName(next.domain),ip:next.ip.trim()}:r)});
   };
   async function add(e:React.FormEvent) {
@@ -103,6 +134,13 @@ export function DNS({dns,onSaveDns}:Props) {
         <Toggle name="国内域名使用直连 DNS" help="在规则分流模式下，国内常用域名优先在本地解析"
           checked={dns.enableDnsRouting!==false} update={enableDnsRouting=>apply({enableDnsRouting})}/>
       </section>
+      <Lookup rows={rows} initialName={initialName} locate={id => {
+        const row = list.current?.children[rows.findIndex(item => item.id === id)];
+        if (!(row instanceof HTMLElement)) return;
+        row.focus({preventScroll:true});
+        const near = Math.abs(row.getBoundingClientRect().top) <= innerHeight * 1.5;
+        row.scrollIntoView({block:'center', behavior:near && !reduceMotion() ? 'smooth' : 'instant'});
+      }}/>
       <section className="bw-card">
         <h3>地址映射 <span>Hosts</span></h3>
         <p><strong>*.example.com</strong> 匹配主域及所有子域。精确域名优先，其次匹配最具体的通配符。</p>
@@ -116,7 +154,8 @@ export function DNS({dns,onSaveDns}:Props) {
         </form>
         {error && <p role="alert">{error}</p>}
         <div className="bw-hosts" ref={list}>
-          {rows.map(row=><div key={row.id} className="bw-host">
+          {rows.map(row=><div key={row.id} className="bw-host"
+            data-diagnostic-match={row.id === matchId || undefined} tabIndex={-1}>
             <button role="switch" type="button" aria-label={'启用映射 '+row.domain} aria-checked={row.enabled}
               onClick={()=>replace({...row,enabled:!row.enabled})}><i className="bw-switch"/></button>
             <SettingField name={'域名 '+row.domain} value={row.domain}
@@ -130,7 +169,6 @@ export function DNS({dns,onSaveDns}:Props) {
           </div>)}
         </div>
       </section>
-      <Lookup rows={rows}/>
     </div>
   </div>;
 }

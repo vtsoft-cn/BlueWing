@@ -2,6 +2,9 @@
 :root {
   --bw-glide: cubic-bezier(.2,.78,.22,1);
   --bw-enter: 200ms var(--bw-glide);
+  --lens-pickup: cubic-bezier(.23,.04,.14,1);
+  --lens-return: cubic-bezier(.21,.02,.17,1);
+  --control-depth: scale .235s var(--lens-return), box-shadow .18s;
 }
 :where(button, [role="button"], summary, a[href]) {
   transition: color .15s, background-color .15s, border-color .15s, box-shadow .15s, scale .14s var(--bw-glide);
@@ -10,14 +13,31 @@
   scale: .98;
 }
 :where(input, textarea, select) { transition: border-color .16s, background-color .16s, box-shadow .16s; }
-:where(.pop-enter,.pop-exit) { transition: scale .2s var(--bw-glide), box-shadow .2s; }
 .overlay-exit > * { pointer-events: none; }
+dialog.bw-popup[open] {
+  opacity: 1; transform: none;
+  transition: opacity .18s ease-out, transform var(--bw-enter);
+}
+dialog.bw-popup[open]::backdrop { opacity: 1; transition: opacity .18s ease-out; }
+dialog.bw-popup[data-exiting] {
+  pointer-events: none; transform: translateY(6px) scale(.982);
+  opacity: 0; transition-duration: .16s; transition-timing-function: ease-in;
+}
+dialog.bw-popup[data-exiting]::backdrop { opacity: 0; transition: opacity .16s ease-in; }
+@starting-style {
+  dialog.bw-popup[open] { opacity: 0; transform: translateY(6px) scale(.982); }
+  dialog.bw-popup[open]::backdrop { opacity: 0; }
+}
+:root[data-reduce-motion] dialog.bw-popup, :root[data-reduce-motion] dialog.bw-popup::backdrop { transition: none; }
+@media (prefers-reduced-motion: reduce) {
+  dialog.bw-popup[open], dialog.bw-popup[open]::backdrop { transition: none; }
+}
 .bw-sliding { position: relative; isolation: isolate; }
 .bw-sliding::before {
   position: absolute; content:""; pointer-events: none; left: 0; top: 0; z-index: -1;
   width: var(--item-width,0px); height: var(--item-height,0px);
   transform: translate3d(var(--item-x,0),var(--item-y,0),0);
-  transition: transform 255ms var(--bw-glide), width 235ms var(--bw-glide), height var(--bw-enter);
+  transition: transform 255ms var(--bw-glide), width 235ms var(--bw-glide), height var(--bw-enter), var(--control-depth);
   background: var(--bw-card); border-radius: 7px; box-shadow: 0 1px 5px #091e4b14;
 }
 /* Horizontal tracks move as a single capsule. The leading edge goes
@@ -32,7 +52,7 @@
   top: var(--item-y,0px);
   transition: left var(--speed) var(--curve) var(--lag-left),
     right var(--speed) var(--curve) var(--lag-right), top var(--bw-enter),
-    background-color .25s, box-shadow .25s;
+    background-color .25s, var(--control-depth);
 }
 .bw-segment[data-slide=right]::before { --lag-left: var(--segment-lag,45ms); }
 .bw-segment[data-slide=left]::before { --lag-right: var(--segment-lag,45ms); }
@@ -54,11 +74,24 @@
   --item-y: var(--scrub-start) !important;
   --item-height: var(--scrub-span) !important;
 }
-.bw-sliding[data-scrub]::before, .bw-select-list[data-scrub]::before, .bw-policy.bw-segment[data-scrub],
-.bw-section-tabs[data-scrub] > span, .bw-nav-list[data-scrub] > .bw-nav-marker,
+/* Only the moving surface lifts. Position follows the pointer immediately
+   once captured. Keep its scale transition alive across drag and release. */
+.bw-select-list[data-scrub]::before, .bw-policy.bw-segment[data-scrub]:not([data-scrub=press]),
+.vpn-profile-items[data-scrub]::before, .dock-track[data-scrub]::before,
+.bw-nav-list[data-scrub] > .bw-nav-marker,
 .bw-app-list[data-scrub]::before { transition: none !important; }
+.bw-sliding:not(.vpn-profile-items,.dock-track)[data-scrub]:not([data-scrub=press])::before,
+.bw-section-tabs[data-scrub]:not([data-scrub=press]) > span {
+  transition: var(--control-depth) !important;
+}
+.bw-segment[data-scrub=press]:not(.dock-track)::before {
+  --speed: .15s; --lag-left: 0ms; --lag-right: 0ms;
+}
+.bw-section-tabs[data-scrub=press] > span {
+  transition: translate .15s var(--bw-glide), var(--control-depth);
+}
 .bw-section-tabs[data-scrub] > span {
-  width: var(--scrub-span); transform: translateX(calc(var(--scrub-start) - 4px)) !important;
+  width: var(--scrub-span); translate: calc(var(--scrub-start) - 4px) !important;
 }
 .bw-nav-list[data-scrub] > .bw-nav-marker {
   transform: translate3d(0,var(--scrub-start),0) !important;
@@ -77,6 +110,17 @@
 .bw-sliding[data-scrub]:not(.bw-filter-strip, .bw-policy) button[data-aim],
 .bw-section-tabs[data-scrub] button[data-aim], .bw-app-list[data-scrub] button[data-aim] {
   color: var(--bw-accent);
+}
+/* Keep the intrinsic width of labels fixed. A font-weight change can move
+   both ends of a variable-width segment during the last frame of a drag. */
+:is(.bw-segment:not(.bw-policy,.dock-track),.bw-section-tabs,.bw-sliding[role=tablist])
+  > button:is([aria-pressed=true],[aria-current=page],[aria-selected=true],[data-aim]) {
+  -webkit-text-stroke: .3px currentColor;
+}
+:is(.bw-segment:not(.bw-policy,.dock-track),.bw-section-tabs,.bw-sliding[role=tablist])[data-scrub]:has(> button[data-aim])
+  > button:is([aria-pressed=true],[aria-current=page],[aria-selected=true]):not([data-aim]) {
+  color: var(--bw-muted);
+  -webkit-text-stroke: 0;
 }
 .bw-filter-strip[data-scrub] > button[data-aim],
 .bw-filter-strip[data-scrub] > button[data-aim] span { color: var(--bw-on); }
@@ -109,13 +153,18 @@
 }
 .bw-select:enabled:hover, .bw-select[aria-expanded=true] { border-color: var(--bw-accent); }
 .bw-select[aria-expanded=true] { box-shadow: 0 0 0 3px var(--bw-tint); }
-.bw-select > svg { color: var(--bw-muted); flex-shrink: 0; }
-.bw-select > svg:last-child { transition: transform var(--bw-enter); }
-.bw-select[aria-expanded=true] > svg:last-child { transform: rotate(180deg); color: var(--bw-accent); }
-.bw-select > span, .bw-select-list span { text-overflow: ellipsis; white-space: nowrap; overflow: hidden; flex: 1; }
-.bw-select-list, select::picker(select) {
+.bw-select > svg, .bw-native-select > button > svg, .bw-select-list button > svg { color: var(--bw-muted); flex: none; }
+.bw-select > svg:last-child, .bw-native-select > button > svg { transition: transform var(--bw-enter), color .16s; }
+.bw-select[aria-expanded=true] > svg:last-child, .bw-native-select:open > button > svg {
+  transform: rotate(180deg); color: var(--bw-accent);
+}
+.bw-select > span, .bw-native-select selectedcontent {
+  flex: 1; min-width: 0; text-overflow: ellipsis; white-space: nowrap; overflow: hidden;
+}
+.bw-select-list, .bw-native-select::picker(select) {
   padding: 5px; font-size: 13px; color: var(--bw-ink); background: var(--bw-card); overflow-y: auto;
-  overscroll-behavior: contain; box-shadow: 0 12px 34px #03162f30, 0 2px 6px #03162f12;
+  overflow-x: hidden; scrollbar-width: thin; scrollbar-color: var(--bw-line) transparent;
+  overscroll-behavior: contain; box-shadow:var(--popup-shadow);
   border: 1px solid var(--bw-line); border-radius: 12px;
 }
 .bw-select-list {
@@ -133,11 +182,13 @@
 @starting-style {
   .bw-select-list[data-open=true] { opacity: 0; transform: translateY(var(--enter-y)) scale(.97); }
 }
-.bw-select-list button, .bw-select-list > span, select option {
+.bw-select-list button, .bw-select-list > span, .bw-native-select option {
   display: flex; align-items: center; gap: 8px; text-align: left;
+  white-space: normal; overflow-wrap: anywhere;
   border-radius: 8px; font-weight: 500; padding: 8px 10px; min-height: 34px; width: 100%;
 }
-.bw-select-list button[aria-selected=true], select option:checked { color: var(--bw-accent); font-weight: 600; }
+.bw-select-list button > span { flex: 1; min-width: 0; }
+.bw-select-list button[aria-selected=true], .bw-native-select option:checked { color: var(--bw-accent); font-weight: 600; }
 .bw-select-list::before {
   content: ''; position: absolute; inset: 0 5px auto; z-index: -1;
   pointer-events: none; border-radius: 8px; background: var(--bw-tint);
@@ -148,23 +199,28 @@
 /* The first paint already belongs to the selected item. Only subsequent
    changes should travel along the track. */
 :is(.bw-sliding,.bw-select-list):not([data-placed])::before { content: none; }
-select option:is(:hover,:focus-visible) { background: var(--bw-tint); }
+.bw-native-select option:is(:hover,:focus-visible) { background: var(--bw-tint); }
 @media (forced-colors: active) {
   .bw-select-list button[data-focus=true] { outline: 1px solid Highlight; }
 }
 .bw-select-list[data-open=true] button:disabled { opacity: .45; cursor: not-allowed; }
 @supports (appearance: base-select) {
-  select, select::picker(select) { appearance: base-select; }
-  select::picker-icon { transition: rotate var(--bw-enter); color: var(--bw-muted); }
-  select:open::picker-icon { rotate: 180deg; }
-  select::picker(select) {
-    margin-block: 4px; max-height: min(42vh,280px); min-width: max(anchor-size(width),165px);
+  .bw-native-select, .bw-native-select::picker(select) { appearance: base-select; }
+  .bw-native-select { display: inline-flex; align-items: center; min-width: 0; max-width: 100%; cursor: pointer; }
+  .bw-native-select > button {
+    display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; min-height: 0;
+    text-align: start; font: inherit; color: inherit; background: none; border: none; padding: 0;
+  }
+  .bw-native-select::picker-icon { display: none; }
+  .bw-native-select::picker(select) {
+    margin-block: 4px; max-height: min(42vh,280px);
+    min-width: max(anchor-size(width),165px); max-width: min(450px,100vw - 24px);
     opacity: 0; transform: translateY(-5px) scale(.97); transform-origin: top;
     transition: transform var(--bw-enter), opacity .14s, display .18s allow-discrete, overlay .18s allow-discrete;
   }
-  select:open::picker(select) { opacity: 1; transform: translateY(0) scale(1); }
+  .bw-native-select:open::picker(select) { opacity: 1; transform: translateY(0) scale(1); }
   @starting-style {
-    select:open::picker(select) { opacity: 0; transform: translateY(-5px) scale(.97); }
+    .bw-native-select:open::picker(select) { opacity: 0; transform: translateY(-5px) scale(.97); }
   }
 }
 @supports (interpolate-size: allow-keywords) {
@@ -177,12 +233,43 @@ select option:is(:hover,:focus-visible) { background: var(--bw-tint); }
 details summary { cursor: pointer; }
 details summary > .lucide-chevron-right { transition: rotate var(--bw-enter); }
 details[open] summary > .lucide-chevron-right { rotate: 90deg; }
-:root[data-reduce-motion] :is(details,select)::details-content,
-:root[data-reduce-motion] select::picker(select), :root[data-reduce-motion] select::picker-icon { transition: none; }
+:root[data-reduce-motion] details::details-content { transition: none; }
+:root[data-reduce-motion] .bw-native-select::picker(select) { transition: none; }
 @media (prefers-reduced-motion: reduce) {
-  details::details-content, select::picker(select), select::picker-icon { transition: none; }
+  details::details-content { transition: none; }
+  .bw-native-select::picker(select) { transition: none; }
 }
-.bw-node-count { font-size: 12px; color: var(--bw-muted); }
+.bw-node-count { display: flex; align-items: center; gap: 7px; font-size: 12px; color: var(--bw-muted); }
+.bw-node-change { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; color: var(--bw-accent); font-weight: 600; font-size: 11px; }
+.bw-node-change .bw-exit-track { width: 26px; }
+/* Reserve the same space before and after the first paint. Intrinsic size
+   excludes padding and border. A fallback protocol adds one status row. */
+[data-long-list] > :is(.bw-node-card, .bw-speed-card) {
+  --node-body: 7.875rem;
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto var(--node-body);
+  min-block-size: calc(var(--node-body) + 2rem + 2px);
+}
+[data-long-list] > .bw-node-card[data-fallback] { --node-body: 9.875rem; }
+[data-long-list] > .bw-speed-card { --node-body: 8rem; }
+:is(.bw-speed-card, .bw-node-card) { container: node-card / inline-size; }
+@container node-card (width < 282px) {
+  .bw-node-metrics:has(> :nth-child(3)) { gap: 4px; }
+  .bw-node-metrics:has(> :nth-child(3)) > .rounded-full { padding-inline: 4px; }
+  .bw-node-metrics:has(> :nth-child(3)) > .rounded-full > svg { display: none; }
+  .bw-node-metrics:has(> :nth-child(3)) > .rounded-full > svg + span { margin-left: 0; }
+}
+.bw-node-card[data-applying], .bw-node-direct[aria-busy=true] { outline: 1px dashed var(--bw-accent); outline-offset: -2px; }
+.bw-node-card:has(h4 button:disabled), .bw-node-card h4 button:disabled,
+.bw-node-card button[aria-busy]:disabled, .bw-node-direct:disabled { opacity: 1; cursor: progress; }
+.bw-node-direct:disabled > :last-child:not(.bw-node-change) { opacity: .6; }
+.bw-node-card button[aria-busy=true]:disabled { color: var(--bw-accent); }
+.bw-node-card .rounded-full[aria-busy=true]:disabled { background: var(--bw-tint); }
+.bw-node-count [role=progressbar] { color: var(--bw-accent); padding-right: 10px; border-right: 1px solid var(--bw-line); }
+.bw-node-tools > button { min-height: 36px; padding-block: 0; font-size: 12px; }
+.bw-node-tools .bw-node-clear { width: 36px; padding: 0; color: var(--bw-muted); }
+.bw-probe.bw-node-measure { width: 120px; padding: 0 9px; }
+.bw-probe.bw-node-measure.bw-primary { background: var(--bw-tint); color: var(--bw-accent); }
 .bw-segment.w-full { display: flex; }
 .bw-segment.w-full > button { flex: 1; justify-content:center; }
 
@@ -198,10 +285,11 @@ details[open] summary > .lucide-chevron-right { rotate: 90deg; }
 .bw-app-policy .bw-app-copy small, .bw-outlet-list button { transition:color .17s,background-color .18s; }
 .bw-import, .bw-import-glyph { transition:background-color .22s,border-color .18s,box-shadow .22s,transform .21s var(--bw-glide); }
 .bw-import.dragging { outline:none; box-shadow: inset 0 0 0 2px var(--bw-accent); }
-.bw-import.dragging .bw-import-glyph { transform: translateY(-3px) scale(1.11); }
-.bw-import-text,.bw-import-result,.bw-backups [role=status],.bw-sub-edit [role=alert],
-.vpn-detail-column, .vpn-auth-entry .vpn-auth-choices, .vpn-inline-error { animation:bw-page-in var(--bw-enter); }
-details summary > svg:last-child { transition:transform .22s var(--bw-glide); }
+.bw-import-text,.bw-import-result,.bw-import-review,.bw-backups [role=status],.bw-sub-edit [role=alert],
+.vpn-auth-entry .vpn-auth-choices, .vpn-inline-error { animation:bw-page-in var(--bw-enter); }
+:root:not([data-effect=none]) .vpn-connection-identity .vpn-provider-mark { transition: scale var(--bw-enter); }
+@starting-style { .vpn-connection-identity .vpn-provider-mark { scale: .85; } }
+details summary > .lucide-chevron-down:last-child { transition:transform .22s var(--bw-glide); }
 details[open] summary > .lucide-chevron-down:last-child { transform:rotate(180deg); }
 .bw-preset-stage, .bw-colors button span, .bw-spectrum::before {
   transition:transform .32s var(--bw-glide),box-shadow .2s;
@@ -210,12 +298,15 @@ details[open] summary > .lucide-chevron-down:last-child { transform:rotate(180de
 .bw-colors button:hover span, .bw-spectrum:hover::before { transform: scale(1.11); }
 .bw-colors button[aria-pressed=true] span { box-shadow:0 0 0 2px var(--bw-card),0 0 0 4px var(--bw-accent); }
 .bw-colors button:active span { transform:scale(.94); }
-.bw-pref-row[role=switch]:active .bw-switch::after, [role=switch]:active .bw-switch::after { scale:.9; }
-.bw-switch::after { transition: transform .25s cubic-bezier(.18,.8,.26,1.15), scale .18s, background-color .14s; }
+.bw-switch::after {
+  transition: translate .22s var(--bw-glide), background-color .14s, var(--control-depth);
+}
 .bw-switch { touch-action: pan-y pinch-zoom; user-select: none; }
-[role=switch]:active > .bw-switch[data-checked] { cursor: grabbing; }
+[role=switch] > .bw-switch[data-held] { cursor: grabbing; }
 [role=switch] > .bw-switch[data-checked]::after {
-  transform: translateX(var(--thumb-x)); transition: scale .12s var(--bw-glide), background-color .14s; scale: 1.05;
+  /* Translate first so scaling never multiplies the drag distance. */
+  translate: var(--thumb-x);
+  transition: background-color .14s, var(--control-depth);
 }
 html[data-scene] [role=switch] > .bw-switch[data-checked=true] { background: var(--bw-accent); }
 html[data-scene] [role=switch] > .bw-switch[data-checked=false] {
@@ -225,7 +316,7 @@ html[data-scene] [role=switch] > .bw-switch[data-checked=false] {
 [role=switch] > .bw-switch[data-checked=false]::after { background: var(--bw-card); }
 .vpn-profile-items.bw-sliding::before { background:transparent; z-index:1; border-radius:12px;
   box-shadow:inset 3px 0 0 var(--vpn-accent), inset 0 0 0 1px var(--vpn-accent); }
-.vpn-profile-items.bw-sliding .vpn-profile-item.selected { border-color:transparent; box-shadow:none; }
+.vpn-profile-items.bw-sliding .vpn-profile-item.selected { border-color:transparent; }
 .vpn-surface :is(.vpn-auth-choice,.vpn-mode-option,.vpn-provider-option) {
   transition: color .18s,background-color .22s,border-color .22s,box-shadow .22s,translate .18s var(--bw-glide);
 }

@@ -1,0 +1,21 @@
+.bw-vpn-signal { flex: none; }
+/* Interpolate numeric opacity only. Electron can crash when an animated SVG
+   paint combines currentColor with a color-mix() fill transition. */
+.bw-vpn-signal .signal-step { fill: currentColor; fill-opacity: 0; transition: fill-opacity .22s, opacity .2s; }
+.bw-vpn-signal:is([data-state=idle], [data-state=failed]) .signal-step { opacity: .72; }
+.bw-vpn-signal[data-state=connected] .signal-step { fill-opacity: .22; }
+.bw-vpn-signal[data-state=stopping] { color: var(--bw-warn); }
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-reduce-motion],[data-effect=none]) .bw-vpn-signal[data-moving=true] .signal-step {
+    animation: bw-vpn-light 1.15s ease-in-out infinite;
+    animation-delay: var(--delay, 0s);
+  }
+  .bw-vpn-signal .signal-step:nth-child(2) { --delay: .16s; }
+  .bw-vpn-signal .signal-step:nth-child(3),
+  .bw-vpn-signal[data-state=stopping] .signal-step:first-child { --delay: .32s; }
+  .bw-vpn-signal[data-state=stopping] .signal-step:last-child { --delay: 0s; }
+}
+@keyframes bw-vpn-light {
+  0%, 70%, 100% { opacity: .43; }
+  28% { opacity: 1; fill-opacity: .4; }
+}

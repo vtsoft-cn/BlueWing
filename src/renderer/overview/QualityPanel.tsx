@@ -1,5 +1,6 @@
 import {useEffect, useRef, useState} from 'react';
-import {Activity, Check, ChevronDown, Loader2, Play, Square, Star} from 'lucide-react';
+import {Activity, Check, ChevronDown, Star} from 'lucide-react';
+import { ProbeButton } from '../components/ProbeButton';
 import { Segment } from '../components/Segment';
 import { purposes, type Comparison, type ComparisonAPI, type Purpose } from '../../types/quality';
 import { metric, recommend, score } from '../../utils/quality';
@@ -91,9 +92,9 @@ export function QualityPanel({test,nodes,selected,onSelect,server=false}:{
       <button className="bw-button" type="button" aria-expanded={expanded} disabled={active||waiting||!ordered.length}
         onClick={()=>open(!expanded)}>候选节点 · {ids.length}/3<ChevronDown size={15}/></button>
       <span>{ordered.length?ordered.filter(n=>ids.includes(n.id)).map(n=>n.name).join('、')||'请选择节点':'请先导入支持独立实测的节点'}</span>
-      <button className={active?'bw-button':'bw-primary'} type="button" disabled={waiting||(!ids.length&&!active)}
-        onClick={()=>{setConfirm('');open(false);void test.toggle(ids);}}>{waiting?<Loader2 size={15} className="animate-spin"/>:active?<Square size={14}/>:<Play size={14}/>}
-        {active?'停止对比':run?'重新对比':'开始对比'}</button>
+      <ProbeButton active={active} waiting={waiting} disabled={waiting||(!ids.length&&!active)}
+        onClick={()=>{setConfirm('');open(false);void test.toggle(ids);}}>
+        {active?'停止对比':run?'重新对比':'开始对比'}</ProbeButton>
     </div>
     {expanded&&<div className="bw-quality-pick">
       {ordered.length>5&&<input type="search" placeholder="搜索节点名称" aria-label="筛选候选节点" value={filter} onChange={e=>search(e.target.value)}/>}

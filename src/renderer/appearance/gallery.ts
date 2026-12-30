@@ -42,7 +42,7 @@ function field(c:Ctx,speed:number) {
 }
 
 const flareDistance=81;
-function eclipse(c:Ctx,t:number,level:number) {
+function eclipse(c:Ctx,t:number,level:number,glint:number) {
   c.fillStyle='#100f13';c.fillRect(-840,-360,1680,720);
   const r=67;
   c.save();
@@ -92,7 +92,7 @@ function eclipse(c:Ctx,t:number,level:number) {
   c.globalCompositeOperation='lighter';
   c.lineWidth=1.1;c.strokeStyle='#ffc55e';
   c.beginPath();c.arc(0,0,r+1.5,azimuth-.66,azimuth+.66);c.stroke();
-  const flare=(.88+.09*Math.cos(t*2.4))*(.65+level*.45);
+  const flare=(.88+.09*Math.cos(t*2.4))*(.65+level*.45)+glint*.65;
   halo(c,x,y,15*flare,13*flare,'#fff1c5');
   halo(c,x,y,28*flare,4*flare,'#ffb66b');
   halo(c,x,y,6*flare,23*flare,'#ff9d4c');
@@ -149,7 +149,7 @@ export function createGalleryScene(c:Ctx,id:string,thumbnail:boolean) {
     c.save();c.setTransform(zoom,0,0,zoom,centre,height/2);
     const power=signal.drive.position;
     if(draw) draw(c,clock,signal.daylight!==false,thumbnail,signal);
-    else if(id==='eclipse')eclipse(c,clock,power);
+    else if(id==='eclipse')eclipse(c,clock,power,signal.cue?.reply ?? 0);
     c.restore();
   };
 }

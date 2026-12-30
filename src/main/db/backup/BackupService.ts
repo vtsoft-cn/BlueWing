@@ -151,7 +151,6 @@ export class BackupService {
         }
         if (db.credentialStatus().mode === 'session') notes.push('系统加密暂时不可用，本次修改仅在本次运行中有效。');
         if (counts.rules + counts.appRules) notes.push(protection === 'local' ? '新规则下次连接生效。' : '新规则已停用，可在分流页面确认后启用。');
-        if (counts.groups) notes.push('订阅已保存，更新后获取最新节点。');
         if (counts.corporateVpn) notes.push('接入已保存，首次连接时填写密码。');
         if (chosen.size) notes.push('已补上 ' + chosen.size + ' 组主备配对，下次连接生效。');
       }

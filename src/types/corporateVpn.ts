@@ -55,6 +55,7 @@ export interface VpnCertificate {
   dnsNames?: string[];
   ipAddresses?: string[];
   trustIssues?: string[];
+  verificationError?: string;
 }
 export interface VpnResources {
   targets: VpnTarget[];
@@ -98,12 +99,28 @@ export interface VpnState {
   profileId?: string;
   challenge?: VpnChallenge;
   error?: string;
-  errorDetail?: { stage: string; message: string; serverCode?: string };
+  errorDetail?: { stage: string; message: string; serverCode?: string; endpoint?: string; tunnelStatus?: number };
   resources?: VpnResources;
   requiresCoreRebuild?: boolean;
   revision?: string;
   coreAvailable?: boolean;
   preparingRouting?: boolean;
+}
+export interface VpnDiagnosticStep {
+  event: string;
+  title: string;
+  time: string;
+  elapsedMs?: number;
+  deltaMs?: number;
+  message?: string;
+  record?: string;
+  raw: string;
+}
+export interface VpnDiagnosticReport {
+  attempt?: string;
+  previousSuccess?: string;
+  steps: VpnDiagnosticStep[];
+  partial: boolean;
 }
 export interface VpnSnapshot {
   profiles: VpnProfile[];
@@ -112,7 +129,7 @@ export interface VpnSnapshot {
   defaultProfileId?: string;
   encryptionAvailable: boolean;
   passwordSaved?: Record<string, boolean>;
-  diagnostics?: Record<string, { exists: boolean; path: string; mode: string; error?: string }>;
+  diagnostics?: Record<string, { exists: boolean; path: string; mode: string; error?: string; attempt?: string; discovery?: string }>;
   discoveredTargets?: Record<string, VpnTarget[]>;
   warnings?: string[];
 }
@@ -136,6 +153,9 @@ export interface VpnRuntime {
   coreProcessName: string;
   privateProxy?: { port: number; user: string; password: string; rulePath: string };
 }
+/** Minimal identity of the session(s) shown in a confirmation dialog. */
+export type VpnDisconnectCheck = Pick<VpnState, 'generation' | 'state'> & { profileId: string };
+
 export interface CorporateVpnAPI {
   snapshot(): Promise<VpnSnapshot>;
   save(
@@ -143,7 +163,7 @@ export interface CorporateVpnAPI {
   ): Promise<{ profile: VpnProfile; requiresCoreRebuild: boolean }>;
   remove(id: string): Promise<void>;
   connect(id: string, password: string): Promise<void>;
-  disconnect(id?: string): Promise<void>;
+  disconnect(id?: string, expected?: VpnDisconnectCheck[]): Promise<void>;
   discover(id: string): Promise<VpnAuthMethod[]>;
   certificate(id: string): Promise<VpnCertificate>;
   respond(id: string, generation: number, value: string, profileId: string): Promise<void>;
@@ -151,6 +171,7 @@ export interface CorporateVpnAPI {
   savePassword(id: string, password: string, remember: boolean): Promise<void>;
   listHttp(id: string): Promise<import('./exchanges').ExchangeIndex[]>;
   readHttp(id: string, name: string): Promise<import('./exchanges').HttpExchange>;
+  readDiagnostics(id: string, attempt?: string): Promise<VpnDiagnosticReport>;
   openDiagnostics(id: string): Promise<void>;
   clearDiagnostics(id: string): Promise<void>;
   reprobe(id: string, generation: number): Promise<boolean>;

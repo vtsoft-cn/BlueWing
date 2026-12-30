@@ -14,19 +14,22 @@
     </linearGradient>
   </defs>
   <g fill="none" stroke="url(#shell)" stroke-width="5.9" stroke-linecap="round" stroke-linejoin="round">
-    <!-- All lines continue behind the bird, even at the bottom of a wingbeat. -->
+    <!-- A continuous orbit. Only the near side passes in front of the globe. -->
+    <path id="orbit" data-part="orbit" pathLength="100" d="M16 76C-8 101 25 104 68 85C110 66 101 42 67 56C45 65 26 65 16 76Z"/>
     <g data-part="globe">
-      <circle cx="63" cy="35" r="31"/>
-      <path d="M63 4C44 23 44 47 63 66C82 47 82 23 63 4ZM39 17Q59 30 87 17"/>
+      <circle data-part="rim" cx="63" cy="35" r="31"/>
+      <circle data-part="sea" cx="63" cy="35" r="30" fill="url(#sail)" stroke="none" transform-origin="63 35" transform="scale(0)"/>
+      <path data-part="grid" d="M63 4C44 23 44 47 63 66C82 47 82 23 63 4ZM39 17Q59 30 87 17"/>
+      <path data-part="latitudes" d="M32 35H94M38 52Q60 40 88 52" pathLength="100" stroke-width="3.3" stroke="url(#light)" stroke-dasharray="100 102" stroke-dashoffset="101" stroke-linecap="butt"/>
     </g>
-    <path d="M16 76C-8 101 25 104 68 85C110 66 101 42 67 56"/>
-    <path data-part="trail" d="M16 76C-8 101 25 104 68 85C110 66 101 42 67 56" pathLength="100" stroke-dasharray="7 100" opacity="0" stroke="#ecffff" stroke-width="2.6"/>
+    <path data-part="near" d="M16 76C-8 101 25 104 68 85C110 66 101 42 67 56C45 65 26 65 16 76Z" pathLength="100" stroke-dasharray="54 100"/>
+    <path data-part="trail" pathLength="100" d="M16 76C-8 101 25 104 68 85C110 66 101 42 67 56C45 65 26 65 16 76Z" stroke-dasharray="7 100" opacity="0" stroke="#ecffff" stroke-width="2.6"/>
   </g>
   <g data-part="bird" transform-origin="52 56">
   <path data-part="back" fill="url(#sail)" d="M61 54C54 28 28 21 16 2C7 20 18 40 38 54Z"/>
-  <path fill="#144bb9" d="M77 38L94 43L76 52Z"/>
-  <path fill="url(#breast)" d="M12 85C41 74 40 29 66 29Q79 29 82 44C72 54 81 85 12 85Z"/>
-  <path fill="url(#light)" d="M23 85C53 78 54 42 82 44C73 55 80 84 23 85Z"/>
+  <path data-part="bill" fill="#144bb9" d="M77 38L94 43L76 52Z"/>
+  <path data-part="body" fill="url(#breast)" d="M12 85C41 74 40 29 66 29C74.667 29 80 34 82 44C72 54 81 85 12 85Z"/>
+  <path data-part="bib" fill="url(#light)" d="M23 85C53 78 54 42 82 44C73 55 80 84 23 85Z"/>
   <path data-part="wing" fill="url(#sail)" d="M2 21C23 37 45 28 53 49C60 67 37 83 10 85L30 71Q14 70 7 54L21 55Q1 46 2 21Z"/>
   <path data-part="feather" fill="#2152ed" opacity=".65" d="M7 54C19 58 36 53 43 65Q28 78 7 54Z"/>
   <g data-part="eye" transform-origin="70 38">

@@ -7,15 +7,13 @@ dialog.bw-sync {
   max-height: calc(100dvh - 28px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
   font-size: 13px; line-height: 1.5; border: 1px solid var(--bw-line);
   background: var(--bw-card); border-radius: 20px; overflow: auto; overscroll-behavior: contain;
-  box-shadow: 0 18px 70px #040d2938;
+  box-shadow:var(--popup-shadow);
 }
 .bw-sync::backdrop { background: rgb(5 14 32 / 52%); }
-.bw-sync[open], .bw-sync-pane { animation: bw-sync-enter .22s cubic-bezier(.18,.74,.27,1); }
-.bw-sync[data-exiting] { animation: bw-sync-exit .2s ease-in both; pointer-events:none; }
+.bw-sync-pane { animation: bw-sync-enter .22s cubic-bezier(.18,.74,.27,1); }
 @keyframes bw-sync-enter { from { opacity:0; transform:translateY(8px); } }
-@keyframes bw-sync-exit { to { opacity:0; transform:translateY(6px); } }
-:root[data-reduce-motion] :is(.bw-sync,.bw-sync-pane) { animation: none; }
-@media (prefers-reduced-motion: reduce) { .bw-sync[open],.bw-sync-pane { animation:none; } }
+:root[data-reduce-motion] .bw-sync-pane { animation: none; }
+@media (prefers-reduced-motion: reduce) { .bw-sync-pane { animation:none; } }
 .bw-sync > .bw-sync-column { padding: 18px 22px 22px; }
 .bw-sync-column { display:flex; flex-direction:column; min-width:0; gap:14px; }
 .bw-sync-row, .bw-sync h2, .bw-sync-controls, .bw-sync-time { display:flex; align-items:center; gap:8px; }

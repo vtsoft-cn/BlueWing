@@ -51,7 +51,7 @@ export function jet(c:Pen, t:number, day:boolean) {
   light(c,-59,44,3.8,'#ff4422aa');
   if(Math.cos(t*4)>.77)light(c,0,-9,6,'#fffbeaef');
 }
-export const aero:Illustration=(c,t,day,small,{drive,backgroundOnly})=>{
+export const aero:Illustration=(c,t,day,small,{drive,backgroundOnly,cue})=>{
   const climb=1-(1-drive.position)**2;
   backdrop(c,...(day?['#63b2f5','#a9d8fd','#ffe2bf','#fac6aa']:['#091934','#20497b','#6b79ad','#f29c84']));
   const sx=controlX(c), sy=0;
@@ -72,6 +72,11 @@ export const aero:Illustration=(c,t,day,small,{drive,backgroundOnly})=>{
   }
   if(backgroundOnly)return;
   c.save();
+  // A short bank with a trailing lift, not a change in cruise speed.
+  if(cue) {
+    c.translate(4*cue.reply,-6*cue.follow);
+    c.rotate(-.09*cue.reply+.04*cue.follow);
+  }
   c.translate(-46*(1-climb)+Math.sin(t*.47)*7,55-64*climb+Math.sin(t*.83)*4);
   c.rotate(-.21*climb-.21*Math.sin(climb*Math.PI)+.032*Math.cos(t*.73));
   const mist=gradient(c,-168,4,-13,4,'#ffffff10','#ffffffc9','#ffffff00');
@@ -84,13 +89,15 @@ export const aero:Illustration=(c,t,day,small,{drive,backgroundOnly})=>{
 
 // Humpback. The tail stock changes curvature with the fluke, while the
 // near pectoral fin pivots independently from the torso.
-function whale(c:Pen, t:number) {
+function whale(c:Pen, t:number, kick:number, glide:number) {
   const stroke='#94ecf3', deep='#092448';
-  const lift=14*Math.sin(t*.97);
-  c.save();c.rotate(-.15+Math.sin(t*.8)*.044);
+  // A single fluke stroke propagates from the tail stock to the fin.
+  const lift=14*Math.sin(t*.97)+14*kick-6*glide;
+  c.save();c.translate(3*glide,-5*glide);
+  c.rotate(-.15+Math.sin(t*.8)*.044-.058*glide);
   c.translate(Math.sin(t*.33)*6,Math.sin(t*.76)*5);
   shape(c,'M35 8 Q26 46 -3 55 Q6 45 9 7Z','#062347');
-  c.save();c.translate(-79,9+lift);c.rotate(.34*Math.cos(t*.97)+.21);
+  c.save();c.translate(-79,9+lift);c.rotate(.34*Math.cos(t*.97)+.21-.24*kick+.18*glide);
   shape(c,'M8 1 C-2 -5 -5 -30 -38 -22 Q-23 -15 -20 -3 Q-18 4 -24 14 Q-23 22 -35 32 Q-6 25 1 7Z',gradient(c,0,-24,-8,20,'#59bbd8','#175680',deep));
   line(c,'M7 1 Q-10 -30 -37 -22',stroke,1.15);
   c.restore();
@@ -103,12 +110,12 @@ function whale(c:Pen, t:number) {
   line(c,'M40 9 Q68 18 99 4',deep,1.7);
   disc(c,53,4,2.35,deep);disc(c,53.7,3.3,.77,'#f0ffff');
   for(let i=0;i<30;i++)disc(c,-16+98*seed(i),-15+14*seed(i+42),seed(i+15)*1.15,'#91d6dd92');
-  c.save();c.translate(20,6);c.rotate(Math.sin(t*.76-.9)*.15);
+  c.save();c.translate(20,6);c.rotate(Math.sin(t*.76-.9)*.15+.19*glide);
   shape(c,'M7 -2 C-12 3 -37 38 -58 50 C-40 55 -2 39 12 9 Q17 1 7 -2Z',gradient(c,-24,6,0,28,'#3798b7','#063359','#092a50'));
   line(c,'M-58 50 C-35 57 -2 36 12 9','#9edbd7',1.7);
   c.restore();c.restore();
 }
-export const abyss:Illustration=(c,t,day,small,{drive,backgroundOnly})=>{
+export const abyss:Illustration=(c,t,day,small,{drive,backgroundOnly,cue})=>{
   const depth=1-drive.position;
   backdrop(c,...(day?['#b9faef','#50c0d3','#137ea2','#153869']:['#10688a','#064569','#072e51','#061629']));
   light(c,14,-107,174,day?'#fffcddcd':'#36dce7b0');
@@ -141,7 +148,7 @@ export const abyss:Illustration=(c,t,day,small,{drive,backgroundOnly})=>{
     c.scale(1-depth*.23,1-depth*.23);
   }
   light(c,-22,1,106,day?'#bafae988':'#23ccec96');
-  whale(c,t);
+  whale(c,t,cue?.reply ?? 0,cue?.follow ?? 0);
   c.restore();
   c.save();c.globalAlpha=drive.position;
   for(let i=0;i<(small?3:12);i++){
@@ -177,8 +184,8 @@ function airPocket(c:Pen,x:number,t:number,on:number) {
 
 // A red-crowned crane in profile. The flexible neck and head move together,
 // and the folded primaries overlap the tail like a fan.
-function crane(c:Pen,t:number,day:boolean) {
-  const ink=day?'#192933':'#091620',n=Math.sin(t*.85)*2;
+function crane(c:Pen,t:number,day:boolean,look:number) {
+  const ink=day?'#192933':'#091620',n=Math.sin(t*.85)*2-3*look;
   c.save();c.translate(-11,10);
   const plumage=gradient(c,-6,-40,13,33,'#fffef2','#fff7dd','#b0c0b4');
   line(c,'M-9 24 L-6 47 L-19 67 L-21 81 M6 22 L8 48 L9 78',ink,2.9);
@@ -191,7 +198,7 @@ function crane(c:Pen,t:number,day:boolean) {
   for(let i=0;i<4;i++) line(c,`M${-15+i*5} -7 q7 5 14 7`,'#acafa787',.8);
   shape(c,`M-26 18 C-44 8 -40 -20 -26 -37 Q-17 -49 ${-35+n} -61 L${-30+n} -68 Q-4 -56 -15 -30 Q-30 -6 -16 10Z`,'#fffcec');
   shape(c,`M-30 2 Q-40 -20 -26 -39 Q-20 -52 ${-36+n} -60 L${-29+n} -67 Q-10 -55 -23 -32 Q-32 -19 -30 2Z`,ink);
-  c.save();c.translate(-34+n,-65);c.rotate(Math.sin(t*.85)*.054);
+  c.save();c.translate(-34+n,-65);c.rotate(Math.sin(t*.85)*.054+.34*look);
   shape(c,'M-5 -6 C3 -13 13 -6 12 4 Q-5 9 -11 1Z',ink);
   shape(c,'M-10 0 L-38 7 L-9 5 L-3 3Z','#bc7541');
   line(c,'M-38 7 L-7 2','#573f33',1);
@@ -237,7 +244,7 @@ function pendant(c:Pen,x:number,t:number,level:number) {
   c.restore();
 }
 
-export const paper:Illustration=(c,t,day,small,{drive,backgroundOnly})=>{
+export const paper:Illustration=(c,t,day,small,{drive,backgroundOnly,cue})=>{
   backdrop(c,...(day?['#eae4d6','#fff7de','#9fb5a7']:['#191f20','#3a493d','#5e634e']));
   const sx=small?-32:27,sy=small?-32:-49;
   light(c,sx,sy,44+drive.position*58,day?'#fff1cacc':'#eaa45649');
@@ -265,7 +272,9 @@ export const paper:Illustration=(c,t,day,small,{drive,backgroundOnly})=>{
     }
     c.restore();
   }
-  c.save();if(!small)c.translate(-17,0);crane(c,t,day);c.restore();
+  // The crane looks up towards the header, then dips its bill once.
+  const look=cue ? cue.reply-.26*cue.follow : 0;
+  c.save();if(!small)c.translate(-17,0);crane(c,t,day,look);c.restore();
   if(!small) {
     c.save();c.globalAlpha=(1-drive.position)*.72;
     const y=5-34*(1-drive.position);

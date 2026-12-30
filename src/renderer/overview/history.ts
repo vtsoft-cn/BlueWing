@@ -1,4 +1,7 @@
 import type { ApplicationTraffic, TrafficStats } from '../../types';
+import { groupApplicationTraffic } from './applicationTraffic';
+
+type Lookup = Parameters<typeof groupApplicationTraffic>[1];
 
 export type Direction = 'download' | 'upload';
 export type TrafficPoint = { time: number; stats: TrafficStats };
@@ -14,11 +17,15 @@ export function topApps(stats: TrafficStats, direction: Direction, limit = 5) {
 
 // Keep only leaders for each direction. Full counters remain available to
 // the live ranking. Do not store URLs, process paths or a browsing history.
-export function appendSample(points: TrafficPoint[], stats: TrafficStats, time: number): TrafficPoint[] {
+export function appendSample(points: TrafficPoint[], stats: TrafficStats, time: number, lookup?: Lookup): TrafficPoint[] {
   const last = points.at(-1);
   const reset = last && (time <= last.time || stats.uptime < last.stats.uptime
     || stats.totalDownload < last.stats.totalDownload || stats.totalUpload < last.stats.totalUpload);
-  const leaders = new Set([...topApps(stats, 'download'), ...topApps(stats, 'upload')]);
+  // Group before pruning. Two processes below the top five can be the
+  // busiest application together. Only the counters enter the replay ring.
+  const ranked = lookup && stats.applications?.length
+    ? {...stats, applications:groupApplicationTraffic(stats.applications,lookup).applications} : stats;
+  const leaders = new Set([...topApps(ranked, 'download'), ...topApps(ranked, 'upload')]);
   const sample = { time, stats: { ...stats, applications: Array.from(leaders, app => ({
     ...app, paths: app.paths?.filter(p => p.downloadSpeed || p.uploadSpeed)
       .sort((a, b) => b.downloadSpeed + b.uploadSpeed - a.downloadSpeed - a.uploadSpeed).slice(0, 5),
@@ -44,7 +51,7 @@ export function sampleLabel(stamp: number) {
 
 /** Keep the five-minute history even on other pages. Only views that display
  * traffic subscribe to paints. Hidden windows catch up once when restored. */
-export function createTrafficFeed(empty: TrafficStats) {
+export function createTrafficFeed(empty: TrafficStats, lookup?: Lookup) {
   let data = { traffic: empty, history: [] as TrafficPoint[] };
   const listeners = new Set<() => void>();
   const notify = () => {
@@ -53,7 +60,7 @@ export function createTrafficFeed(empty: TrafficStats) {
   return {
     snapshot: () => data,
     publish(traffic: TrafficStats) {
-      data = {traffic, history: appendSample(data.history, traffic, Date.now())};
+      data = {traffic, history: appendSample(data.history, traffic, Date.now(), lookup)};
       notify();
     },
     clear() {

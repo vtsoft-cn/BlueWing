@@ -1,6 +1,6 @@
 import { EventEmitter } from 'events';
 import path from 'path';
-import { VpnProfile, VpnRuntime, VpnSnapshot, VpnState } from '../../types/corporateVpn';
+import { VpnDisconnectCheck, VpnProfile, VpnRuntime, VpnSnapshot, VpnState } from '../../types/corporateVpn';
 import { ProfileRepository } from './ProfileRepository';
 import { CorporatePolicy } from './CorporatePolicy';
 import { CredentialVault } from './CredentialVault';
@@ -118,21 +118,21 @@ export class CorporateVpnManager extends EventEmitter {
     const epoch = this.intentEpoch, profileEpoch = this.profileEpochs.get(id) || 0;
     const current = () => !this.disposing && epoch === this.intentEpoch && profileEpoch === (this.profileEpochs.get(id) || 0);
     return this.exclusive(async () => {
-      if (!current()) return;
-      try { await this.prepareRuntime(); }
-      catch (error) {
-        if (current()) {
-          const profile = this.profiles.get(id);
-          this.diagnostics.begin(profile, 0);
-          this.diagnostics.write(id, { event: 'connection-error', generation: 0,
-            stage: 'runtime', code: 'ROUTING_PREPARE_FAILED' });
-        }
-        throw error;
-      }
-      if (current()) await this.session(id).connect(id, password, current);
+      if (current()) await this.session(id).connect(id, password, current, () => this.prepareRuntime());
     });
   }
-  async disconnect(id?: string): Promise<void> {
+  async disconnect(id?: string, expected?: VpnDisconnectCheck[]): Promise<void> {
+    // Compare and start the disconnect in the same turn. A reconnect or a
+    // second login can finish between the renderer snapshot and this IPC.
+    if (expected !== undefined) {
+      const listed = new Map(expected.map(item => [item.profileId, item]));
+      const live = [...this.sessions].filter(([key, session]) => id
+        ? key === id : !['idle', 'failed'].includes(session.currentState().state));
+      if (!live.length || live.length !== expected.length || live.some(([key, session]) => {
+        const check = listed.get(key), current = session.currentState();
+        return !check || check.generation !== current.generation || check.state !== current.state;
+      })) throw new Error('连接状态已变化，未执行断开');
+    }
     if (id) this.profileEpochs.set(id, (this.profileEpochs.get(id) || 0) + 1);
     else this.intentEpoch++;
     if (id) {
@@ -157,7 +157,7 @@ export class CorporateVpnManager extends EventEmitter {
   async remove(id: string): Promise<void> {
     return this.exclusive(async () => {
       this.requireEditable(id); await this.editorSession().remove(id);
-      this.diagnostics.clear(id);
+      this.diagnostics.clear(id, true);
       const session = this.sessions.get(id); this.sessions.delete(id); this.sessionIdentities.delete(id); await session?.dispose(); this.changed();
     });
   }
@@ -180,6 +180,7 @@ export class CorporateVpnManager extends EventEmitter {
   async savePassword(id: string, password: string, remember: boolean): Promise<void> { this.requireEditable(id); await this.session(id).savePassword(id, password, remember); }
   listHttp(id: string) { this.profiles.get(id); return this.diagnostics.archive(id).list(); }
   readHttp(id: string, name: string) { this.profiles.get(id); return this.diagnostics.archive(id).read(name); }
+  readDiagnostics(id: string, attempt?: string) { this.profiles.get(id); return this.diagnostics.read(id, attempt); }
   diagnosticFile(id: string): string { const info = this.diagnostics.info(this.profiles.get(id)); if (!info.exists) throw new Error('尚无诊断日志，请先尝试连接'); return info.path; }
   clearDiagnostics(id: string): void { this.profiles.get(id); this.diagnostics.clear(id); this.changed(); }
   async reprobe(id: string, generation: number): Promise<boolean> {

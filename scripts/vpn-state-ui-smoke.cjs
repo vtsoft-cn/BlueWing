@@ -11,6 +11,7 @@ if (!fs.existsSync(binary) || !fs.existsSync(preload)) throw new Error('Run npm 
 fs.writeFileSync(path.join(out, 'renderer.tsx'), `
 import React, {useState} from 'react';
 import {createRoot} from 'react-dom/client';
+import {NetworkProviders} from '../../../src/renderer/NetworkProviders';
 import {VpnAccess, VpnAccessStatus} from '../../../src/renderer/pages/VpnAccess';
 import {ConfirmDialogHost} from '../../../src/renderer/components/ConfirmDialog';
 function Fixture() {
@@ -20,7 +21,7 @@ function Fixture() {
     {visible && <VpnAccess settings={{mixedPort:2080,inboundAuth:false,tunEnabled:false}} coreState="running"/>}
   </>;
 }
-createRoot(document.getElementById('root')!).render(<Fixture/>);
+createRoot(document.getElementById('root')!).render(<NetworkProviders><Fixture/></NetworkProviders>);
 `);
 require('esbuild').buildSync({
   entryPoints: [path.join(out, 'renderer.tsx')], bundle: true,
@@ -37,7 +38,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 const profile = {id:'fixture',name:'状态同步回归',protocol:'softether',gateway:{host:'vpn.example.com',port:5555},username:'fixture',authMethod:'auth/psw',loginDomain:'VPN',rememberPassword:true,rememberSession:false,tls:{},targets:[],hosts:{},bindInterface:'',socksPort:21080,dnsPort:21081};
 let state = {state:'idle',profileId:profile.id,generation:0,coreAvailable:true,requiresCoreRebuild:false};
 let warnings = [];
-let window, connectCalls = 0, disconnectCalls = 0, holdCount = 0;
+let window, connectCalls = 0, disconnectCalls = 0, holdCount = 0, reads = 0;
 const held = [];
 const snapshot = () => ({profiles:[profile],state,states:{[profile.id]:state},defaultProfileId:state.state==='connected'?profile.id:undefined,encryptionAvailable:true,passwordSaved:{[profile.id]:true},warnings});
 function change(next) {
@@ -45,6 +46,7 @@ function change(next) {
   window.webContents.send('vpn:state', state);
 }
 ipcMain.handle('vpn:snapshot', () => {
+  reads++;
   const result = structuredClone(snapshot());
   if (holdCount > 0) { holdCount--; return new Promise(resolve => held.push(() => resolve(result))); }
   return result;
@@ -84,6 +86,7 @@ ipcMain.handle('vpn:disconnect', async () => {
 app.whenReady().then(async () => {
   window = new BrowserWindow({show:false, width:1280, height:900, webPreferences:{preload:__PRELOAD__, contextIsolation:true, sandbox:true, offscreen:true, backgroundThrottling:false}});
   const errors = [];
+  window.webContents.on('render-process-gone', (_event, details) => { console.error('VPN renderer stopped', details); app.exit(1); });
   window.webContents.on('console-message', event => { if(event.level==='error') errors.push(event.message); });
   const js = source => window.webContents.executeJavaScript(source);
   async function wait(source) {
@@ -125,10 +128,14 @@ app.whenReady().then(async () => {
   assert.equal(disconnectCalls, 0, 'Switching pages disconnected the VPN');
 
   // Late snapshots from an earlier transition cannot replace newer state.
-  holdCount = 2; change({state:'idle'});
-  for(let i=0;i<100 && held.length<2;i++) await sleep(20);
-  assert.equal(held.length, 2);
-  change({state:'connected'}); await wait(connected);
+  const baseline = reads;
+  holdCount = 1; change({state:'idle'});
+  for(let i=0;i<100 && !held.length;i++) await sleep(20);
+  assert.equal(held.length, 1);
+  change({state:'connected'});
+  for(let i=0;i<100 && reads<baseline+2;i++) await sleep(20);
+  assert.equal(reads, baseline + 2, 'The header and profile view must share a single read per event');
+  await wait(connected);
   for(const release of held.splice(0)) release(); await sleep(120);
   assert.equal(await js(connected), true, 'An older snapshot restored disconnected UI');
 
@@ -154,7 +161,9 @@ app.whenReady().then(async () => {
   await wait('document.querySelector(".vpn-multi-summary strong")?.textContent==="0"');
   assert.equal(disconnectCalls, 1);
   change({state:'failed',error:'PUBLIC_CORE_CHANGED',trafficProtected:true});
-  await wait('document.querySelector(".vpn-access")?.innerText.includes("已知公司资源仍保持保护")');
+  await wait('document.querySelector(".vpn-connection-error pre")?.textContent==="PUBLIC_CORE_CHANGED"');
+  assert.ok(await js('document.querySelector(".vpn-connection-error")?.innerText.includes("已知资源暂时受保护")'));
+  assert.ok(await js(hasButton('恢复普通分流')));
   assert.equal(await js(hasButton('连接 VPN')), true);
   // WireGuard uses its own endpoint state and must not change corporate sessions.
   {

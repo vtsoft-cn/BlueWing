@@ -7,6 +7,7 @@ import { connectionAge, reviewBookmark, reviewConnection } from '../../utils/net
 import { confirmDialog } from '../components/ConfirmDialog';
 import { toast } from '../components/Toast';
 import { Segment } from '../components/Segment';
+import { NativeSelect } from '../components/Select';
 import './network-care.css';
 
 const empty: NetworkSnapshot = { proxy: { condition: 'inactive' }, events: [], revision: -1 };
@@ -131,9 +132,9 @@ export function NetworkHistory({state, logs, control, value, change}: {
           {([['all','全部事件'],['issues','异常与切线'],['tasks','长连接'],['marks','我的标记']] as const).map(([id,title]) =>
             <button key={id} aria-pressed={filter === id} onClick={() => { change({app, filter:id}); more(40); }}>{title}</button>)}
         </Segment>
-        {showApp && <select aria-label="筛选应用" value={selected} onChange={e => { change({filter, app:e.target.value}); more(40); }}>
+        {showApp && <NativeSelect aria-label="筛选应用" value={selected} onChange={e => { change({filter, app:e.target.value}); more(40); }}>
           <option value="">所有应用</option>{apps.map(name => <option key={name}>{name}</option>)}
-        </select>}
+        </NativeSelect>}
       </div>
       {!control && <p className="bw-history-help">本地控制接口已关闭，暂时无法观察应用连接。</p>}
       {context ? <div className="bw-history-context">

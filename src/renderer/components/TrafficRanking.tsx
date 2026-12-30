@@ -2,7 +2,7 @@ import { formatBytes, formatSpeed } from '../overview/format';
 export { formatBytes, formatSpeed } from '../overview/format';
 import { useListMotion } from '../hooks/motion';
 import { Segment } from './Segment';
-import { AppMark, useAppDirectory } from './AppIdentity';
+import { AppMark, useTrafficApps } from './AppIdentity';
 import React, { useEffect, useRef, useState } from 'react';
 import { Activity, ArrowDown, ArrowUp, ChevronRight, ListOrdered } from 'lucide-react';
 import type { ApplicationTraffic, TrafficStats } from '../../types';
@@ -32,7 +32,7 @@ export function TrafficCards({ traffic, connected }: Props) {
       const label = '实时' + metrics[key];
       return <button key={key} type="button" aria-haspopup="dialog" aria-label={label + '，查看应用流量排行'}
         onClick={event => { opener.current = event.currentTarget; setDirection(key); }}
-        className="group p-4 rounded-xl text-left bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800/80 shadow-sm hover:border-blue-500/60 dark:hover:border-blue-400/60 focus-visible:outline-blue-500 transition-colors">
+        className="bw-card group p-4 text-left">
         <span className="flex items-center justify-between text-xs font-medium text-slate-500 dark:text-slate-400 mb-2">
           {label}
           {down ? <ArrowDown className="w-4 h-4 text-emerald-500" /> : <ArrowUp className="w-4 h-4 text-blue-500" />}
@@ -64,10 +64,10 @@ export function RankingDialog({ traffic, connected, initial }: Props & { initial
   const [period, setPeriod] = useState<Period>('live');
   const list = useRef<HTMLDivElement>(null);
   useEffect(() => { list.current?.scrollTo(0, 0); }, [period, metric]);
-  const rows = (traffic.applications ?? []).map(app => periodTraffic(app, period))
+  const {applications, appInfo} = useTrafficApps(traffic.applications);
+  const rows = applications.map(app => periodTraffic(app, period))
     .filter(row => row.total > 0)
     .sort((a, b) => b[metric] - a[metric] || b.total - a.total || a.name.localeCompare(b.name));
-  const appInfo = useAppDirectory((traffic.applications || []).map(row => row.name));
   const ranking=useListMotion<HTMLTableSectionElement>(JSON.stringify(rows.map(a=>a.name)), 'viewport', list);
   const sum = rows.reduce((total, row) => total + row[metric], 0);
   const format = period === 'live' ? formatSpeed : formatBytes;
@@ -108,7 +108,7 @@ export function RankingDialog({ traffic, connected, initial }: Props & { initial
       <table className="bw-rank-table relative w-full table-fixed text-xs tabular-nums">
         <thead className="sticky top-0 z-10 bg-slate-50 dark:bg-slate-950 text-slate-500 dark:text-slate-400">
           <tr>
-            <th className="w-[40%] pl-5 text-left font-medium">应用进程</th>
+            <th className="w-[40%] pl-5 text-left font-medium">应用</th>
             {(Object.keys(metrics) as Metric[]).map(key => <th key={key} scope="col"
               aria-sort={metric === key ? 'descending' : 'none'} className="text-right">
               <button type="button" onClick={() => setMetric(key)} title={`按${metrics[key]}从高到低排序`}
@@ -148,7 +148,7 @@ export function RankingDialog({ traffic, connected, initial }: Props & { initial
       </div>}
     </div>
     <p className="px-5 py-3 text-[11px] text-slate-500 dark:text-slate-400">
-      仅统计经过 BlueWing 的流量，同名进程合并显示。点击列名可按该列从高到低排序。
+      仅统计经过 BlueWing 的流量。同一应用的多个进程合并显示，可在「流量路径」查看明细。
     </p>
   </section>;
 }

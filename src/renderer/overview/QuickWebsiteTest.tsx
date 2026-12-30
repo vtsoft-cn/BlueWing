@@ -1,8 +1,10 @@
 import { useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowRight, CircleAlert, Globe2, LoaderCircle, Square, Timer, X } from 'lucide-react';
+import { ArrowRight, CircleAlert, Globe2, Timer, X } from 'lucide-react';
+import { finished, websiteModes, type WebsiteRun } from '../../types/website';
 import { targets } from '../../utils/website';
-import { finding } from '../../utils/websiteResult';
+import { finding, modeNames, nextWebsiteRetry, problem, stages } from '../../utils/websiteResult';
+import { ProbeButton } from '../components/ProbeButton';
 import { Sheet } from '../components/Sheet';
 import { WebsitePaths } from './WebsitePaths';
 import type { useWebsiteTest } from './useWebsiteTest';
@@ -14,6 +16,18 @@ type Props = {
   more: () => void;
 };
 
+function RequestPaths({ run }: { run: WebsiteRun }) {
+  return <svg className="wt-request-paths" aria-hidden="true" viewBox="0 0 24 20" width="18" height="16"
+    fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+    {websiteModes.map(mode => {
+      const sample = run[mode];
+      const state = sample.failure ? 'failed' : finished(sample) ? 'done' : sample.stage === 'idle' ? 'idle' : 'request';
+      return <path key={mode} data-state={state} d={mode === 'rule' ? 'M4 9Q12 -5 20 9' : 'M4 11Q12 25 20 11'}/>;
+    })}
+    <circle cx="3" cy="10" r="1.7"/><circle cx="21" cy="10" r="1.7"/>
+  </svg>;
+}
+
 // Both views observe the same job. Opening or dismissing this sheet never
 // starts a request, interrupts a test or changes the user's active route.
 export function QuickWebsiteTest({ test, node, server, more }: Props) {
@@ -23,11 +37,17 @@ export function QuickWebsiteTest({ test, node, server, more }: Props) {
   if (!test.available || (!node && !locked && !run && !open)) return null;
   const result = run && finding(run);
   const host = run && new URL(run.url).hostname;
-  const Icon = locked ? LoaderCircle : Globe2;
+  const retry = busy && !pending && run ? nextWebsiteRetry(run) : undefined;
+  const activity = pending ? (busy ? '正在停止' : '正在准备')
+    : retry !== undefined ? `复测 ${Math.floor(retry / 60)}:${String(retry % 60).padStart(2, '0')}` : '实测中';
+  const hint = locked && run ? websiteModes.map(mode =>
+    `${modeNames[mode]} · ${problem(run[mode]) || stages[run[mode].stage]}`).join('，') : '对比规则分流和全局代理';
   return <>
     <button type="button" className="bw-link wt-shortcut" aria-haspopup="dialog" onClick={() => setOpen(true)}
-      title="对比规则分流和全局代理"><Icon size={14} className={locked ? 'wt-spin' : ''}/>
-      {locked ? '实测中' : '网站实测'}
+      aria-label={locked ? '网站实测，' + (retry !== undefined ? retry + ' 秒后复测' : activity) : undefined}
+      title={hint}>
+      {retry !== undefined ? <Timer size={14}/> : busy && !pending && run ? <RequestPaths run={run}/> : <Globe2 size={14}/>}
+      {locked ? activity : '网站实测'}
     </button>
     {open && createPortal(<Sheet className="wt-quick" close={() => setOpen(false)}>{dismiss =>
       <div className="bw-webtest">
@@ -55,8 +75,8 @@ export function QuickWebsiteTest({ test, node, server, more }: Props) {
           {result?.title || (locked ? '正在准备实测…' : 'Codex 测试 chatgpt.com，不会访问登录后的会话。')}
         </div>
         <div className="wt-heading wt-footer">
-          {busy ? <button className="bw-button" disabled={pending} type="button" onClick={() => void stop()}>
-            <Square size={14}/>停止实测</button>
+          {busy ? <ProbeButton active disabled={pending} aria-busy={pending} onClick={() => void stop()}>
+            {pending ? '正在停止' : '停止实测'}</ProbeButton>
             : run && node && <button className="bw-button" disabled={pending} type="button"
                 title="首次响应后等待 60 秒，再用同一条连接复测"
                 onClick={() => void start({ url: run.url, seconds: 60 })}><Timer size={15}/>长连接测试 · 1 分钟</button>}

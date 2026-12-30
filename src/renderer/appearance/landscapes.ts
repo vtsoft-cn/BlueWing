@@ -1,3 +1,5 @@
+import type { WingCue } from './wingCue';
+
 // All artwork uses the same 402×300 design coordinates, including cropped cards.
 type Brush = CanvasRenderingContext2D;
 const tau = 2 * Math.PI;
@@ -34,7 +36,7 @@ function stars(c: Brush, time: number) {
   c.restore();
 }
 
-function city(c: Brush, time: number,power:number) {
+function city(c: Brush, time: number,power:number,cue?:WingCue) {
   const t = (time * .17) % 1;
   c.save();
   c.fillStyle='rgba(12,10,49,'+String(.54*(1-power))+')'; c.fillRect(0,0,402,300);
@@ -45,6 +47,11 @@ function city(c: Brush, time: number,power:number) {
     const y = (i*69.38)%40 + 181;
     // The street lights turn on one block at a time from left to right.
     c.globalAlpha = Math.min(1,Math.max(0,power*6-5*x/402)) * (.56 + .41*wave(time*.86 + i*439));
+    if (cue) {
+      const block=Math.max(0,1-Math.abs(x-402*cue.sweep)/68);
+      c.globalAlpha=Math.min(1,c.globalAlpha+.86*block*(cue.reply+cue.follow));
+      if (block>0) glow(c,x+1,y+1,6,5,'#ffbd7f',.56*block*(cue.reply+cue.follow));
+    }
     c.fillRect(x,y,1.7,2.4);
   }
   c.restore();
@@ -65,8 +72,8 @@ function city(c: Brush, time: number,power:number) {
   c.restore();
 }
 
-export function paintCity(c: Brush, t: number,power=1) {
+export function paintCity(c: Brush, t: number,power=1,cue?:WingCue) {
   c.clearRect(0,0,402,300);
   stars(c,t);
-  city(c,t,power);
+  city(c,t,power,cue);
 }

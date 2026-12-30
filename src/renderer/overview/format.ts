@@ -6,3 +6,16 @@ export function formatBytes(bytes: number) {
 }
 
 export const formatSpeed = (value: number) => formatBytes(value) + '/s';
+
+// The title bar and the gateway card are two views of the same connection.
+export function connectionLabel(state: string) {
+  switch (state) {
+    case 'starting': return '正在连接';
+    case 'running': return '已连接';
+    case 'stopping': return '正在断开';
+    case 'stopped': return '已断开';
+    case 'error': return '连接失败';
+    case 'crashed': return '连接中断';
+    default: return '未连接';
+  }
+}

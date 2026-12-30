@@ -39,8 +39,7 @@ export const Textarea: React.FC<
 type ButtonVariant = 'primary' | 'ghost' | 'danger';
 
 const btnVariantCls: Record<ButtonVariant, string> = {
-  primary:
-    'bg-blue-600 hover:bg-blue-700 dark:bg-blue-500 dark:hover:bg-blue-400 text-white shadow-sm shadow-blue-500/25',
+  primary: 'bw-primary',
   ghost:
     'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800',
   danger: 'bg-red-600 hover:bg-red-700 text-white',

@@ -8,6 +8,7 @@ export function applyAppearance(appearance: Appearance, isDark: boolean) {
   root.dataset.effect = appearance.details?.effect || root.dataset.scene;
   root.dataset.icons = appearance.details?.iconStyle || presetIcons(root.dataset.scene);
   root.toggleAttribute('data-reduce-motion', appearance.reducedMotion);
+  root.toggleAttribute('data-wing-response', appearance.flight && appearance.ambient && !appearance.reducedMotion);
   root.toggleAttribute('data-clean',appearance.details?.decoration===false);
   root.toggleAttribute('data-shaped',appearance.details?.radius!==undefined);
   // Remove overrides unique to the previous surface mode.

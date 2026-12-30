@@ -1,4 +1,5 @@
 import { Segment } from '../components/Segment';
+import { NativeSelect } from '../components/Select';
 import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, Check, ChevronDown, Circle, Copy, Download, FolderOpen, Pause, Play, Search, Square, Trash2, X } from 'lucide-react';
 import { LOG_WINDOW, type RecordingState } from '../../types';
@@ -30,7 +31,7 @@ function Recorder({state}: {state: RecordingState}) {
 
 // The rest of the app receives traffic counters every second. They do not
 // change the log viewer and should never trigger a second pass over its rows.
-export const Logs = React.memo(function Logs({initialFocus,recording,back}: {initialFocus?: LogFocus; recording: RecordingState; back: () => void}) {
+export const Logs = React.memo(function Logs({initialFocus,initialAttempt,recording,back}: {initialFocus?: LogFocus; initialAttempt?: string; recording: RecordingState; back: () => void}) {
   const [original, setOriginal] = useState(true);
   const [at, setAt] = useState(initialFocus?.at);
   const [inspect, setInspect] = useState(false);
@@ -40,8 +41,8 @@ export const Logs = React.memo(function Logs({initialFocus,recording,back}: {ini
   const [missing, setMissing] = useState(false);
   const [level, setLevel] = useState('all');
   const [key, setKey] = useState('');
-  const [attempt, setAttempt] = useState('');
-  const [mode, setMode] = useState<'all'|'operations'|'issues'>('all');
+  const [attempt, setAttempt] = useState(initialAttempt || '');
+  const [mode, setMode] = useState<'all'|'operations'|'issues'>(initialAttempt ? 'operations' : 'all');
   const [paused, pause] = useState(false);
   const [copied, setCopied] = useState(false);
   const scroll = useRef<LogScroll>(null);
@@ -151,6 +152,7 @@ export const Logs = React.memo(function Logs({initialFocus,recording,back}: {ini
         <p>{original ? '本次启动的原始记录，包含实际地址、进程路径和错误原文。' : '自动保存的历史记录，常见凭据已隐藏。'}</p></div>
       <div className="bw-head-actions">
         {inspect && <HttpInspector onClose={()=>setInspect(false)}/>}
+        {initialAttempt && <button className="bw-link" onClick={back}><ArrowLeft size={14}/>返回订阅</button>}
         {at !== undefined ? <button className="bw-link" onClick={back}><ArrowLeft size={14}/>返回故障回看</button> :
           <button className="bw-button" onClick={()=>setInspect(true)}>HTTP 收发</button>}
         <button className="bw-button" disabled={!rows.length || term !== key.trim().toLowerCase()} onClick={save}
@@ -181,10 +183,10 @@ export const Logs = React.memo(function Logs({initialFocus,recording,back}: {ini
         </Segment>
         <label className="bw-search"><Search size={15}/><input type="search" maxLength={512} aria-label="搜索日志" placeholder="搜索应用、地址、时间或错误码"
           value={key} onChange={e => setKey(e.target.value)} /></label>
-        {mode !== 'issues' && <select aria-label="日志级别" value={level} onChange={e=>setLevel(e.target.value)}>
+        {mode !== 'issues' && <NativeSelect aria-label="日志级别" value={level} onChange={e=>setLevel(e.target.value)}>
           <option value="all">所有级别</option>
           {Object.entries(levels).map(([v, name]) => <option key={v} value={v}>{name}</option>)}
-        </select>}
+        </NativeSelect>}
         <button title={paused ? '继续刷新' : '暂停刷新'} aria-label={paused ? '继续刷新' : '暂停刷新'}
           onClick={() => { if (paused) toLatest(); pause(!paused); }}>{paused ? <Play size={16}/> : <Pause size={16}/>}</button>
         <button aria-label="复制当前列表" title="复制当前列表" onClick={copy} disabled={!rows.length}>{copied ? <Check size={16}/> : <Copy size={16}/>}</button>
@@ -194,7 +196,9 @@ export const Logs = React.memo(function Logs({initialFocus,recording,back}: {ini
         <span>+ 表示距上一步的耗时，右侧为累计耗时。</span>
       </div>}
       <LogLines ref={scroll} rows={rows} onAttempt={showAttempt} focus={focusId}
-        empty={at !== undefined && !query ? '未找到这段时间的原文，较早的记录可能已被移出。可以在下次复现前录制原始日志。' : undefined}
+        empty={attempt && attempt === initialAttempt && !term && level === 'all'
+          ? '本次更新的日志已清空或超出保留范围，可返回订阅重试。'
+          : at !== undefined && !query ? '未找到这段时间的原文，较早的记录可能已被移出。可以在下次复现前录制原始日志。' : undefined}
         key={JSON.stringify([mode, attempt, level, term, original, at])}/>
       <div className="bw-log-status">
         <span>{missing ? '读取失败，正在重试' : paused ? '已暂停刷新' : '实时更新'} · {rows.length === LOG_WINDOW ? (at === undefined ? '显示最近 ' : '显示附近 ') : '显示 '}{rows.length} 条{recording.status === 'recording' && ' · 正在录制'}</span>

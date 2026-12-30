@@ -1,5 +1,6 @@
 import React, { useEffect, useId, useState } from 'react';
 import { Portal } from './Portal';
+import { useFinishExit } from '../hooks/useModalExit';
 import { modalOverlayClass, modalPopClass, useBackdrop } from './ModalShell';
 
 export interface ConfirmOptions {
@@ -36,6 +37,9 @@ export const ConfirmDialogHost: React.FC = () => {
   const titleId = useId();
   const messageId = useId();
   const backdrop = useBackdrop(() => close(false));
+  const exitRef = useFinishExit(!!pending && exiting, () => {
+    setPending(current => current === pending ? null : current);
+  });
 
   useEffect(() => {
     askFn = (options) =>
@@ -69,15 +73,13 @@ export const ConfirmDialogHost: React.FC = () => {
     active.current = null;
     setExiting(true);
     resolve(v);
-    // 收场动画期内若又开了新弹窗,不得把新 pending 清掉(只清自己这次的状态)
-    const mine = pending;
-    setTimeout(() => setPending((curr) => (curr === mine ? null : curr)), 200);
   }
 
   // Match ModalShell's portal root. The app's own stacking context can
   // otherwise place the confirmation underneath an open node editor.
   return (
     <Portal><div
+      ref={exitRef}
       {...backdrop}
       className={`no-drag fixed inset-0 z-[250] bg-black/60 flex items-center justify-center p-4 ${modalOverlayClass(exiting)}`}
     >

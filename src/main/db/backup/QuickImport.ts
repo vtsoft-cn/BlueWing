@@ -3,6 +3,7 @@ import type { AppRule, ProxyNode, RouteRule, Subscription } from '../../../types
 import type { VpnProfile } from '../../../types/corporateVpn';
 import type { RawParsedBackupData } from './BackupPreview';
 import { canPairUdp } from '../../../utils/routingPools';
+import { quickSubscriptionUrl } from '../../../utils/subscriptionLink';
 import { nodeKey, subscriptionUrl, validNode, visible } from '../../net/Profiles';
 import { UniversalSubscriptionParser } from '../../net/UniversalSubscriptionParser';
 
@@ -33,8 +34,8 @@ export function parseQuickInput(content: string, decode: (content: string) => Ra
     const subscriptions: Subscription[] = [];
     const links: string[] = [];
     for (const row of rows) {
-      const url = subscriptionUrl(row);
-      if (!url || (url.port && url.pathname === '/' && !url.search)) { links.push(row); continue; }
+      const url = quickSubscriptionUrl(row);
+      if (!url) { links.push(row); continue; }
       subscriptions.push({ id: randomUUID(), name: url.hostname, url: url.href, nodeCount: 0,
         lastUpdate: 0, autoUpdate: false, updateIntervalHours: 24, status: 'idle' });
     }

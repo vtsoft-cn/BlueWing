@@ -37,10 +37,17 @@
   display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; min-height: 70px;
   padding: 13px 0; text-align: left; border-bottom: 1px solid var(--bw-line); font-size: 14px;
 }
-.bw-option:last-of-type { border-bottom: none; }
+.bw-option:last-child { border-bottom: none; }
 .bw-option strong { font-weight: 600; }
 .bw-option small { margin-top: 3px; }
 .bw-option:disabled { opacity: .72; }
+.bw-flight-option { position: relative; }
+.bw-flight-option > span { margin-right: auto; }
+.bw-flight-option .bw-flight-preview { position: relative; z-index: 1; flex: none; gap: 4px; padding: 5px; font-size: 12px; }
+.bw-flight-toggle { display: flex; align-items: center; min-height: 32px; }
+/* Keep the normal full-row switch hit area, except for the preview action. */
+.bw-flight-toggle::before { content: ''; position: absolute; inset: 0; }
+.bw-flight-option:has(.bw-flight-toggle:disabled) { opacity: .72; }
 .bw-colors { display: flex; }
 .bw-colors :is(button,label) { width: clamp(32px, 3.35vw, 44px); height: 42px; position: relative; display: grid; place-items: center; }
 .bw-colors button span, .bw-spectrum::before { display: grid; place-items: center; color: var(--bw-on); width: 28px; height: 28px; border-radius: 50%; }
@@ -58,11 +65,15 @@
   .bw-intensity input[type=range]::-webkit-slider-thumb {
     appearance:none;width:14px;height:14px;margin-top:-5px;border-radius:50%;
     background:var(--track);border:2px solid var(--bw-card);
-    box-shadow:0 0 0 1px color-mix(in srgb,var(--track) 70%,transparent),0 1px 3px #06102226;
-    transition:scale .16s ease;
+    box-shadow:0 0 0 1px color-mix(in srgb,var(--track) 70%,transparent),var(--knob-rim),var(--contact-shadow);
+    transition:scale .235s var(--lens-return);
   }
-  .bw-intensity input[type=range]:enabled:is(:hover,:focus-visible)::-webkit-slider-thumb {scale:1.13}
-  .bw-intensity input[type=range]:enabled:active::-webkit-slider-thumb {scale:1.22}
+  @media(prefers-reduced-motion:no-preference) {
+    html:not([data-reduce-motion],[data-clean]) .bw-intensity input[type=range]:enabled:is(:hover,:focus-visible)::-webkit-slider-thumb {scale:1.06}
+    html:not([data-reduce-motion],[data-clean]) .bw-intensity input[type=range]:enabled:active::-webkit-slider-thumb {
+      scale:var(--knob-lift);transition:scale .17s var(--lens-pickup);
+    }
+  }
   .bw-intensity input[type=range]:disabled {--track:var(--bw-muted)}
 }
 .bw-intensity output { width: 44px; text-align: right; color: var(--bw-muted); font-variant-numeric: tabular-nums; }

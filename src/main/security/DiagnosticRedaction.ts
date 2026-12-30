@@ -28,15 +28,29 @@ function safeLocation(raw: string) {
   } catch { return '[已省略链接]'; }
 }
 
+// Provider failures belong to the local connection record. Keep their paths,
+// line breaks, correlation IDs and response text, including non-secret queries.
+export function redactVpnFailure(text: string): string {
+  return removeCredentials(text
+    .replace(/-----BEGIN [\w ]*KEY-----[\s\S]*/i, mask)
+    .replace(/(https?:\/\/)[^\s\/"'<>@]+@/gi, '$1' + mask + '@')
+    .replace(/(<(password|passwd|passphrase|otp|twfid|cookie|authorization|captcha|(?:\w+_)?token|csrf_rand_code)\b[^>]*>)[\s\S]*?(<\/\2\s*>)/gi, '$1' + mask + '$3'));
+}
+
+function removeCredentials(text: string): string {
+  return text
+    .replace(/((?:authorization|proxy-authorization|(?:set-)?cookie)["']?\s*[:=]\s*)[^\r\n]*/gi, '$1' + mask)
+    .replace(/((?:bearer|basic)\s+)[a-z\d._~+/=-]+/gi,'$1' + mask)
+    .replace(/((?:\b(?:password|passwd|passphrase|pwd|secret|authorization|cookie|sid|otp|totp|pin|twfid|captcha|code_verifier|csrf_rand_code|(?:[a-z]+[_-]?)?token|(?:api|private|access)[_-]?key|username|verification[_-]?code)\b|密码|验证码|口令)["']?\s*[:=：]\s*)("(?:\\.|[^"\\\r\n])*"|'[^\r\n']*'|[^\s,;&}]+)/gi, '$1' + mask);
+}
+
 export function redactLogMessage(text: string): string {
-  return text.slice(0, 16384)
+  return removeCredentials(text.slice(0, 16384)
     .replace(/\x1b\[[0-9;]*[a-zA-Z]/g, '')
     .replace(/-----BEGIN [\w ]*KEY-----[\s\S]*/i, mask)
     .replace(/(?:<\?xml\b|<(?:auth|TwfID|html|CSRF_RAND_CODE|password|token)\b)[\s\S]*/i, responseEvidence)
     .replace(/\b(?:ss|ssr|vless|vmess|trojan|tuic|hysteria2?|hy2|socks5?|wireguard|naive|http|https|wss?):\/\/[^\s"'<>\u3000]+/gi, safeLocation)
-    .replace(/((?:authorization|proxy-authorization|(?:set-)?cookie|(?:request|response)[_-]?(?:body|headers?))["']?\s*[:=]\s*)[^\r\n]*/gi, '$1' + mask)
-    .replace(/((?:bearer|basic)\s+)[a-z\d._~+/=-]+/gi,'$1' + mask)
-    .replace(/((?:\b(?:password|passwd|passphrase|pwd|secret|authorization|cookie|sid|otp|totp|pin|twfid|captcha|code_verifier|csrf_rand_code|(?:[a-z]+[_-]?)?token|(?:api|private|access)[_-]?key|username|verification[_-]?code)\b|密码|验证码|口令)["']?\s*[:=：]\s*)("(?:\\.|[^"\\\r\n])*"|'[^\r\n']*'|[^\s,;&}]+)/gi, '$1' + mask)
+    .replace(/((?:request|response)[_-]?(?:body|headers?)["']?\s*[:=]\s*)[^\r\n]*/gi, '$1' + mask))
     .replace(/\b[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\b/gi, '[ID]')
     .replace(/([a-z]:[\\/]Users[\\/])[^\\/\s]+/gi,'$1[用户]')
     .replace(/[\r\n\t]+/g,' ').trim();

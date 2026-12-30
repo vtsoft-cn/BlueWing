@@ -1,19 +1,39 @@
 .bw-report { display:grid; gap:14px; padding:20px; min-width:0; color:var(--bw-ink); font-size:13px; container-type:inline-size; }
-.bw-report :is(header,footer,h3,h4,form,label,.bw-report-presets) { display:flex; align-items:center; gap:8px; min-width:0; }
+.bw-report :is(header,footer,h3,h4,form,.bw-report-address,.bw-report-presets) { display:flex; align-items:center; gap:8px; min-width:0; }
 .bw-report :is(header,footer,.bw-report-presets) { flex-wrap:wrap; }
 .bw-report :is(header,footer) { justify-content:space-between; }
 .bw-report :is(h3,h4) { font-size:16px; font-weight:660; margin:0; }
 .bw-report h4 { font-size:13px; }
 .bw-report :is(h3,h4) svg { color:var(--bw-accent); }
 .bw-report :is(p,small,footer,.bw-report-presets span,time) { font-size:12px; line-height:1.6; color:var(--bw-muted); margin:0; font-weight:400; }
-.bw-report :is(select,label) { height:40px; padding:0 12px; border:1px solid var(--bw-line); border-radius:var(--bw-control); background:var(--bw-base); color:var(--bw-ink); }
-.bw-report label { flex:1; }
-.bw-report label svg { flex:none; color:var(--bw-muted); }
-.bw-report :is(select,label):focus-within { border-color:var(--bw-accent); }
-.bw-report select { width:26%; text-overflow:ellipsis; }
-.bw-report label input { flex:1; background:none; min-width:0; color:inherit; outline:none; font-size:14px; border:0; padding:0; }
-.bw-report-presets button { background:var(--bw-tint); color:var(--bw-accent); border-radius:var(--bw-control); padding:6px 11px; font-size:12px; }
+.bw-report form > * { min-height:40px; }
+.bw-report :is(select,.bw-report-address) { padding:0 12px; border:1px solid var(--bw-line); border-radius:var(--bw-control); background:var(--bw-base); color:var(--bw-ink); }
+.bw-report .bw-report-address { flex:1; }
+.bw-report-address > svg { flex:none; color:var(--bw-muted); }
+.bw-report :is(select,.bw-report-address):focus-within { border-color:var(--bw-accent); }
+.bw-report select { width:26%; }
+.bw-report-address input { flex:1; background:none; min-width:0; color:inherit; outline:none; font-size:14px; border:0; padding:0; }
+.bw-pin-target {
+  display:grid; place-items:center; flex:none; width:30px; height:30px; color:var(--bw-muted);
+  border-radius:var(--bw-control); margin-right:-7px;
+}
+.bw-pin-target:enabled:hover { background:var(--bw-tint); color:var(--bw-accent); }
+.bw-pin-target:disabled { opacity:.54; }
+.bw-pin-target svg { transform-origin:50% 12%; fill:transparent; }
+.bw-pin-target[aria-pressed=true] { color:var(--bw-accent); }
+.bw-pin-target[aria-pressed=true] svg { fill:currentColor; }
+.bw-report-presets button {
+  display:inline-flex; align-items:center; gap:5px; max-width:min(220px,100%); background:var(--bw-tint);
+  color:var(--bw-accent); border-radius:var(--bw-control); padding:5px 10px; font-size:12px;
+}
+.bw-report-presets button svg { flex:none; }
+.bw-report .bw-report-presets button span { color:inherit; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .bw-report-presets button:hover { box-shadow:inset 0 0 0 1px var(--bw-accent); }
+.bw-report-presets button[aria-pressed=true] { background:var(--bw-accent); color:var(--bw-on); }
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-reduce-motion]) .bw-report-presets button { transition:background-color .15s,color .15s,box-shadow .15s; }
+  :root:not([data-reduce-motion]) .bw-pin-target svg { transition:fill .16s; }
+}
 .bw-report-columns { display:grid; grid-template-columns:1fr 1fr 1.05fr; border:1px solid var(--bw-line); border-radius:var(--bw-control); overflow-wrap:anywhere; }
 .bw-report article { min-width:0; padding:15px; display:flex; flex-direction:column; gap:7px; align-items:flex-start; }
 .bw-report article+article { border-left:1px solid var(--bw-line); }
@@ -26,7 +46,7 @@
   .bw-report form select { width:100%; }
   .bw-report-columns { grid-template-columns:1fr; }
   .bw-report article+article { border:0; border-top:1px solid var(--bw-line); }
-  .bw-report :is(button,select) { min-height:38px; }
+  .bw-report button:not(form button) { min-height:38px; }
   .bw-report-presets { gap:5px; }
   .bw-report-presets button { padding:6px 9px; }
 }

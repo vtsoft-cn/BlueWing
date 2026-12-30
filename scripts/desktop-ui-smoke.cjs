@@ -107,7 +107,20 @@ if (!process.versions.electron) {
   });
   ipcMain.handle('subs:upsert',(_,draft)=>{ calls.push(draft.url); return { id:'s3',refresh:false }; });
   ipcMain.handle('backup:quickImport',(_,text)=>{ calls.push(text); return {state:'done',message:'已导入 1 个节点',notes:[],subscriptions:[]}; });
+  let interruptIcon = true;
   ipcMain.handle('routing:identifyApps',async(_,names)=>{
+    if (names.some(p=>p.startsWith('bw-fixture-'))) {
+      return names.map(process=>{
+        if(!/^bw-fixture-(editor|worker)\.exe$/.test(process)) return {process,label:appName(process),paths:[]};
+        const item={process,label:'演示编辑器',applicationId:'example.editor',paths:['C:\\Apps\\Editor\\'+process]};
+        // Only a child owns an icon, and the first native read timed out.
+        if(process==='bw-fixture-worker.exe'){
+          if (interruptIcon) { item.iconPending=true;interruptIcon=false; }
+          else item.icon='data:image/png;base64,'+fs.readFileSync(path.join(root,'src/images/png/on.png'),'base64');
+        }
+        return item;
+      });
+    }
     // Optional read-only local icon check. Real paths never appear in saved fixtures.
     if (process.env.BLUEWING_CHECK_ICONS === '1') {
       const matches=await ProcessScanner.describe(names,async file=>(await app.getFileIcon(file,{size:'normal'})).toDataURL());
@@ -121,7 +134,16 @@ if (!process.versions.electron) {
         contextIsolation:true,offscreen:true,backgroundThrottling:false}});
     const page=win.webContents;
     const errors=[];
-    page.session.webRequest.onBeforeRequest((d,cb)=>cb({cancel:! /^(file:|data:|blob:)/.test(d.url)}));
+    page.on('render-process-gone',(_event,details)=>{console.error('Desktop renderer stopped',details);app.exit(1);});
+    const coldPages = new Set();
+    page.session.webRequest.onBeforeRequest((d,cb)=>{
+      const chunk=process.argv.includes('--node-workflows') && d.url.startsWith('file:') &&
+        /\/(Nodes|Subscriptions|Diagnostics)-[^/]+\.js$/.exec(d.url);
+      if (chunk) {
+        coldPages.add(chunk[1]);
+        setTimeout(()=>cb({cancel:false}),320);
+      } else cb({cancel:! /^(file:|data:|blob:)/.test(d.url)});
+    });
     page.on('console-message', event=>{if(event.level==='error'||event.level===3){console.error(event.message);errors.push(event.message);}});
     const js=code=>page.executeJavaScript(code).catch(e=>{throw new Error(code.slice(0,100)+' '+e.message);});
     async function ready(code) {
@@ -147,6 +169,29 @@ if (!process.versions.electron) {
       fs.writeFileSync(path.join(work,name+'.png'),image.toPNG());
     }
     const geometry=()=>js('(()=>{const nav=document.querySelector(".bw-nav-marker").getBoundingClientRect(), target=document.querySelector("nav [aria-current=page]").getBoundingClientRect(), main=document.querySelector("main");return {y:nav.y,ty:target.y,w:nav.width,tw:target.width,top:main.getBoundingClientRect().top,over:main.scrollWidth-main.clientWidth,scroll:main.scrollHeight-main.clientHeight,tab:main.dataset.page}})()');
+    async function checkFields(tabName) {
+      const issues = await js(`(() => {
+        const bad = [];
+        for (const field of document.querySelectorAll('select, .bw-select')) {
+          if (!field.checkVisibility()) continue;
+          const label = field.querySelector('selectedcontent, :scope > span')?.getBoundingClientRect();
+          const arrow = field.querySelector('svg:last-child')?.getBoundingClientRect();
+          const box = field.getBoundingClientRect();
+          const offset = r => Math.abs((r.top + r.bottom - box.top - box.bottom) / 2);
+          if (!label || !arrow || offset(label) > 1 || offset(arrow) > 1 ||
+              label.right > arrow.left + .5 || arrow.right > box.right || label.left < box.left ||
+              field.scrollWidth > field.clientWidth + 1 || field.scrollHeight > field.clientHeight + 1) {
+            bad.push(field.ariaLabel || field.className);
+          }
+        }
+        for (const selector of ['.bw-report form > *', '.bw-node-tools > button']) {
+          const heights = [...document.querySelectorAll(selector)].filter(el => el.checkVisibility()).map(el => el.offsetHeight);
+          if (heights.length && Math.max(...heights) - Math.min(...heights) > 1) bad.push([selector, heights]);
+        }
+        return bad;
+      })()`);
+      assert.deepEqual(issues, [], 'Misaligned form controls on ' + tabName + ': ' + JSON.stringify(issues));
+    }
     async function tab(label) {
       const sub = {'故障回看':'history','连接诊断':'diagnostics','网站实测':'website','流量路径':'paths','测速':'speedtest','备份':'backup','关于':'about','主题':'appearance','高级':'advanced','系统代理':'system-proxy','TUN':'tun'}[label];
       if (sub) {
@@ -155,13 +200,19 @@ if (!process.versions.electron) {
         }
         await click('[data-target='+sub+']');
       } else await press(label);
-      // A busy software compositor can finish late on a large window. Wait for
-      // the real transition to settle, then still check the final coordinates.
-      await js(`new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))`);
-      await js(`Promise.allSettled(document.querySelector('.bw-nav-marker').getAnimations()
-        .filter(a=>a.transitionProperty==='transform').map(a=>a.finished)).then(()=>true)`);
-      await wait(160);
-      const g=await geometry();
+      // A subpage can share a stationary marker with its parent while React
+      // is still committing the incoming view. Check that view before measuring.
+      const target = sub || await js('[...document.querySelectorAll("nav [data-nav]")].find(b=>b.textContent.trim()===' +
+        JSON.stringify(label) + ')?.dataset.nav');
+      if (target) await ready('document.querySelector("main")?.dataset.page==='+JSON.stringify(target));
+      // First paint and resize can replace a transition. Wait for the actual
+      // marker position, including a retarget, before checking page layout.
+      const deadline=Date.now()+2500;
+      let g;
+      do {
+        await wait(45);
+        g=await geometry();
+      } while ((Math.abs(g.y-g.ty)>=1 || Math.abs(g.w-g.tw)>=1) && Date.now()<deadline);
       assert.ok(Math.abs(g.y-g.ty)<1&&Math.abs(g.w-g.tw)<1,JSON.stringify(g));
       assert.equal(g.top,36,JSON.stringify(g));
       assert.ok(g.over<2,JSON.stringify(g));
@@ -172,6 +223,43 @@ if (!process.versions.electron) {
     // The offscreen renderer starts hidden. Simulate a visible window and
     // drive the very same Page Visibility handlers used when restoring it.
     await js('Object.defineProperty(document,"hidden",{value:false, configurable:true});document.dispatchEvent(new Event("visibilitychange"));void 0');
+    if (process.argv.includes('--handoff')) {
+      await require('./page-handoff-checks.cjs')({ipcMain,values,page,js,tab,ready,click});
+      assert.deepEqual(errors, []);
+      return app.exit(0);
+    }
+    if (process.argv.includes('--surfaces')) {
+      await require('./surface-ui.cjs')({js,tab,click,press,ready,fill});
+      assert.deepEqual(errors, []);
+      return app.exit(0);
+    }
+    if (process.argv.includes('--activities')) {
+      await require('./activity-ui.cjs')({ipcMain,page,win,js,ready,click,tab,press,capture});
+      assert.deepEqual(errors, []);
+      return app.exit(0);
+    }
+    if (process.argv.includes('--node-workflows')) {
+      assert.equal(coldPages.size,0,'These views should not load during dashboard startup');
+      await require('./node-workflows-checks.cjs')({ipcMain,values,page,win,js,tab,ready,click,press,fill,capture});
+      assert.deepEqual([...coldPages].sort(),['Diagnostics','Nodes','Subscriptions']);
+      assert.deepEqual(errors, []);
+      return app.exit(0);
+    }
+    if (process.argv.includes('--node-sources')) {
+      await require('./node-source-checks.cjs')({ipcMain,values,page,win,js,tab,ready,click,press,fill,capture,geometry,checkFields});
+      assert.deepEqual(errors, []);
+      return app.exit(0);
+    }
+    if (process.argv.includes('--action-feedback')) {
+      await require('./action-feedback-checks.cjs')({ipcMain,values,page,win,js,tab,ready,click,press,capture});
+      assert.deepEqual(errors, []);
+      return app.exit(0);
+    }
+    if (process.argv.includes('--wing-flight')) {
+      await require('./wing-flight-checks.cjs')({ipcMain,values,page,win,js,tab,ready,click});
+      assert.deepEqual(errors, []);
+      return app.exit(0);
+    }
     if (process.argv.includes('--public-tools')) {
       await require('./public-tools-ui.cjs')({ipcMain,values,page,win,capture,js,tab,ready,press,click,fill,geometry,policy});
       assert.deepEqual(errors, []);
@@ -385,13 +473,19 @@ if (!process.versions.electron) {
     await wait(270); await glide('统计时段');
     await click('[aria-labelledby=traffic-title] [aria-label=关闭]');await wait(250);
 
-    await require('./desktop-motion-checks.cjs')({page,js,ready,click,press,tab,geometry,apps,applyPreview});
+    // Offscreen windows do not normally move focus when clicked. Exercise
+    // real field blur and native pointer capture, including the first press.
+    page.debugger.attach('1.3');
+    try {
+      await page.debugger.sendCommand('Emulation.setFocusEmulationEnabled',{enabled:true});
+      await require('./desktop-motion-checks.cjs')({ipcMain,settings,page,js,ready,click,press,fill,tab,geometry,apps,applyPreview});
+    } finally { page.debugger.detach(); }
     page.send('core:traffic',lastTraffic);
     await tab('首页');
     await ready('document.body.innerText.includes("Google Chrome")');
 
     for(const label of ['节点','订阅','网站分流','应用分流','DNS','流量路径','测速','连接诊断','故障回看','日志','备份','设置','系统代理','TUN','高级','关于','VPN 接入','主题']) {
-      const g=await tab(label); await capture(g.tab);
+      const g=await tab(label); await capture(g.tab); await checkFields(label);
       if (g.tab === 'about') {
         await checkBrandFlight('.bw-about');
         assert.ok(automaticChecks>0,'Opening About checks for a newer release');
@@ -961,8 +1055,27 @@ if (!process.versions.electron) {
     await press('日志');
     assert.deepEqual(await js('[...document.querySelectorAll("svg[data-bw-motion]")].map(s=>s.closest("button").dataset.nav)'),
       ['logs'], 'Only the selected navigation icon should move on a page change');
-    await wait(120);await press('网站分流');await press('设置');await wait(800);
+    await wait(120);await press('网站分流');await press('设置');
+    // The settings gear alone runs for 730 * 1.12 ms from the first
+    // compositor frame. Observe the real animations even on busy builders.
+    const gear=await js(`(async()=>{
+      const icons=[...document.querySelectorAll('svg[data-bw-motion]')];
+      const effects=icons.flatMap(icon=>icon.getAnimations({subtree:true}));
+      const duration=Math.max(0,...effects.map(a=>a.effect.getComputedTiming().endTime));
+      const start=performance.now();
+      let timeout;
+      try {
+        await Promise.race([
+          Promise.allSettled(effects.map(a=>a.finished)),
+          new Promise((_,reject)=>{timeout=setTimeout(()=>reject(Error('Settings icon did not settle')),2000)})
+        ]);
+      } finally { clearTimeout(timeout); }
+      return {nav:icons.map(icon=>icon.closest('[data-nav]')?.dataset.nav),duration,elapsed:performance.now()-start};
+    })()`);
+    assert.deepEqual(gear.nav, ['settings'], 'The previous page icon must stop on retargeting');
+    assert.ok(gear.duration>0 && gear.duration<1100, 'Settings icon must have a short, finite transition');
     assert.equal(await js('document.querySelectorAll("[data-bw-motion]").length'),0);
+    console.log('PASS settings icon settled', Math.round(gear.duration), 'ms, observed tail', Math.round(gear.elapsed), 'ms');
     const report=await geometry();
     assert.equal(report.tab,'settings');
     assert.ok(Math.abs(report.y-report.ty)<1);
@@ -988,7 +1101,8 @@ if (!process.versions.electron) {
     await tab('订阅');await press('添加订阅');
     const sub='https://new.example.org/feed';
     await fill('.bw-sub-edit [type=url]',sub);
-    await press('保存并更新');assert.ok(calls.includes(sub));
+    await press('保存并获取节点');assert.ok(calls.includes(sub));
+    await ready('!document.querySelector(".bw-sub-edit")');
     await tab('首页');await click('button.bw-select-outlet');
     await click('.bw-outlet-list button:nth-child(3)');
     await ready('document.querySelector(".bw-select-outlet").innerText.includes("新加坡")');
@@ -997,7 +1111,7 @@ if (!process.versions.electron) {
     console.log('PASS precise menu landing, raw HTTP, quick import, subscriptions and switch undo');
     win.setContentSize(960,660); await wait(250);
     for (const label of ['首页','网站分流','测速','节点','VPN 接入','主题','设置','应用分流','日志','订阅','备份','DNS','连接诊断','流量路径']) {
-      const g=await tab(label);await capture(g.tab+'-compact');
+      const g=await tab(label);await capture(g.tab+'-compact');await checkFields(label+' (compact)');
     }
     assert.deepEqual(errors,[]);
     console.log('PASS desktop navigation and compact layouts');

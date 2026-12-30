@@ -16,9 +16,10 @@ if (!process.versions.electron) {
     stdin:{loader:'tsx', resolveDir:root, contents:`
       import React from 'react';
       import {createRoot} from 'react-dom/client';
+      import {NetworkProviders} from './src/renderer/NetworkProviders';
       import {Routing} from './src/renderer/pages/Routing';
       import {NodeEditorModal} from './src/renderer/pages/NodeEditorModal';
-      import {Dashboard} from './src/renderer/pages/Dashboard';
+      import {StandaloneDashboard as Dashboard} from './scripts/fixtures/StandaloneDashboard';
       import {Nodes} from './src/renderer/pages/Nodes';
       import {Sidebar} from './src/renderer/components/Sidebar';
       window.electronAPI={routing:{getRunningApps:async()=>['Editor.exe','Code.exe','msedge.exe','chrome.exe','Reader.exe','git.exe','Terminal.exe'].map(exePath=>({exePath}))}};
@@ -61,7 +62,7 @@ if (!process.versions.electron) {
           </main>
         </div>;
       }
-      createRoot(document.querySelector('#root')).render(<Fixture/>);
+      createRoot(document.querySelector('#root')).render(<NetworkProviders><Fixture/></NetworkProviders>);
     `},
     bundle:true, outfile:path.join(work,'fixture.js'), define:{'process.env.NODE_ENV':'"production"'},
   });

@@ -1,18 +1,8 @@
 @keyframes sheet-in { from { opacity: 0; scale: .97; translate: 0 9px; } }
-@keyframes shade-in { from { opacity: 0; } }
-@keyframes sheet-out { to { opacity: 0; scale: .97; translate: 0 9px; } }
-@keyframes shade-out { to { opacity: 0; } }
 .sheet {
   width: min(460px, 100% - 24px); color: var(--bw-ink); padding: 0; margin: auto;
   max-height: calc(100dvh - 28px - env(safe-area-inset-bottom) - env(safe-area-inset-top));
-  box-shadow: 0 18px 70px #050f2e42; overscroll-behavior: contain;
+  box-shadow:var(--popup-shadow); overscroll-behavior: contain;
 }
-.sheet[open] { animation: sheet-in var(--bw-enter); }
-.sheet::backdrop { background: rgb(5 14 32 / 46%); animation: shade-in var(--bw-enter); }
-.sheet[data-exiting] { animation: sheet-out .2s ease-in both; pointer-events: none; }
-.sheet[data-exiting]::backdrop { animation: shade-out .2s ease-in both; }
-:root[data-reduce-motion] .sheet::backdrop { animation: none; }
-@media (prefers-reduced-motion: reduce) {
-  .sheet::backdrop { animation: none; }
-}
+.sheet::backdrop { background: rgb(5 14 32 / 46%); }
 .sheet > div { padding: 14px var(--bw-padding) var(--bw-padding); }

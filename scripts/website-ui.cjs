@@ -21,7 +21,11 @@ module.exports = async ({ipcMain,values,win,capture,js,tab,ready,press,click,fil
   // Test the preset in the real renderer. Remap only the fixture's HTTPS site
   // to its local HTTP responder before starting the two isolated workers.
   const preset = 'https://chatgpt.com/', probe = 'http://probe.example.org/quick';
-  const project = run => run.url === probe ? {...run,url:preset} : run;
+  let latest;
+  const project = run => {
+    latest = run.url === probe ? {...run,url:preset} : run;
+    return latest;
+  };
   ipcMain.handle('website:start',(_,input)=>{
     starts.push(input);
     return project(tests.start(owner,input.url === preset ? {...input,url:probe} : input,ctx));
@@ -30,6 +34,19 @@ module.exports = async ({ipcMain,values,win,capture,js,tab,ready,press,click,fil
   ipcMain.handle('website:cancel',(_,id)=>project(tests.read(owner,id,true)));
   const field = '.wt-input input';
   const text = s => 'document.querySelector(".bw-webtest")?.innerText.includes(' + JSON.stringify(s) + ')';
+  // The two workers can be scheduled >100ms apart on a busy build machine.
+  // Check the verdict against the measured times rather than assuming a tie.
+  const checkQuickResult = async () => {
+    const {firstByte} = require('../dist/types/website');
+    await ready('document.querySelectorAll(".bw-webtest .wt-status[data-ok=true]").length===2');
+    const r = firstByte(latest.rule), g = firstByte(latest.global);
+    assert.ok(Number.isFinite(r) && Number.isFinite(g));
+    const diff = Math.abs(r - g);
+    const expected = diff < 100 || diff < Math.min(r, g) * .15
+      ? '本次首次响应时间接近'
+      : (r < g ? '规则分流' : '全局代理') + '首次响应快 ' + diff + ' ms';
+    await ready(text(expected));
+  };
   try {
     await tab('网站实测');
     await press('GitHub');
@@ -41,7 +58,7 @@ module.exports = async ({ipcMain,values,win,capture,js,tab,ready,press,click,fil
     assert.equal(fixture.dns.length,0);
     await fill(field,'http://probe.example.org/path?q=removed');
     await press('开始实测');
-    await ready(text('本次首次响应时间接近'));
+    await checkQuickResult();
     assert.equal(await js('document.querySelectorAll(".wt-status[data-ok=true]").length'),2);
     assert.equal(fixture.requests.length,2);
     assert.ok(fixture.requests.every(s=>s.startsWith('HEAD /path HTTP/1.1')));
@@ -54,8 +71,10 @@ module.exports = async ({ipcMain,values,win,capture,js,tab,ready,press,click,fil
     await tab('网站实测');
     await ready(text('保持原连接'));
     await capture('website-idle');
+    const stopWidth = await js('document.querySelector(".wt-input button[type=submit]").offsetWidth');
     await press('停止实测');
     await ready(text('已停止实测'));
+    assert.equal(await js('document.querySelector(".wt-input button[type=submit]").offsetWidth'),stopWidth);
     await tab('主题'); await press('浅色');
     await ready('!document.documentElement.classList.contains("dark")');
     win.setContentSize(960,640);
@@ -76,7 +95,7 @@ module.exports = async ({ipcMain,values,win,capture,js,tab,ready,press,click,fil
     await capture('website-home-presets');
     assert.equal(starts.length,before);
     await js('(()=>{const b=document.querySelector(".wt-sites button");b.click();b.click();})()');
-    await ready(text('本次首次响应时间接近'));
+    await checkQuickResult();
     assert.deepEqual(starts.at(-1),{url:preset, seconds:0});
     assert.equal(starts.length,before+1);
     assert.equal(fixture.requests.length,8);
@@ -87,9 +106,18 @@ module.exports = async ({ipcMain,values,win,capture,js,tab,ready,press,click,fil
     await ready(text('保持原连接'));
     await click('[aria-label="关闭网站实测"]');
     await ready('!document.querySelector(".wt-quick")');
-    await ready('document.querySelector(".wt-shortcut").innerText.includes("实测中")');
+    const shortcut = 'document.querySelector(".wt-shortcut")';
+    await ready(`${shortcut}?.innerText.includes("复测 ")`);
+    const counter = await js(`${shortcut}.innerText`);
+    assert.match(counter,/复测 [01]:[0-5]\d/);
+    assert.match(await js(`${shortcut}.ariaLabel`), /秒后复测/);
+    assert.equal(await js(`${shortcut}.getAnimations({subtree:true}).some(a => a.effect.getTiming().iterations === Infinity)`),false);
+    await ready(`${shortcut}.innerText !== ${JSON.stringify(counter)}`);
+    assert.ok((await geometry()).over < 2);
+    await capture('website-home-countdown');
     await click('.wt-shortcut');
     await ready(text('保持原连接'));
+    assert.equal(await js('document.querySelectorAll(".wt-quick .wt-track[data-loading=true]").length'),0);
     await click('.wt-footer .bw-link');
     await ready('!!document.querySelector(".wt-input") && !document.querySelector(".wt-quick")');
     await ready(text('保持原连接'));

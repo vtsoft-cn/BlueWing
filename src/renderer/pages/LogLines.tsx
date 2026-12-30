@@ -6,7 +6,8 @@ import { levels, operation, sources } from '../../utils/logQuery';
 
 export function entryModel(entry: LogEntry) {
   const match = operation.exec(entry.message);
-  const [body, recorded] = (match?.[6] || entry.message).split(' · 建议 ', 2);
+  const line = match?.[6] || entry.message;
+  const [body, recorded] = match?.[1] === '企业VPN' ? [line] : line.split(' · 建议 ', 2);
   const suggestion = recorded;
   return {entry, suggestion, id: match?.[2], area: match?.[1], step: match?.[3], delta: match?.[4], elapsed: match?.[5],
     body};
@@ -16,7 +17,7 @@ export type LogRow = ReturnType<typeof entryModel>;
 
 const LogLine = memo(function LogLine({ row, onAttempt, focused }: { row: LogRow; onAttempt: (id: string) => void; focused: boolean }) {
   const {entry: l, id, area, step, body, elapsed, delta} = row;
-  const suggestion = row.suggestion || (l.level === 'error' ? troubleshooting(body) : undefined);
+  const suggestion = row.suggestion || (l.level === 'error' && area !== '企业VPN' ? troubleshooting(body) : undefined);
   return <div className="bw-log-line" data-level={l.level} aria-current={focused || undefined}>
     <time title={l.timestamp}>{l.timeFormatted || l.timestamp.slice(11,23)}</time>
     <span>{levels[l.level]}</span>

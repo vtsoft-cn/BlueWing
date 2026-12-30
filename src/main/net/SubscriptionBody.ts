@@ -1,4 +1,14 @@
+import { redactLogMessage } from '../security/DiagnosticRedaction';
+
 const limit = 10 * 1024 * 1024;
+
+// A server response or Chromium error can include the entire private URL.
+// Keep the original error code but never save a provider token with it.
+export function subscriptionFailure(error: unknown, timedOut: boolean) {
+  const message = error instanceof Error ? error.message : String(error ?? '');
+  const reason = redactLogMessage(message).slice(0, 1024);
+  return timedOut ? '下载超时' + (reason ? ' · ' + reason : '') : reason || '网络连接失败';
+}
 
 export async function readSubscription(res: Response): Promise<string> {
   if (!res.ok || Number(res.headers.get('content-length')) > limit) {

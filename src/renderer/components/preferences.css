@@ -1,4 +1,4 @@
-.bw-preferences { display: grid; gap: var(--bw-gap); animation: bw-page-in .19s ease-out; }
+.bw-preferences { display: grid; gap: var(--bw-gap); }
 .bw-preferences .bw-card { padding: 6px var(--bw-padding); }
 .bw-preferences h3 { margin: 10px 0 5px; }
 .bw-pref-row {

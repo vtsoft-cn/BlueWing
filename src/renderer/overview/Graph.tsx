@@ -1,4 +1,5 @@
 import { useId, useRef } from 'react';
+import { usePointerDrag } from '../hooks/pointerDrag';
 import { formatSpeed } from './format';
 import { type Direction, type TrafficPoint, peakOf, sampleLabel } from './history';
 
@@ -23,11 +24,11 @@ export function Graph({ points, interval, selected, direction, select }: {
   }
   const anchor = selected && points.includes(selected) ? selected : peakOf(points, direction);
   const drag = useRef<{ id: number; initial?: TrafficPoint; preview?: TrafficPoint } | null>(null);
+  const pointer = usePointerDrag();
   const finish = (plot: HTMLElement, commit: boolean) => {
     const state = drag.current;
     if (!state) return;
     drag.current = null;
-    if (plot.hasPointerCapture(state.id)) plot.releasePointerCapture(state.id);
     plot.removeAttribute('data-tracing');
     plot.style.removeProperty('--track-x');
     plot.style.removeProperty('--track-y');
@@ -72,10 +73,7 @@ export function Graph({ points, interval, selected, direction, select }: {
       aria-valuemin={0} aria-valuemax={Math.max(0, points.length - 1)} aria-valuenow={Math.max(0, index)}
       aria-valuetext={selected ? sampleLabel(selected.time) + '，下行 ' + formatSpeed(selected.stats.downloadSpeed) + '，上行 ' + formatSpeed(selected.stats.uploadSpeed) : '实时'}
       onKeyDown={e => {
-        if (drag.current) {
-          if (e.key === 'Escape') { e.preventDefault(); finish(e.currentTarget, false); }
-          return;
-        }
+        if (drag.current) return;
         if (!points.length) return;
         switch (e.key) {
           case 'Home': select(points[0]); break;
@@ -87,20 +85,18 @@ export function Graph({ points, interval, selected, direction, select }: {
         e.preventDefault();
       }}
       onPointerDown={e => {
-        if (!points.length || !e.isPrimary || e.button !== 0 || drag.current) return;
+        const plot = e.currentTarget;
+        if (!points.length || !pointer.begin(e, commit => finish(plot, commit))) return;
         drag.current = {id: e.pointerId, initial: selected, preview: selected};
-        e.currentTarget.setPointerCapture(e.pointerId);
         trace(e);
       }}
       onPointerMove={trace}
       onPointerUp={e => {
         if (drag.current?.id !== e.pointerId) return;
         trace(e);
-        finish(e.currentTarget, true);
+        pointer.release(e);
       }}
-      onLostPointerCapture={e => { if (drag.current?.id === e.pointerId) finish(e.currentTarget, false); }}
-      onPointerCancel={e => { if (drag.current?.id === e.pointerId) finish(e.currentTarget, false); }}
-      onBlur={e => finish(e.currentTarget, false)}>
+      onBlur={pointer.cancel}>
       <svg aria-hidden="true" viewBox="0 0 500 100" preserveAspectRatio="none">
         <defs><linearGradient id={gradient} x1="0" x2="0" y1="0" y2="1">
           <stop stopColor={colors[direction]} stopOpacity=".16"/><stop offset="1" stopColor={colors[direction]} stopOpacity=".01"/>

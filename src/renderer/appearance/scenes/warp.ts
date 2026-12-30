@@ -62,7 +62,10 @@ export const warp:Illustration=(c,t,day,small,signal)=>{
   // Behind the main aperture each arch is equally spaced in world distance.
   for(let i=7;i>=1;i--){
     const s=(.52+.48*power)/(1+i*.57);
-    c.globalAlpha=.2+s*.64;
+    const {cue}=signal;
+    // One ripple travels from the vanishing point to the near frame.
+    const wave=cue ? Math.max(0,1-Math.abs(8-i-cue.sweep*8)/1.7)*Math.sin(cue.sweep*Math.PI) : 0;
+    c.globalAlpha=.2+s*.64+wave*.37;
     arch(c,archPath,s,day,false);
   }
   c.globalAlpha=1;

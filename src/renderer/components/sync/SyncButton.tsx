@@ -1,6 +1,7 @@
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useState } from 'react';
 import { QrCode, ScanLine, Send, X } from 'lucide-react';
 import { useModalExit } from '../../hooks/useModalExit';
+import { useBackdrop } from '../ModalShell';
 import { Segment } from '../Segment';
 import { Portal } from '../Portal';
 import { ReceiveCode, type Scanner } from './ReceiveCode';
@@ -9,18 +10,18 @@ import { SendCode } from './SendCode';
 type Props = { api:Scanner; web?:boolean; done?:()=>void; disabled?:boolean };
 
 function SyncDialog({api,web=false,done,close}:Props & {close:()=>void}) {
-  const ref = useRef<HTMLDialogElement>(null);
   const [sending,send] = useState(false);
   const [busy,saving] = useState(false);
-  const {exiting,requestClose} = useModalExit(close);
+  const {exiting,requestClose,exitRef:ref} = useModalExit<HTMLDialogElement>(close);
+  const backdrop = useBackdrop(() => { if (!busy) requestClose(); });
   useLayoutEffect(()=>{
     const dialog = ref.current!;
     dialog.showModal();
     return ()=>dialog.close();
   },[]);
-  return <dialog ref={ref} className="bw-card bw-sync no-drag" aria-labelledby="bw-sync-title"
+  return <dialog ref={ref} {...backdrop} className="bw-card bw-popup bw-sync no-drag" aria-labelledby="bw-sync-title"
       data-exiting={exiting||undefined} onCancel={e=>{e.preventDefault();if(!busy)requestClose();}}
-      onKeyDown={e=>e.stopPropagation()} onClick={e=>{e.stopPropagation();if(!busy&&e.target===ref.current)requestClose();}}
+      onKeyDown={e=>e.stopPropagation()} onClick={e=>{e.stopPropagation();backdrop.onClick(e);}}
       onDragOver={e=>{e.preventDefault();e.stopPropagation();}} onDrop={e=>{e.preventDefault();e.stopPropagation();}}>
     <div inert={exiting} className="bw-sync-column">
       <div className="bw-sync-row">

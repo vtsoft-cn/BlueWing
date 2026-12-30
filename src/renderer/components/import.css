@@ -31,5 +31,31 @@
 .bw-restore label { display:flex; align-items:center; gap: 10px; }
 .bw-restore input, .bw-cloud-controls input { accent-color:var(--bw-accent); }
 .bw-restore .bw-import-actions { justify-content:flex-end; }
-.bw-import-modal { width: min(540px,92vw); overflow:auto; max-height:90vh; }
-.bw-import-modal .bw-import { border-style:solid; }
+.sheet.bw-import-modal { width: min(600px,92vw); overflow:auto; max-height:90vh; }
+.sheet.bw-import-modal > div { padding:0; }
+.bw-import-modal .bw-import { border:none; }
+.bw-import { grid-template-columns:minmax(0,1fr); }
+.bw-import-actions small { font-size:11px; color:var(--bw-muted); }
+.bw-import-text textarea { min-height:90px; max-height:35vh; resize:vertical; }
+.bw-import-counts { display:flex; flex-wrap:wrap; gap:6px; font-size:12px; }
+.bw-import-counts:empty { display:none; }
+.bw-import-counts span { background:var(--bw-tint); color:var(--bw-ink); border-radius:8px; padding:5px 9px; }
+.bw-import-diff label:has(:checked) { color:var(--bw-accent); }
+.bw-import-result { overflow-wrap:anywhere; }
+.bw-import-result p.error { color:var(--bw-danger); }
+.bw-paste-actions { width:100%; justify-content:flex-end; }
+.bw-paste-actions > small { margin-right:auto; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0; flex:1; }
+.bw-paste-actions button { flex:none; }
+.bw-import[data-stage=error] .bw-import-glyph { color:var(--bw-danger,#dc5754); }
+.bw-import[data-stage=done] .bw-import-glyph, .bw-import-result.done b { color:var(--bw-positive); }
+.bw-import-page { transition:transform .2s var(--bw-glide); }
+.bw-import-scan { opacity:0; }
+.bw-import[data-stage=drop] .bw-import-page { transform:translateY(-3px); }
+.bw-import[data-stage=reading] .bw-import-scan { animation:bw-read-page .86s ease-in-out infinite alternate; }
+.bw-import[data-stage=applying] .bw-import-page { transform:translateY(3px); }
+.bw-import-tick { stroke-dasharray:1; animation:bw-import-tick .32s ease-out; }
+@keyframes bw-read-page {
+  from { transform:translateY(-3px); opacity:.6; }
+  to { transform:translateY(11px); opacity:1; }
+}
+@keyframes bw-import-tick { from { stroke-dashoffset:1; } }

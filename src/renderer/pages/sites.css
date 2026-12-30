@@ -50,8 +50,19 @@
   transition: transform .24s var(--bw-glide), opacity .16s, background-color .18s, box-shadow .2s;
 }
 .bw-rule[data-preview] { transform: translate3d(0,var(--preview-y,0),0); }
+/* useListMotion owns the residual transform once the DOM order catches
+   up with the preview. A CSS transition here would replay the full drag. */
+.bw-sites-list[data-placing] .bw-rule:not([data-preview]) {
+  transition-property:opacity,background-color,box-shadow;
+}
+.bw-rule[data-placed-rule] {
+  background-color:color-mix(in srgb,var(--bw-accent) 8%,transparent);
+  box-shadow:inset 3px 0 var(--bw-accent);
+}
 .bw-rule[data-dragging=true] {
-  opacity: .86; background: var(--bw-tint); border-radius: var(--bw-control,10px);
+  /* The lifted row crosses other text, even on a translucent wallpaper. */
+  background: color-mix(in srgb,var(--bw-accent) 11%,var(--bw-card));
+  transition-property: transform,box-shadow; border-radius: var(--bw-control,10px);
   box-shadow: inset 0 0 0 1px color-mix(in srgb,var(--bw-accent) 36%,transparent),
     0 4px 12px color-mix(in srgb,var(--bw-accent) 12%,transparent); z-index: 1;
 }

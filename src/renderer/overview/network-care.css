@@ -54,7 +54,7 @@
 .bw-history-empty svg { margin:0 auto 14px; color:var(--bw-accent); }
 .bw-care-dialog {
   display:flex; flex-direction:column; width:min(510px,100%); max-height:calc(100vh - 40px);
-  color:var(--bw-ink); font-size:13px; overflow:hidden; box-shadow:0 20px 72px #020d253d;
+  color:var(--bw-ink); font-size:13px; overflow:hidden; box-shadow:var(--popup-shadow);
 }
 .bw-care-dialog > header,.bw-care-dialog > footer,.bw-risk-list span,.bw-care-choices label,.bw-review-keep {
   display:flex; gap:12px; align-items:center;

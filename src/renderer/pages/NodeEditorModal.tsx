@@ -1,6 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { ModalCloseX, ModalShell } from '../components/ModalShell';
-import { useModalClose } from '../components/ModalShell';
+import { ModalCloseX, ModalShell, useModalClose } from '../components/ModalShell';
 import { X, Check } from 'lucide-react';
 import { ProxyNode, ProxyType } from '../../types';
 import { Select } from '../components/Select';
@@ -26,9 +25,10 @@ export const NodeEditorModal: React.FC<NodeEditorModalProps> = props => {
   </Portal>;
 };
 
-type PanelProps = NodeEditorModalProps & { saving: boolean; setSaving: (v: boolean) => void };
+type PanelProps = NodeEditorModalProps & { className?: string; saving: boolean; setSaving: (v: boolean) => void };
 
-const NodeEditorPanel: React.FC<PanelProps> = ({ node, nodes = [], onSave, onClose, saving, setSaving }) => {
+const NodeEditorPanel: React.FC<PanelProps> = ({ node, nodes = [], onSave, className, saving, setSaving }) => {
+  const requestClose = useModalClose();
   const [error, setError] = useState('');
   const [formData, setFormData] = useState<Partial<ProxyNode>>({
     type: 'vless',
@@ -87,7 +87,7 @@ const NodeEditorPanel: React.FC<PanelProps> = ({ node, nodes = [], onSave, onClo
     setSaving(true);
     try {
       const result = await onSave(finalNode);
-      if (result === true) onClose();
+      if (result === true) requestClose();
       else if (typeof result === 'string') setError(result);
     } finally { setSaving(false); }
   };
@@ -106,10 +106,8 @@ const NodeEditorPanel: React.FC<PanelProps> = ({ node, nodes = [], onSave, onClo
     { id: 'naive', label: 'NaiveProxy' },
   ];
 
-  // 经 ModalShell Context 拿收场关闭;直接调 onClose prop 会跳过动画
-  const requestClose = useModalClose();
   return (
-      <div className="bg-white dark:bg-slate-900 rounded-2xl max-w-xl w-full p-6 border border-slate-200 dark:border-slate-800 shadow-2xl flex flex-col max-h-[85vh]">
+      <div className={`bw-node-edit ${className ?? ''} bg-white dark:bg-slate-900 rounded-2xl max-w-xl w-full p-6 border border-slate-200 dark:border-slate-800 shadow-2xl flex flex-col max-h-[85vh]`}>
         {/* Header */}
         <div className="flex items-center justify-between pb-4 border-b border-slate-200 dark:border-slate-800">
           <h3 className="font-bold text-sm text-slate-900 dark:text-slate-100">
@@ -209,6 +207,7 @@ className="font-mono"
                 流控 (Flow)
               </FieldLabel>
               <Select
+                ariaLabel="流控"
                 value={formData.flow || ''}
                 onChange={(v) => setFormData({ ...formData, flow: v })}
                 className={inputCls}
@@ -281,6 +280,7 @@ className="font-mono"
               传输协议 (Transport)
             </FieldLabel>
             <Select
+              ariaLabel="传输协议"
               value={formData.transport || 'tcp'}
               onChange={(v) => setFormData({ ...formData, transport: v as any })}
               className={inputCls}

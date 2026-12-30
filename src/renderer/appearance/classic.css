@@ -123,9 +123,6 @@ html[data-scene=paper] .bw-tool-tile {border-radius:50% 4px 50% 4px;}
 html[data-scene=paper] .bw-rates strong {font-family:Georgia,'Times New Roman',serif;font-weight:550;}
 html[data-scene=paper] .bw-gateway-tools {box-shadow:inset 0 1px var(--bw-card),inset 0 2px var(--bw-line);}
 html[data-scene=paper] .bw-leaders li button i {height:2px;}
-html[data-scene=paper] main .bw-quick-actions button.bw-card {
-  border-width:var(--bw-outline) 0;border-radius:0;background:none;box-shadow:none;
-}
 .bw-power-face[data-shell=paper] .bw-emblem-trim {stroke-dasharray:27 1 17 5;}
 .bw-power-face[data-phase=online][data-animated=true] {
   &[data-symbol=paper] .bw-symbol-ink {animation:bw-sway calc(var(--pace) * 6s) ease-in-out infinite;}

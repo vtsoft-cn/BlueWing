@@ -39,9 +39,56 @@ module.exports=async ({ipcMain,values,page,win,capture,js,tab,ready,press,click,
     return true;
   });
 
+  const pinsKey='bluewing.diagnostics.pinnedOrigins';
+  const address='[aria-label="网站或 IP 地址"]';
+  const origin='https://work.example.org:8443';
+  const saved=()=>js('localStorage.getItem('+JSON.stringify(pinsKey)+')');
+  await tab('连接诊断');
+  await fill(address,'https://user:password@example.org');
+  assert.equal(await js('document.querySelector(".bw-pin-target").disabled'),true);
+  for (const host of ['http://intranet.corp','https://127.0.0.1','https://work.example.org:80']) {
+    await fill(address,host);
+    await press('检查');
+    await ready('document.querySelector(".bw-report-columns article:nth-child(2) b").innerText !== "正在匹配"');
+    assert.equal(await js('!!document.querySelector(".bw-report-columns article:nth-child(2) button")'),false);
+  }
+  await fill(address,origin+'/signed/resource?token=sensitive#test');
+  assert.equal(await saved(),null);
+  await click('.bw-pin-target');
+  assert.equal(await saved(),JSON.stringify([origin]));
+  await click('.bw-report-presets button:first-child');
+  assert.equal(await js('document.querySelector(".bw-report-address input").value'),origin);
+  const originalVpn=values['vpn:snapshot'];
+  const dual=(state,trafficProtected)=>{
+    const vpn=values['vpn:snapshot']={...originalVpn,
+      profiles:originalVpn.profiles.map((p,i)=>({...p,routingPriority:i?10:50})),
+      states:{...originalVpn.states,office1:{...originalVpn.states.office1,state,trafficProtected}}};
+    page.send('vpn:state',vpn.states.office1);
+  };
+  const predicted='.bw-report-columns article:nth-child(2)';
+  const preferred='.bw-match-list [data-first-match]';
+  dual('connected',true);
+  await has(predicted,'企业 VPN · 研发中心');
+  await has(preferred,'优先级 10');
+  assert.equal(await js('document.querySelector(".bw-send select").value'), 'office1');
+  dual('reconnect_wait',true);
+  await has(predicted,'地址保护 · 研发中心');
+  await has(preferred,'保护中');
+  assert.equal(await js('!!document.querySelector(".bw-report-columns article:nth-child(2) button")'),false);
+  dual('idle',false);
+  await has(predicted,'企业 VPN · 总部办公');
+  await has(preferred,'优先级 50');
+  values['vpn:snapshot']=originalVpn;
+  page.send('vpn:state',originalVpn.state);
+  await ready('!document.querySelector(".bw-match-list [data-first-match]") || document.querySelector(".bw-match-list [data-first-match]").textContent.includes("优先级 100")');
+  console.log('PASS enterprise precedence, protected disconnect and explicit release');
   await tab('网站分流');
   await click('.bw-site-modes button:nth-of-type(2)');
   await click('.bw-route-preview summary');
+  await click('.bw-route-targets button:first-child');
+  assert.equal(await js('document.querySelector(".bw-route-query input").value'), 'work.example.org:8443');
+  await js('document.activeElement.dispatchEvent(new KeyboardEvent("keydown",{bubbles:true,key:"k",ctrlKey:true}))');
+  assert.equal(await js('!!document.querySelector(".bw-outlets")'), false,'Never cover a change confirmation');
   await click('.bw-route-targets button:last-child');
   await has('.bw-route-preview [aria-live]','直连 → 当前代理');
   await shot('preview');
@@ -153,7 +200,7 @@ module.exports=async ({ipcMain,values,page,win,capture,js,tab,ready,press,click,
 
   await tab('节点');
   await fill('input[aria-label="搜索节点"]','hysteria2');
-  await press('批量测 HTTP');
+  await press('测试延迟');
   assert.deepEqual(writes[2].map(r=>r.id),['line5']);
   assert.equal(writes[2][0].patch.httpLatency,73);
   await click('[title="清空当前列表的延迟记录"]');
@@ -177,9 +224,47 @@ module.exports=async ({ipcMain,values,page,win,capture,js,tab,ready,press,click,
   await has('.bw-report-columns article:nth-child(2)','直连');
   await js('document.querySelector(".bw-report").scrollIntoView({block:"start"})');
   await shot('report');
+  const field='document.querySelector("[aria-label=排查应用]")';
+  const menu=await js(`(()=>{
+    const s=${field}, b=s.getBoundingClientRect();
+    const center=el=>{const r=el.getBoundingClientRect();return r.y+r.height/2};
+    return {x:Math.round(b.right-16),y:Math.round(center(s)),value:s.value,
+      offsets:[s.querySelector("selectedcontent"),s.querySelector("svg"),document.querySelector(".bw-report-address")].map(el=>center(el)-center(s))};
+  })()`);
+  assert.ok(menu.offsets.every(n=>Math.abs(n)<1),'The application label, arrow and address field should share a center line');
+  const point={x:menu.x,y:menu.y,button:'left',clickCount:1};
+  page.sendInputEvent({...point,type:'mouseDown'});
+  page.sendInputEvent({...point,type:'mouseUp'});
+  await ready(field+'.matches(":open")');
+  const options=()=>js('[...'+field+'.options].map(o=>o.value)');
+  const before=await options();
+  const key=keyCode=>{
+    page.sendInputEvent({type:'keyDown',keyCode});
+    page.sendInputEvent({type:'keyUp',keyCode});
+  };
+  key('Down');
+  await ready('document.activeElement.tagName==="OPTION" && document.activeElement.value!==' + JSON.stringify(menu.value));
+  const aimed=await js('document.activeElement.value');
+  page.send('core:traffic',{applications:[
+    {...stats,name:'blender.exe',recentDownload:24,recentUpload:8,paths:[]},
+    {...stats,name:'codex.exe',recentDownload:2048,recentUpload:16,
+      paths:[{...stats,tag:'node-line0',active:4,matched:true}]}
+  ],...stats,uptime:41,latency:51,applicationStatus:'ready',activeConnections:4});
+  await has('.bw-report-columns article:first-child','活动连接 4');
+  assert.deepEqual(await options(),before);
+  assert.equal(await js('document.activeElement.value'),aimed);
+  key('Escape');
+  await ready('!'+field+'.matches(":open")');
+  assert.equal(await js(field+'.value'),menu.value);
+  await ready('[...'+field+'.options].some(o=>o.value==="blender.exe")');
+  console.log('PASS aligned native picker, stable keyboard target through traffic refresh and Escape');
   await js('(()=>{const s=document.querySelector("[aria-label=排查应用]");s.value="firefox";s.dispatchEvent(new Event("change",{bubbles:true}));})()');
   await has('.bw-report-columns article:first-child','未观察到');
   const currentApp=()=>js('document.querySelector("[aria-label=排查应用]").value');
+  await click('.bw-report-presets button:first-child');
+  assert.equal(await js('document.querySelector(".bw-pin-target").ariaPressed'),'true');
+  await click('.bw-pin-target');
+  assert.equal(await saved(),null);
   await press('Codex');
   assert.equal(await currentApp(),'firefox');
   await js('(()=>{const s=document.querySelector("[aria-label=排查应用]");s.value="";s.dispatchEvent(new Event("change",{bubbles:true}));})()');

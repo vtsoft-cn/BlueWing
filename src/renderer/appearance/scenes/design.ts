@@ -111,12 +111,12 @@ function drawBase(c:Pen,day:boolean,position:number) {
 
 /** Light keeps moving after the motor stops. Leave the label, stylus and
  * bearing untouched so an idle deck can never look like it is playing. */
-function reflections(c:Pen,t:number,position:number) {
+function reflections(c:Pen,t:number,position:number,tilt:number) {
   c.save();
   c.globalCompositeOperation='screen';
   const idle=1-position;
   // A broad reflection rocks in the light. It cannot make a full revolution.
-  const wash=c.createConicGradient(-1.37+.36*Math.sin(t*1.67),0,0);
+  const wash=c.createConicGradient(-1.37+.36*Math.sin(t*1.67)+tilt,0,0);
   for(const offset of [0,.5]) {
     wash.addColorStop(offset,'#fff2d000');
     wash.addColorStop(offset+.046,'#ffe4ba23');
@@ -124,7 +124,7 @@ function reflections(c:Pen,t:number,position:number) {
     wash.addColorStop(offset+.075,'#f1f6ff2a');
     wash.addColorStop(offset+.118,'#f0f7ff00');
   }
-  c.globalAlpha=.25+.62*idle;
+  c.globalAlpha=Math.min(1,.25+.62*idle+.45*Math.abs(tilt));
   ring(c,69,wash,57);
 
   // Only the water on the exposed part of the record sleeve shimmers.
@@ -239,9 +239,12 @@ function arm(c:Pen,position:number) {
   c.restore();
 }
 
-export const vinyl:Illustration=(c,t,day,small,{drive})=>{
+export const vinyl:Illustration=(c,t,day,small,{drive,cue})=>{
   drawBase(c,day,drive.position);
-  if(!small)reflections(c,t,drive.position);
+  // Only the studio light responds. Rotation, pickup and label remain
+  // mechanically coupled to the real drive, even during a preview.
+  const tilt=cue ? .44*cue.reply-.11*cue.follow : 0;
+  if(!small)reflections(c,t,drive.position,tilt);
   record(c,drive,small);
   arm(c,drive.position);
 };

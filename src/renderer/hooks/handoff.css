@@ -1,0 +1,15 @@
+.bw-node-origins .bw-filter-strip[data-arriving] { overflow: visible; }
+.bw-node-origins .bw-filter-strip > button[aria-pressed=true] span { color: inherit; }
+.bw-usage-title > .bw-appmark { position: relative; z-index: 1; }
+.bw-node-star { position: relative; }
+.bw-node-star::after {
+  content: ''; pointer-events: none; opacity: 0; position: absolute; inset: -3px;
+  background: repeating-conic-gradient(from -4deg, var(--bw-accent) 0deg 8deg, transparent 8deg 72deg);
+  mask: radial-gradient(closest-side, transparent 70%, #000 78% 95%, transparent);
+}
+.bw-only-stars { overflow: hidden; }
+.bw-only-stars > span { position: relative; min-width: 1ch; line-height: 26px; }
+.bw-only-stars > span[data-previous]::before {
+  content: attr(data-previous); position: absolute; inset: 0; translate: 0 -100%;
+}
+.bw-only-stars > span[data-decrease]::before { translate: 0 100%; }

@@ -1,0 +1,118 @@
+.bw-activity {
+  --job-width: 150px;
+  --job-speed: 260ms cubic-bezier(.2,.76,.22,1);
+  position: absolute; z-index: 52; top: 4px; left: 50%; transform: translateX(-50%);
+  width: min(310px, 100% - 20px); pointer-events: none; color: var(--bw-ink);
+  font-size: 12px; font-variant-numeric: tabular-nums; line-height: 1.4;
+}
+.bw-activity[data-many=true] { --job-width: 178px; }
+.bw-activity .bw-activity-sheet {
+  margin-inline: auto; width: var(--job-width); max-width: 100%; pointer-events: auto;
+  -webkit-app-region: no-drag; border-radius: 17px;
+  background: color-mix(in srgb,var(--bw-card) 76%,var(--bw-tint));
+  box-shadow: var(--glass-rim),var(--contact-shadow);
+  transition: width var(--job-speed), box-shadow var(--job-speed), border-radius var(--job-speed);
+  animation: bw-job-enter 200ms ease-out;
+}
+.bw-activity[data-open=true] .bw-activity-sheet {
+  width: 100%; border-radius: 15px;
+  box-shadow: var(--glass-rim),var(--popup-shadow);
+}
+.bw-activity button {
+  display: flex; align-items: center; justify-content: center; flex-shrink: 0;
+  white-space: nowrap; border-radius: 10px; background: transparent; color: inherit;
+  border: 0; font-size: inherit; font-weight: 560; cursor: pointer; padding: 0 8px;
+}
+.bw-activity button:focus-visible { outline: 2px solid var(--bw-accent); outline-offset: -2px; }
+.bw-activity .bw-activity-toggle {
+  gap: 6px; width: 100%; min-height: 28px; border-radius: inherit;
+}
+.bw-activity-toggle > svg:last-child { color: var(--bw-muted); transition: transform var(--job-speed); }
+.bw-activity[data-open=true] .bw-activity-toggle { min-height: 34px; padding: 0 14px; }
+.bw-activity[data-open=true] .bw-activity-toggle > svg:last-child { margin-left: auto; transform: rotate(180deg); }
+.bw-activity-toggle > span:not(.bw-job-mark) { color: var(--bw-accent); }
+.bw-activity-toggle small { font-size: 11px; font-weight: 700; color: var(--bw-accent); }
+.bw-activity[data-open=true] .bw-activity-toggle > svg:first-child { color: var(--bw-accent); }
+.bw-job-mark {
+  position: relative; width: 20px; height: 20px; flex: none;
+  display: inline-grid; place-items: center; color: var(--bw-accent);
+}
+.bw-job-mark[data-result=finished] { color: var(--bw-positive); }
+.bw-job-mark[data-result=error] { color: var(--bw-danger, var(--bw-ink)); }
+.bw-job-mark > svg:first-child:not(:only-child) {
+  position: absolute; inset: 0; width: 100%; height: 100%; transform: rotate(-90deg);
+  fill: none; stroke: currentColor; stroke-width: 2;
+}
+.bw-job-mark circle:first-child { opacity: .22; }
+.bw-job-mark circle:last-child { transition: stroke-dashoffset var(--job-speed); }
+.bw-activity-panel {
+  display: grid; grid-template-rows: 0fr; opacity: 0;
+  transition: grid-template-rows var(--job-speed), opacity .12s;
+}
+.bw-activity[data-open=true] .bw-activity-panel {
+  grid-template-rows: 1fr; opacity: 1; transition-delay: 0s,70ms;
+}
+.bw-activity-panel > div { min-height: 0; overflow: hidden; }
+.bw-job {
+  display: flex; gap: 6px; align-items: center;
+  white-space: nowrap; padding: 10px 0; margin: 0 12px;
+  border-top: 1px solid var(--bw-line);
+}
+.bw-job > div { margin-right: auto; display: grid; grid-template-columns: auto auto; gap: 4px 8px; align-items: baseline; }
+.bw-job progress {
+  grid-column: 1/-1; appearance: none; width: 100%; height: 3px;
+  overflow: hidden; border-radius: 99px; border: none; background: var(--bw-line);
+}
+.bw-job progress::-webkit-progress-bar { background: var(--bw-line); }
+.bw-job progress::-webkit-progress-value { background: var(--bw-accent); transition: width var(--job-speed); }
+.bw-job progress::-moz-progress-bar { background: var(--bw-accent); }
+.bw-job > div span { color: var(--bw-muted); }
+.bw-job button { min-height: 30px; }
+.bw-job button:last-child { background: var(--bw-tint); color: var(--bw-accent); }
+@media (hover:hover) {
+  .bw-activity button:not(.bw-activity-sheet):hover { background: color-mix(in srgb,var(--bw-accent) 12%,transparent); }
+}
+.bw-top-frame:has(.bw-activity) .bw-window > div:first-child { max-width: calc(50% - 100px); }
+
+/* A single task is an inline shortcut. Keep the same centre line as
+   server status and actions in the browser, even at 320px. */
+.bw-activity.bw-single-task .bw-activity-toggle {
+  min-height: 28px; width: max-content; max-width: 100%; padding-inline: 10px 13px;
+  color: var(--bw-ink); border-radius: 50px; gap: 6px;
+  background: color-mix(in srgb,var(--bw-accent) 10%,var(--bw-card));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb,var(--bw-accent) 18%,transparent);
+}
+.bw-activity.bw-single-task .bw-activity-toggle:is(:hover,:focus-visible) {
+  background: color-mix(in srgb,var(--bw-accent) 17%,var(--bw-card));
+}
+.web-console .bw-activity.bw-single-task {
+  position: static; width: auto; flex: none; transform: none; margin-inline: 4px auto;
+}
+.web-console .service-status { overflow: hidden; }
+.web-console[data-layout=dock] .bw-activity.bw-single-task .bw-activity-toggle {
+  min-height: 42px; padding-inline: 9px 12px; border: 5px solid transparent;
+  background-clip: padding-box; box-shadow: none;
+}
+@media (max-width: 435px) {
+  .web-console .bw-activity.bw-single-task { margin-inline-start: 0; }
+  .web-console[data-layout=dock] .bw-activity.bw-single-task .bw-activity-toggle {
+    gap: 4px; padding-inline: 6px 9px; border-inline: 0;
+  }
+}
+@media (max-width: 382px) {
+  .web-console .bw-activity.bw-single-task .bw-activity-toggle b { display: none; }
+}
+.bw-activity[data-finished=true]:is(.bw-single-task,[data-open=false]) .bw-activity-sheet {
+  animation: bw-job-out 170ms 2.13s ease-in forwards;
+}
+@keyframes bw-job-out { to { opacity: 0; transform: scale(.95) translateY(-2px); } }
+@keyframes bw-job-enter {
+  from { transform: translateY(-3px) scale(.96); opacity: 0; }
+}
+:root[data-reduce-motion] .bw-activity * { animation: none; transition: none; }
+@media (prefers-reduced-motion:reduce) {
+  .bw-activity * { animation: none !important; transition: none !important; }
+}
+@media (forced-colors: active) {
+  .bw-activity-sheet, .bw-job button { outline: 1px solid ButtonText; }
+}

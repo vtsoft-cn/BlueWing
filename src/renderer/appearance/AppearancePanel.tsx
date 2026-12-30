@@ -1,6 +1,6 @@
 import { Segment } from '../components/Segment';
 import React, { useState } from 'react';
-import { ArrowRight, BookmarkPlus, Check, House, Layers, Monitor, Moon, Pipette, RotateCcw, Server, Sun, Trash2, X } from 'lucide-react';
+import { ArrowRight, BookmarkPlus, Check, House, Layers, Monitor, Moon, Pipette, Play, RotateCcw, Server, Sun, Trash2, X } from 'lucide-react';
 import type { Appearance, ConnectionPhase, SurfaceMode } from '../../types/appearance';
 import { confirmDialog } from '../components/ConfirmDialog';
 import { toast } from '../components/Toast';
@@ -23,9 +23,22 @@ type Props = {
   dark: boolean;
   onChange: (value: Appearance, mode: SurfaceMode) => Promise<boolean>;
   onHome: () => void;
+  onPreviewFlight?: () => void;
   onAdjustPhoto: () => void;
   hidden: boolean;
 };
+
+function useMediaMatch(query:string) {
+  const [matches, setMatches] = useState(() => matchMedia(query).matches);
+  React.useEffect(() => {
+    const media=matchMedia(query);
+    const update=()=>setMatches(media.matches);
+    media.addEventListener('change',update);
+    update();
+    return ()=>media.removeEventListener('change',update);
+  }, [query]);
+  return matches;
+}
 
 function Option({ label, description, checked, disabled, onChange }: {
   label: string; description: string; checked: boolean; disabled?: boolean; onChange: () => void;
@@ -37,7 +50,7 @@ function Option({ label, description, checked, disabled, onChange }: {
   </button>;
 }
 
-export function AppearancePanel({ value, mode, dark, onChange, onHome, preview, onPreview, onAdjustPhoto, hidden }: Props) {
+export function AppearancePanel({ value, mode, dark, onChange, onHome, preview, onPreview, onAdjustPhoto, hidden, onPreviewFlight }: Props) {
   const [draft, setDraft] = useState<string | null>(null);
   const [detail,setDetail]=useState('color');
   const [phase,setPhase]=useState<ConnectionPhase>('online');
@@ -69,7 +82,8 @@ export function AppearancePanel({ value, mode, dark, onChange, onHome, preview, 
       toast.success('已保存到我的主题');
     }
   };
-  const osReduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const osReduced=useMediaMatch('(prefers-reduced-motion: reduce)');
+  const highContrast=useMediaMatch('(forced-colors: active)');
   const motionOff = value.reducedMotion || osReduced;
   const plain=scene.id==='minimal';
   const photo=useWindowPhoto();
@@ -80,7 +94,7 @@ export function AppearancePanel({ value, mode, dark, onChange, onHome, preview, 
   return <div className="bw-theme-page" hidden={hidden}>
     <div className="bw-studio">
       <section className="bw-card bw-collection" aria-label="主题预设">
-        <button className="bw-preview" type="button" onClick={onHome}
+        <button className="bw-preview" type="button" data-handoff={live ? 'dashboard' : undefined} onClick={onHome}
           style={{ '--bw-image': options.intensity / 100, '--preview': accent } as React.CSSProperties}>
           {!hidden && look.intensity > 0 && <Scene key={scene.id} id={scene.id} active={live} speed={options.details?.speed} signal={{daylight:!dark,state:previewPhase==='pending'?'connecting':previewPhase}} />}
           <span className="bw-sample-rail" aria-hidden="true"><House/><Server/><Layers/></span>
@@ -149,6 +163,19 @@ export function AppearancePanel({ value, mode, dark, onChange, onHome, preview, 
         <Option label="环境动效" checked={live} disabled={plain || motionOff || options.intensity === 0}
           description={plain?'素简不播放背景动画':motionOff ? '已减少动态效果' : options.intensity === 0 ? '背景已隐藏' : '持续播放 · ' + scene.motion}
           onChange={() => update({ambient: !value.ambient})} /></>}
+        <div className="bw-option bw-flight-option">
+          <span><strong>飞鸟转场</strong>
+            <small>{highContrast ? '高对比度模式下暂停飞行' : motionOff ? '已减少动态效果' : '首页连接或断开时飞向状态图标'}</small>
+          </span>
+          <button type="button" className="bw-link bw-flight-preview" aria-label="预览飞鸟转场"
+            title="预览左上角的飞鸟，不会更改网络连接" onClick={onPreviewFlight} disabled={highContrast || motionOff || !onPreviewFlight}>
+            <Play size={12} aria-hidden="true"/>预览
+          </button>
+          <button type="button" className="bw-flight-toggle" role="switch" aria-label="飞鸟转场"
+            aria-checked={!highContrast && !motionOff && value.flight} disabled={highContrast || motionOff} onClick={() => update({flight: !value.flight})}>
+            <span className="bw-switch"/>
+          </button>
+        </div>
         <Option label="减少动态效果" checked={motionOff} disabled={osReduced}
           description={osReduced ? '已跟随系统减少动态效果' : '保留状态文字，停用背景、过渡及路径动画'}
           onChange={() => update({reducedMotion: !value.reducedMotion})} />

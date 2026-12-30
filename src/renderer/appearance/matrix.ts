@@ -1,13 +1,14 @@
 /** A small orthographic scene for the Matrix theme. The board is cached at
  * device resolution. Only the prism, its lighting and traffic are animated. */
 import type { Drive, LinkState } from './linkMotion';
+import type { WingCue } from './wingCue';
 import { controlX, sceneOrigin, viewHeight, viewWidth } from './mounts';
 type Ctx = CanvasRenderingContext2D;
 type Point = [number,number];
 type Paint = string | CanvasGradient;
 export type CoreState = { state?: LinkState; down?: number; up?: number; daylight?: boolean };
 // Native clients animate independent foregrounds above a pre-rendered background.
-export type SceneFrame = CoreState & {drive:Drive; backgroundOnly?:boolean};
+export type SceneFrame = CoreState & {drive:Drive; backgroundOnly?:boolean; cue?:WingCue};
 
 const TAU = 2*Math.PI;
 const horizontal = .405;
@@ -218,7 +219,7 @@ function drawPrism(c:Ctx,t:number,power:number,scanning:boolean,day:boolean) {
 }
 const energy=(speed=0)=>Math.min(1,Math.log1p(Math.max(0,speed)/16384)/7);
 // Traces from the edge connector physically meet the prism's platform.
-function connector(c:Ctx,t:number,level:number,day:boolean) {
+function connector(c:Ctx,t:number,level:number,day:boolean,cue?:WingCue) {
   const x=controlX(c),y=-41;
   const cyan=day?'#007ec9':'#47e8ff';
   c.save();
@@ -226,6 +227,11 @@ function connector(c:Ctx,t:number,level:number,day:boolean) {
     const start:Point=[x-30,y+i*7],bend:Point=[x-52+i*6,y+i*7],end:Point=[63+i*6,-6+i*5];
     line(c,[start,bend,end],day?'#a5cae7':'#0c1a46',2.6);
     line(c,[start,bend,end],i?cyan:'#a284fa',.98);
+    if(cue && i===0 && cue.sweep>0 && cue.sweep<1) {
+      const u=cue.sweep;
+      const p:Point=[end[0]+(bend[0]-end[0])*u,end[1]+(bend[1]-end[1])*u];
+      c.globalAlpha=Math.sin(u*Math.PI);light(c,p,3.25,violet);c.globalAlpha=1;
+    }
     if(level>0) {
       const u=(t*.71+i*.26+1)%1;
       const pulse:Point=[bend[0]+(end[0]-bend[0])*u,bend[1]+(end[1]-bend[1])*u];
@@ -303,7 +309,7 @@ export function createMatrix(c:Ctx,thumbnail:boolean) {
       }
     }
     c.globalAlpha=1;
-    connector(c,input.drive.travel,intensity,day);
+    connector(c,input.drive.travel,intensity,day,input.cue);
     drawPrism(c,now,intensity,scanning,day);
     c.restore();
   };

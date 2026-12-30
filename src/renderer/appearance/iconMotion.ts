@@ -128,12 +128,29 @@ function choreograph(icon: SVGSVGElement, speed: number, easing: string): Animat
       draw(4, 60); draw(3, 125, true);
       pulse(1, '5px 19px', 240); pulse(0, '19px 19px', 325);
       break;
-    case 'git-fork':
-      // Unfold the fork from the stem, keeping the circles on its ends.
-      [1,2].forEach((i,n) => play(i,{transform:['none',n?'translateX(-3px)':'translateX(3px)',
-        n?'translateX(1px)':'translateX(-1px)','none']}, 630));
-      pivot(3, '12px 12px', 'scaleX(.5)', 'scaleX(1.16)');
-      pulse(0, '12px 18px', 205);
+    case 'split-route':
+      // Every end stays physically attached while the two lanes diverge.
+      pulse(4,'12px 19px');
+      [-1,1].forEach((side,i) => {
+        const x = 12 + side*7, delay = i*52;
+        const spread = [0,-3.3,.9,0].map(n => side*n);
+        play(i,{d:spread.map(dx => 'path("M12 16 C12 11 '+(x+dx)+' 14 '+(x+dx)+' 8")')},510,delay);
+        play(2+i,{transform:spread.map(dx => 'translateX('+dx+'px)')},510,delay);
+      });
+      break;
+    case 'split-apps':
+      // An assigned app departs from the group, then locks into its slot.
+      [[6.5,6.5],[17.5,6.5],[6.5,17.5],[17.5,17.5]].forEach(([x,y],i) => {
+        const home = x+'px '+y+'px';
+        const dx = x < 12 ? -1 : 1, dy = y < 12 ? -1 : 1;
+        const rest = i===3 ? 'rotate(45deg)' : 'none';
+        play(i,{transformOrigin:[home,home],transform:[rest,'translate('+(-1.6*dx)+'px,'+(-1.6*dy)+'px) scale(.9)',
+          'translate('+dx+'px,'+dy+'px) scale(.83) rotate('+(i===3 ? 64 : 0)+'deg)',rest]},485,i*27);
+      });
+      break;
+    case 'speed-dial':
+      pivot(2,'12px 14px','rotate(-98deg)','rotate(33deg)','rotate(-6deg)');
+      play(1,{opacity:[1,.3,1]},360,115);
       break;
     case 'waypoints':
       wave([1,3,5]);
@@ -176,7 +193,6 @@ function choreograph(icon: SVGSVGElement, speed: number, easing: string): Animat
       play(0, { transformOrigin: ['12px 12px','12px 12px'], transform: ['rotate(0deg)','rotate(128deg)','rotate(180deg)'] }, 730);
       pivot(1,'12px 12px','scale(.4)','scale(1.35)');
       break;
-    case 'gauge': pivot(0, '12px 14px', 'rotate(-105deg)', 'rotate(60deg)'); break;
     case 'clock3': case 'history':
       play(parts.length - 1, { transformOrigin: ['12px 12px','12px 12px'],
         transform: ['rotate(0deg)', name === 'history' ? 'rotate(-360deg)' : 'rotate(360deg)'] }, 690);
@@ -316,6 +332,22 @@ export function listenForIconMotion(navigation: HTMLElement) {
     selecting = selected;
     const animations = current = choreograph(icon, speed * (icon.closest('[data-nav]') ? 1.12 : 1), easing);
     if (!animations.length) { selecting=false; return; }
+    // Wait for the moving highlight to approach, keeping the original finish
+    // time and relative timing of the moving parts. Direct hovers start now.
+    if (selected && !icon.closest('[data-nav]:hover')) {
+      const marker = navigation.querySelector<HTMLElement>('.bw-nav-marker');
+      const travel = parseFloat(marker?.style.getPropertyValue('--travel') || '0');
+      if (travel > 0) {
+        const end = Math.max(...animations.map(a => Number(a.effect!.getComputedTiming().endTime)));
+        const lead = Math.min(travel * .38, end * .22);
+        const pace = 1 - lead / end;
+        for (const animation of animations) {
+          const effect = animation.effect!;
+          const {delay, duration} = effect.getComputedTiming();
+          effect.updateTiming({delay:lead + (delay ?? 0)*pace, duration:Number(duration)*pace});
+        }
+      }
+    }
     icon.dataset.bwMotion = '';
     void Promise.allSettled(animations.map(a => a.finished)).then(() => {
       if (current !== animations) return;

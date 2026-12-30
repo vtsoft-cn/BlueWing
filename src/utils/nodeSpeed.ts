@@ -1,7 +1,13 @@
 import type { DownloadResult, LatencyResult, ProxyNode } from '../types';
 
 export type SpeedMode = 'ping' | 'latency' | 'download' | 'full';
-type Stage = Exclude<SpeedMode, 'full'>;
+export type SpeedStage = Exclude<SpeedMode, 'full'>;
+export interface MeasurementProgress {
+  done: number;
+  total: number;
+  mode: SpeedMode;
+  phase: 'testing' | 'stopping' | 'saving';
+}
 
 export interface SpeedSample {
   ping?: number;
@@ -42,12 +48,12 @@ function valid(value: number) {
 // gates a proxy test. A cancelled run does not publish a partially measured row.
 export async function measureNode(
   api: Probes, node: ProxyNode, mode: SpeedMode, signal: AbortSignal,
-  onStage?: (stage: Stage) => void,
+  onStage?: (stage: SpeedStage, completed: Readonly<SpeedSample>) => void,
 ): Promise<SpeedSample | undefined> {
   const sample: SpeedSample = {};
   if (signal.aborted) return;
   if ((mode === 'ping' || mode === 'full') && supportsTcpPing(node)) {
-    onStage?.('ping');
+    onStage?.('ping', {});
     try { sample.ping = valid((await api.nodes.ping(node.server, node.port)).time); }
     catch { sample.ping = -1; }
   }
@@ -57,7 +63,7 @@ export async function measureNode(
   signal.addEventListener('abort', cancel, { once: true });
   try {
     if (mode === 'latency' || mode === 'full') {
-      onStage?.('latency');
+      onStage?.('latency', { ...sample });
       try {
         const result = await api.speedTest.testLatency(undefined, node.id);
         if (result.via !== 'proxy-probe' && result.via !== 'watchdog') {
@@ -73,7 +79,7 @@ export async function measureNode(
       }
     }
     if (!signal.aborted && (mode === 'download' || mode === 'full')) {
-      onStage?.('download');
+      onStage?.('download', { ...sample });
       try {
         const download = await api.speedTest.testDownload(undefined, node.id);
         if (typeof download === 'number') sample.downloadSpeed = valid(download);

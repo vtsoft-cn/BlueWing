@@ -284,6 +284,7 @@ function createWindow(): void {
 
   // 页头拖动兜底:窗口失焦(如 Alt+Tab)或关闭时停止移动循环,避免失控
   mainWindow.on('blur', stopHeaderDrag);
+  mainWindow.on('hide', stopHeaderDrag);
   mainWindow.on('closed', stopHeaderDrag);
 
   // Open any external http(s) links in default browser
@@ -996,7 +997,7 @@ for (const [name, handler] of Object.entries({
   save: (profile: unknown) => getCorporateVpn().save(profile),
   remove: (id: string) => getCorporateVpn().remove(id),
   connect: (id: string, password: string) => getCorporateVpn().connect(id, password),
-  disconnect: (id?: string) => getCorporateVpn().disconnect(id),
+  disconnect: (id?: string, expected?: import('../types/corporateVpn').VpnDisconnectCheck[]) => getCorporateVpn().disconnect(id, expected),
   discover: (id: string) => getCorporateVpn().discover(id),
   certificate: (id: string) => getCorporateVpn().certificate(id),
   respond: (id: string, generation: number, value: string, profileId: string) => getCorporateVpn().respond(id, generation, value, profileId),
@@ -1004,6 +1005,7 @@ for (const [name, handler] of Object.entries({
   savePassword: (id: string, password: string, remember: boolean) => getCorporateVpn().savePassword(id, password, remember),
   listHttp: (id: string) => getCorporateVpn().listHttp(id),
   readHttp: (id: string, name: string) => getCorporateVpn().readHttp(id, name),
+  readDiagnostics: (id: string, attempt?: string) => getCorporateVpn().readDiagnostics(id, attempt),
   openDiagnostics: async (id: string) => {
     const error = await shell.openPath(getCorporateVpn().diagnosticFile(id));
     if (error) throw new Error(error);
@@ -1159,7 +1161,7 @@ ipcMain.handle('system:getAppVersion', () => app.getVersion());
 // 用户手动连接/重启会取消待执行的 TUN 自动重连(用户意图优先,避免定时器
 // 迟到触发一次多余的停止-重启)
 let confirmingStop = false;
-async function toggleCore(connect: boolean) {
+async function toggleCore(connect: boolean, onStopAccepted?: () => void) {
   if (confirmingStop) return false;
   if (!connect) {
     const active = () => {
@@ -1182,12 +1184,17 @@ async function toggleCore(connect: boolean) {
       } finally { confirmingStop = false; }
     }
   }
+  // The dashboard can acknowledge the click as soon as confirmation passes.
+  // Proxy restoration and corporate teardown may precede the core event by seconds.
+  if (!connect) onStopAccepted?.();
   recovery.stop();
   cancelTunAutoRecovery(connect ? '用户手动连接' : '用户手动断开');
   return connect ? handleCoreStart({ userInitiated: true }) : handleCoreStop();
 }
 ipcMain.handle('core:start', () => toggleCore(true));
-ipcMain.handle('core:stop', () => toggleCore(false));
+ipcMain.handle('core:stop', ({sender}) => toggleCore(false, () => {
+  if (!sender.isDestroyed()) sender.send('core:stopAccepted');
+}));
 ipcMain.handle('core:getState', () => SingBoxManager.getInstance().getState());
 ipcMain.handle('core:getRuleHealth', () => SingBoxManager.getInstance().getRuleHealth());
 

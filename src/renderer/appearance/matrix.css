@@ -33,13 +33,12 @@ html[data-scene=matrix] .bw-titlebar h2::after {
   content:''; display:inline-block; width:18px; height:12px; margin-inline-start:12px; transform:skew(-22deg);
   background:linear-gradient(90deg,var(--bw-accent) 0 18%,transparent 18% 35%,var(--trace) 35% 53%,transparent 53% 70%,var(--bw-line) 70% 88%,transparent 88%);
 }
-html[data-scene=matrix].dark .bw-card {
-  background:linear-gradient(126deg,#102443a8,transparent 48%,#28246522),var(--bw-card);
-  box-shadow:inset 0 1px 0 #a0dfff0c,0 10px 28px #000d2b26;
+html[data-scene=matrix].dark {
+  --sheet:linear-gradient(126deg,#102443a8,transparent 48%,#28246522);
 }
 html[data-scene=matrix].dark .bw-card.bw-gateway {
   border-color:var(--trace);
-  box-shadow:0 0 24px #0067d01c;
+  box-shadow:var(--tile-shadow);
 }
 html[data-scene=matrix].dark .bw-gateway-main { background:linear-gradient(104deg,#0c2444,#09142a 41%,#101943); }
 html[data-scene=matrix].dark .bw-gateway-tools { background:linear-gradient(94deg,#091936,#151a3e); }
@@ -62,7 +61,7 @@ html[data-scene=matrix] .bw-leaders li button i {
   background-size:6px 100% !important;
   border-radius:1px; height:4px;
 }
-html[data-scene=matrix] .bw-quick-actions .bw-card:hover { border-color:var(--trace); box-shadow:0 0 16px var(--tech-glow); }
+html[data-scene=matrix] .bw-quick-actions .bw-card:hover { border-color:var(--trace); }
 html[data-scene=matrix] .bw-segment [aria-pressed=true] { text-shadow:0 0 10px var(--tech-glow); }
 html[data-scene=matrix]:not(.dark) :is(.bw-gateway-main, .bw-preview) .bw-scene {
   mask-image:linear-gradient(90deg,transparent 20%,#000 48%);

@@ -94,10 +94,10 @@ export interface Subscription {
   status: 'idle' | 'updating' | 'success' | 'error';
   errorMessage?: string;
   userInfo?: {
-    upload: number;
-    download: number;
-    total: number;
-    expire: number;
+    upload?: number;
+    download?: number;
+    total?: number;
+    expire?: number;
   };
 }
 
@@ -140,7 +140,11 @@ export interface SubscriptionReview {
   activeRemoved: boolean;
 }
 
-export type SubscriptionView = Subscription & { review?: SubscriptionReview };
+export type SubscriptionView = Subscription & {
+  review?: SubscriptionReview;
+  /** Only meaningful in the current session's log. Never persisted. */
+  failureAttempt?: string;
+};
 export type SubscriptionOutcome = boolean | 'review';
 
 export interface RouteRule {
@@ -363,6 +367,11 @@ export interface ApplicationIdentity {
   label: string;
   paths: string[];
   icon?: string;
+  lightIcon?: string;
+  /** The native icon reader was interrupted. Retry with the next short batch. */
+  iconPending?: boolean;
+  /** Session-only application ownership. Never a process routing key. */
+  applicationId?: string;
 }
 
 export interface InstalledAppInfo {

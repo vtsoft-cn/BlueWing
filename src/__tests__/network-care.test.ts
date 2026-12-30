@@ -6,6 +6,7 @@ import path from 'node:path';
 import http from 'node:http';
 import { once } from 'node:events';
 import { settingsReload } from '../utils/networkSettings';
+import { subscriptionUsage } from '../renderer/overview/subscriptionUsage';
 import { connectionAge, reviewBookmark, reviewConnection } from '../utils/networkReview';
 import { Database } from '../main/db/Database';
 import { BackupPreview } from '../main/db/backup/BackupPreview';
@@ -40,6 +41,36 @@ const base = refreshedNodes([],parse(tcp,udp),'s');
 const primary = base.find(n=>n.type==='vless')!, backup = base.find(n=>n.type==='hysteria2')!;
 const custom:ProxyNode = { ...primary, protocolFallbackId:backup.id, smuxMode:'parallel', starred:true, ping:27,
   lastTested:1720000000, trafficUp:128, trafficDown:512 };
+
+test('subscription balance needs both counters and never promotes a missing value to zero', () => {
+  assert.equal(subscriptionUsage(undefined), undefined);
+  assert.equal(subscriptionUsage({expire:0, total:0}), undefined);
+  assert.equal(subscriptionUsage({expire:Number.MAX_SAFE_INTEGER}), undefined);
+  for (const partial of [{total:100}, {total:100, download:95}, {total:100, upload:95}, {download:0, upload:20},
+      {total:100, upload:-1, download:90}]) {
+    const usage = subscriptionUsage(partial)!;
+    assert.ok(usage.traffic);
+    assert.equal(usage.fraction, undefined);
+    assert.equal(usage.balance, '');
+    assert.equal(usage.alert, '');
+  }
+  assert.equal(subscriptionUsage({total:100, upload:0, download:0})!.fraction, 0);
+  assert.equal(subscriptionUsage({total:100, upload:15, download:74})!.alert, '');
+  assert.equal(subscriptionUsage({total:100, upload:15, download:75})!.alert, '订阅流量剩 10.0 B');
+  assert.equal(subscriptionUsage({total:100, upload:15, download:105})!.fraction, 1);
+  assert.equal(subscriptionUsage({total:100, upload:15, download:85})!.alert, '订阅流量已用完');
+});
+test('subscription deadline is measured in seconds and is independent of usage', () => {
+  const now = 1800000000000;
+  const until = (seconds: number) => subscriptionUsage({expire:now / 1000 + seconds}, now)!;
+  assert.equal(until(0).alert, '订阅已到期');
+  assert.equal(until(0).traffic, '');
+  assert.equal(until(3599).alert, '订阅不足 1 小时');
+  assert.equal(until(7200).alert, '订阅剩 2 小时');
+  assert.equal(until(259200).alert, '订阅剩 3 天');
+  assert.equal(until(259201).alert, '');
+  assert.equal(until(259201).time, '剩 4 天');
+});
 
 function database(t:TestContext) {
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'bluewing-care-'));
@@ -261,7 +292,7 @@ test('automated refresh keeps valid local settings and never silently removes a 
   assert.equal(refresh.resolve('s',staged().token,'keep'),'bound');
   assert.equal(refresh.resolve('s',staged().token,'cancel'),'cancelled');
   assert.equal(db.getNodes().length,2);assert.equal(control.applied,1);
-  assert.equal(db.getSubscriptions()[0].userInfo?.total,10000);
+  assert.deepEqual(db.getSubscriptions()[0].userInfo,{total:10000});
   assert.equal(staged(),undefined);
 });
 test('one-click refresh applies harmless renames while explicit preview joins the same request before commit',async t=>{
@@ -345,8 +376,11 @@ test('failed parsing, stale downloads and URL replacement never replace good nod
   control.content='not a subscription';
   assert.equal(await refresh.update('s'),false);
   assert.equal(db.getSubscriptions()[0].status,'error');
+  assert.match(refresh.list()[0].failureAttempt!,/^[a-f0-9]{12}$/);
+  assert.equal('failureAttempt' in db.getSubscriptions()[0],false);
   control.content=tcp;
   const download=refresh.update('s');
+  assert.equal(refresh.list()[0].failureAttempt,undefined);
   assert.equal(refresh.update('s'),download);
   db.saveSubscriptions([{...sub,url:'https://other.example/'}]);
   assert.equal(await download,false);

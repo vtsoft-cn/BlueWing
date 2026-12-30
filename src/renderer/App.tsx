@@ -1,6 +1,8 @@
 import React, { useState, useEffect, useRef, useLayoutEffect, useMemo } from 'react';
 import { quickLatency } from '../utils/nodeSpeed';
+import { usePageHandoff } from './hooks/handoff';
 import { listenForChoiceDrags } from './hooks/choiceDrag';
+import { useWingFlight } from './appearance/wingFlight';
 import { Sidebar, NavTab, primaryPage, SectionNavigation } from './components/Sidebar';
 import { CredentialStorageNotice } from './components/CredentialStorageNotice';
 import { PageHeader } from './components/PageHeader';
@@ -16,14 +18,15 @@ import { applyAppearance } from './appearance/applyAppearance';
 import { PathExplorer } from './overview/PathExplorer';
 import { NetworkHistory, ProxyStatus, useNetworkCare, type HistoryFilter } from './overview/NetworkHistory';
 import { PendingChanges, useTaskGuard } from './overview/TaskGuard';
-import { Diagnostics } from './overview/Diagnostics';
+import { DiagnosticReturn, focusDiagnosticMatch, type DiagnosticMatch } from './overview/DiagnosticMatch';
+import { WindowActivities } from './overview/WindowActivities';
 import { useWebsiteTest } from './overview/useWebsiteTest';
 import { QualityPanel, useQuality } from './overview/QualityPanel';
 import { useExitChange, ExitNotice } from './overview/ExitNotice';
+import { OutletSwitcher, useOutletShortcut, useOutletStatus } from './overview/OutletSwitcher';
 import { createTrafficFeed, noTrafficUpdates } from './overview/history';
+import { knownApplication } from './components/AppIdentity';
 import { Dashboard } from './pages/Dashboard';
-import { Nodes } from './pages/Nodes';
-import { Subscriptions } from './pages/Subscriptions';
 import { useRecording } from './hooks/useRecording';
 import './pages/logs.css';
 import type { ApplyChoice, LogFocus } from '../types/networkCare';
@@ -40,6 +43,9 @@ import {
   TrafficStats,
 } from '../types';
 
+const Nodes = React.lazy(() => import('./pages/Nodes').then(page => ({ default: page.Nodes })));
+const Subscriptions = React.lazy(() => import('./pages/Subscriptions').then(page => ({ default: page.Subscriptions })));
+const Diagnostics = React.lazy(() => import('./overview/Diagnostics').then(page => ({ default: page.Diagnostics })));
 const Routing = React.lazy(() => import('./pages/Routing').then(page => ({ default: page.Routing })));
 const AppRouting = React.lazy(() => import('./pages/AppRouting').then(page => ({ default: page.AppRouting })));
 const DNS = React.lazy(() => import('./pages/DNS').then(page => ({ default: page.DNS })));
@@ -78,13 +84,17 @@ const emptyTraffic: TrafficStats = {
   latency: 0, uptime: 0, activeConnections: 0,
 };
 
+type SubscriptionTarget = { id: string; review?: boolean; attempt?: string };
+
 export const App: React.FC = () => {
   useEffect(listenForChoiceDrags, []);
   const [currentTab, showTab] = useState<NavTab>('dashboard');
+  const [inspection, inspect] = useState<DiagnosticMatch>();
+  const [sourceTarget, setSourceTarget] = useState<SubscriptionTarget>();
   // Keep the current page visible while loading a local chunk. A stable
   // boundary outside the keyed page avoids a flash on rapid tab changes.
-  const setCurrentTab = React.useCallback((tab: NavTab) => {
-    React.startTransition(() => showTab(tab));
+  const setCurrentTab = React.useCallback((tab: NavTab, visit?: DiagnosticMatch, target?: SubscriptionTarget) => {
+    React.startTransition(() => { showTab(tab); inspect(visit); setSourceTarget(target); });
   }, []);
   const updateBadge = useUpdateBadge();
   const photo = useWindowPhoto();
@@ -94,6 +104,15 @@ export const App: React.FC = () => {
   const page = primaryPage(currentTab);
   const scroller = useRef<HTMLElement>(null);
   useLayoutEffect(() => { if (scroller.current) scroller.current.scrollTop = 0; }, [currentTab]);
+  const rememberHandoff = usePageHandoff(scroller, currentTab);
+  useLayoutEffect(() => {
+    const area = scroller.current;
+    if (!area || !inspection) return;
+    if (area.querySelector('[data-diagnostic-match]')) return focusDiagnosticMatch(area);
+    // A second locate may first need to clear the local rules filter.
+    const frame = requestAnimationFrame(() => focusDiagnosticMatch(area));
+    return () => cancelAnimationFrame(frame);
+  }, [currentTab, inspection]);
   const previewScroll = useRef<number | null>(null);
   useLayoutEffect(() => {
     const area = scroller.current;
@@ -125,10 +144,15 @@ export const App: React.FC = () => {
     setCompanyPaths(company);
     setCurrentTab('paths');
   };
-  const backToHistory = () => setCurrentTab('history');
+  const openSource = (id?:string, review = false) => setCurrentTab('subscriptions', undefined, id ? {id,review} : undefined);
+  const openGroup = (id:string) => setCurrentTab('nodes', undefined, {id});
   const [historyFilter, setHistoryFilter] = useState<HistoryFilter>({filter:'all',app:''});
   const [logFocus, setLogFocus] = useState<LogFocus>();
   const openLogs = (event?: LogFocus) => { setLogFocus(event); setCurrentTab('logs'); };
+  const openSourceLog = (id:string, attempt:string) => {
+    setLogFocus(undefined);
+    setCurrentTab('logs', undefined, {id,attempt});
+  };
   const navigate = (tab: NavTab) => {
     if (tab === 'logs') return openLogs();
     if (tab === 'diagnostics') setFocusApp(undefined);
@@ -139,6 +163,9 @@ export const App: React.FC = () => {
   };
 
   const [coreState, setCoreState] = useState<string>('stopped');
+  // Reflect preparation immediately, including the time spent restoring the
+  // system proxy before the core itself starts stopping. Never fake success.
+  const [preparing, setPreparing] = useState<{phase:'starting' | 'stopping'}>();
   const network = useNetworkCare();
   const recording = useRecording();
   const guard = useTaskGuard(coreState === 'running', network.pending);
@@ -195,7 +222,7 @@ export const App: React.FC = () => {
     },
   });
 
-  const [feed] = useState(() => createTrafficFeed(emptyTraffic));
+  const [feed] = useState(() => createTrafficFeed(emptyTraffic, knownApplication));
   const showsTraffic = visibleTab === 'dashboard' || currentTab === 'paths' || currentTab === 'app-routing' || currentTab === 'diagnostics';
   const {traffic, history} = React.useSyncExternalStore(showsTraffic ? feed.subscribe : noTrafficUpdates, feed.snapshot);
 
@@ -259,6 +286,7 @@ export const App: React.FC = () => {
     if (window.electronAPI) {
       const unsubState = window.electronAPI.core.onStateChange((state) => {
         coreEventSeqRef.current++;
+        setPreparing(undefined);
         setCoreState(state);
         if (state !== 'running') feed.clear();
       });
@@ -319,18 +347,28 @@ export const App: React.FC = () => {
   const dashboardLook = useMemo(() => connectionLook(appearance, photo.hideArt), [appearance, photo.hideArt]);
   useEffect(()=>{if(currentTab!=='appearance')previewStyle(null);},[currentTab]);
   useLayoutEffect(() => applyAppearance(appearance, isDark), [isDark, settings.theme, appearance]);
+  const powerState = preparing?.phase ?? coreState;
+  const { beginFlight, previewFlight } = useWingFlight(powerState, currentTab === 'dashboard' && !editor, appearance);
 
   // Connect Toggle
   const handleToggleConnect = async () => {
     if (!window.electronAPI) return;
-    if (coreState === 'running') {
-      await window.electronAPI.core.stop();
-    } else {
-      await window.electronAPI.core.start();
+    const connect = coreState !== 'running';
+    const cancelFlight = beginFlight(connect);
+    const request = {phase:connect ? 'starting' : 'stopping'} as const;
+    if (connect) setPreparing(request);
+    let ok = false;
+    try {
+      ok = connect ? await window.electronAPI.core.start()
+        : await window.electronAPI.core.stop(() => setPreparing(request));
+    } finally {
+      if (!ok) cancelFlight?.();
+      // An earlier IPC call may resolve while the opposite action is starting.
+      setPreparing(current => current===request ? undefined : current);
     }
   };
 
-  const { change, selectNode: handleSelectNode, selectRecommendation, selectDirect: handleSelectDirect, undo } = useExitChange({
+  const { change, recent, selectNode: handleSelectNode, selectRecommendation, selectDirect: handleSelectDirect, undo } = useExitChange({
     nodes, activeNodeId, settings, setActiveNodeId, setSettings, confirmReload: guard.confirmReload,
   });
 
@@ -471,12 +509,15 @@ export const App: React.FC = () => {
   }, []);
 
   const activeNode = nodes.find((n) => n.id === activeNodeId) || nodes[0];
+  const outlet = useOutletStatus(nodes, activeNode, settings, coreState === 'running');
+  const outletBusy = powerState === 'starting' || powerState === 'stopping' || change?.state === 'switching';
+  const picker = useOutletShortcut(outletBusy || !!editor);
 
   return (
     <div className="bw-workspace h-screen w-screen flex flex-col overflow-hidden">
       <WindowBackdrop scene={appearance.scene || DEFAULT_SCENE} dark={isDark}/>
       {/* Workspace Body: Sidebar 通顶 + 右侧(页头 + 内容);空白区域可拖动窗口 */}
-      <div className="bw-layout flex-1 flex overflow-hidden" inert={!!editor}>
+      <div className="bw-layout flex-1 flex overflow-hidden" inert={!!editor || !!picker.source}>
         <Sidebar
           recording={recording.status === 'recording'}
           currentTab={visibleTab}
@@ -487,18 +528,23 @@ export const App: React.FC = () => {
         {/* Right Column: PageHeader + Main Content */}
         <div className="bw-desk flex-1 flex flex-col overflow-hidden min-w-0">
           <div className="bw-top-frame">
-            <PageHeader
-              notice={change && currentTab !== 'vpn-access' ? <ExitNotice change={change} undo={undo} /> : undefined}
-              coreState={coreState}
-              activeNodeName={settings.routingMode === 'direct' || nodes.length === 0 ? '本机直连' : activeNode?.name}
-              latency={settings.routingMode === 'direct' || !activeNode ? undefined : quickLatency(activeNode)}
-            />
+            <PageHeader coreState={powerState} outlet={
+              <ExitNotice change={change} undo={undo} name={outlet.displayed?.name ?? '本机直连'}
+                latency={powerState === 'running' && outlet.displayed ? quickLatency(outlet.displayed) : undefined}
+                choose={picker.launch} busy={outletBusy} expanded={!!picker.source}/>
+            }/>
+            <WindowActivities page={currentTab} website={website} navigate={navigate}/>
             <VpnAccessStatus onOpen={() => openAccess()} />
           </div>
           <CredentialStorageNotice />
 
           <React.Suspense fallback={<p role="status">正在打开页面…</p>}>
-          <main ref={scroller} key={page} data-page={visibleTab} className={`flex-1 min-h-0 no-drag ${currentTab === 'vpn-access' ? 'overflow-hidden' : 'overflow-y-auto'}`}>
+          {inspection && inspection.page === currentTab && <DiagnosticReturn match={inspection}
+            present={((currentTab === 'dns' ? dns.hosts : rules) ?? []).some(row => row.id === inspection.id)}
+            back={() => setCurrentTab('diagnostics', inspection)} locate={() => inspect({...inspection})}
+            clear={() => inspect(undefined)}/>}
+          <main ref={scroller} key={page} data-page={visibleTab} onClickCapture={rememberHandoff}
+            className={`flex-1 min-h-0 no-drag ${currentTab === 'vpn-access' ? 'overflow-hidden' : 'overflow-y-auto'}`}>
           <div className={`bw-content bw-page-enter ${currentTab === 'vpn-access' ? 'h-full min-h-0' : ''}`}>
             <SectionNavigation currentTab={visibleTab} updateBadge={updateBadge} onSelectTab={navigate}/>
             {['dashboard','diagnostics','system-proxy'].includes(currentTab) &&
@@ -510,7 +556,7 @@ export const App: React.FC = () => {
               value={historyFilter} change={setHistoryFilter}/>}
             {currentTab === 'appearance' && <AppearancePanel hidden={editor === 'dashboard'} onAdjustPhoto={() => setPreviewPage('dashboard')}
               value={savedAppearance} preview={stylePreview} onPreview={previewStyle} mode={settings.theme}
-              dark={isDark} onHome={() => navigate('dashboard')}
+              dark={isDark} onHome={() => navigate('dashboard')} onPreviewFlight={outletBusy ? undefined : previewFlight}
               onChange={(appearance, theme) => handleUpdateSettings({ appearance, theme })} />}
             {currentTab === 'paths' && <PathExplorer nodes={nodes} traffic={traffic}
               running={coreState === 'running'} initialApp={focusApp} initialCompany={companyPaths}
@@ -518,19 +564,20 @@ export const App: React.FC = () => {
             {currentTab === 'website' && <WebsiteTest test={website} node={activeNode?.name}
                 onNodes={() => navigate('nodes')} onRules={openRule} onDns={() => navigate('dns')}/>}
             {currentTab === 'diagnostics' && <Diagnostics nodes={nodes} rules={rules} settings={settings}
+              previous={inspection} inspect={match => { setRuleDraft(undefined); setCurrentTab(match.page, match); }}
               apps={traffic.applications??[]} network={network} paths={openPaths} focus={focusApp} logs={openLogs}
-              onTest={origin => { website.edit(origin); navigate('website'); }}
+              testing={website.busy || website.pending} onTest={origin => { website.edit(origin); navigate('website'); }}
               activeNodeId={activeNodeId} coreState={coreState} appRules={appRules}
               onAccess={openAccess} onNavigate={navigate} dns={dns} onRule={openRule} />}
             {visibleTab === 'dashboard' && (
               <Dashboard
                 website={website}
                 coreState={coreState}
+                powerState={powerState}
                 onToggleConnect={handleToggleConnect}
                 nodes={nodes}
-                activeNodeId={activeNodeId}
-                onSelectNode={handleSelectNode}
-                onSelectDirect={handleSelectDirect}
+                outlet={outlet}
+                onChoose={picker.launch}
                 traffic={traffic}
                 settings={settings}
                 onUpdateSettings={handleUpdateSettings}
@@ -549,6 +596,7 @@ export const App: React.FC = () => {
 
             {currentTab === 'nodes' && (
               <Nodes
+                initialGroup={sourceTarget?.id} openSource={openSource}
                 navigate={navigate}
                 confirmReload={guard.confirmReload}
                 running={coreState === 'running'}
@@ -557,17 +605,20 @@ export const App: React.FC = () => {
                 onSelectNode={handleSelectNode}
                 onSelectDirect={handleSelectDirect}
                 directSelected={settings.routingMode === 'direct' || nodes.length === 0}
+                pendingExit={change?.state === 'switching' ? change.to : undefined}
                 selectionDisabled={change?.state === 'switching' || coreState === 'starting' || coreState === 'stopping'}
                 subscriptions={subscriptions}
               />
             )}
 
             {currentTab === 'subscriptions' && (
-              <Subscriptions subscriptions={subscriptions} navigate={navigate} nodes={nodes} running={coreState === 'running'}/>
+              <Subscriptions subscriptions={subscriptions} navigate={navigate} nodes={nodes} running={coreState === 'running'}
+                activeNode={settings.routingMode === 'direct' ? undefined : activeNode}
+                openNodes={openGroup} openLogs={openSourceLog} initial={sourceTarget}/>
             )}
 
               {currentTab === 'routing' && (
-                <Routing initialHost={ruleDraft}
+                <Routing initialHost={ruleDraft} match={inspection}
                   rules={rules}
                   activeNodeId={activeNodeId}
                   onSaveRules={handleSaveRules}
@@ -581,7 +632,8 @@ export const App: React.FC = () => {
                 <AppRouting appRules={appRules} nodes={nodes} applications={traffic.applications} onSaveAppRules={handleSaveAppRules} onOpenRouting={() => openRule()} />
               )}
 
-              {currentTab === 'dns' && <DNS dns={dns} onSaveDns={handleSaveDns} />}
+              {currentTab === 'dns' && <DNS dns={dns} onSaveDns={handleSaveDns}
+                matchId={inspection?.id} initialName={inspection?.check.destination.host}/>}
               {currentTab === 'vpn-access' && (
                 <VpnAccess initialAdd={access.add} initialProfileId={access.id} initialWebsite={access.website} settings={settings} coreState={coreState}
                   publicProxy={{ enabled: !!activeNode && settings.routingMode !== 'direct', name: activeNode?.name, mode: settings.routingMode }} />
@@ -594,6 +646,7 @@ export const App: React.FC = () => {
                 <SpeedTest
                   running={coreState === 'running'}
                   nodes={nodes}
+                  subscriptions={subscriptions}
                   activeNodeId={activeNodeId}
                   onSelectNode={handleSelectNode}
                 />
@@ -601,7 +654,8 @@ export const App: React.FC = () => {
               )}
 
               {currentTab === 'logs' && (
-                <Logs key={logFocus?.logId} initialFocus={logFocus} recording={recording} back={backToHistory}/>
+                <Logs key={logFocus?.logId ?? sourceTarget?.attempt} initialFocus={logFocus} initialAttempt={sourceTarget?.attempt}
+                  recording={recording} back={() => sourceTarget ? openSource(sourceTarget.id) : setCurrentTab('history')}/>
               )}
 
               {currentTab === 'backup' && (
@@ -636,6 +690,10 @@ export const App: React.FC = () => {
 
       {editor && <PhotoEditor page={editor} onPreview={setPreviewPage}
         hasArt={appearance.scene !== 'minimal'} onClose={() => setPreviewPage(null)}/>}
+
+      {picker.source && <OutletSwitcher nodes={nodes} groups={subscriptions} outlet={outlet} recent={recent}
+        busy={outletBusy} running={coreState === 'running'} control={settings.clashApiEnabled !== false}
+        picker={picker} select={id => id === undefined ? handleSelectDirect() : handleSelectNode(id)} visit={navigate}/>}
 
       {/* 全局轻提示与确认对话框 */}
       <ToastHost />

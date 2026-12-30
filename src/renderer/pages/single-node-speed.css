@@ -1,0 +1,44 @@
+.sheet.bw-single-speed { width: min(520px, 100% - 24px); }
+.bw-single-speed > div { padding: 20px; }
+.bw-single-speed header, .bw-single-speed footer, .bw-probe-metrics span {
+  display: flex; align-items: center; gap: 10px;
+}
+.bw-single-speed header > div { flex: 1; min-width: 0; }
+.bw-single-speed header :is(h3, p) { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.bw-single-speed header p, .bw-probe-hint, .bw-probe-issue {
+  color: var(--bw-muted); font-size: 12px; line-height: 1.6; overflow-wrap: anywhere;
+}
+.bw-single-speed header p { margin-top: 2px; }
+.bw-single-speed header button:last-child { width: 32px; height: 32px; color: var(--bw-muted); }
+.bw-single-speed header button:last-child:hover { background: var(--bw-tint); color: var(--bw-accent); }
+.bw-single-speed :is(header, footer) button:disabled { opacity: .55; cursor: not-allowed; }
+.bw-probe-metrics {
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin: 20px 0 12px;
+}
+.bw-probe-metrics button {
+  display: grid; gap: 8px; padding: 14px 12px; position: relative; overflow: hidden;
+  background: var(--bw-base); color: var(--bw-ink); text-align: left; font-variant-numeric: tabular-nums;
+  border: 1px solid var(--bw-line); border-radius: var(--bw-control, 10px);
+  transition: background .18s, border-color .18s;
+}
+.bw-probe-metrics button:disabled { cursor: default; opacity: 1; }
+.bw-probe-metrics :is(button:enabled:hover, [aria-busy=true]) {
+  border-color: var(--bw-accent); background: var(--bw-tint);
+}
+.bw-probe-metrics span { font-size: 12px; gap: 6px; color: var(--bw-muted); }
+.bw-probe-metrics svg, .bw-probe-metrics [aria-busy=true] strong { color: var(--bw-accent); }
+.bw-probe-metrics strong { line-height: 28px; font-size: 18px; font-weight: 650; }
+.bw-probe-metrics small { font-size: 11px; color: var(--bw-muted); font-weight: 450; }
+.bw-probe-metrics strong small { margin-left: 4px; }
+.bw-probe-metrics [data-error=true] strong, .bw-probe-issue, .bw-single-speed .bw-probe.bw-button { color: var(--bw-warn); }
+.bw-probe-metrics [aria-busy=true]::after {
+  content: ""; position: absolute; bottom: 0; height: 2px; inset-inline: 0; background: var(--bw-accent);
+}
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-effect=none]) .bw-probe-metrics [aria-busy=true]::after {
+    width: 38%; animation: bw-probe-sample 1.15s ease-in-out infinite;
+  }
+}
+@keyframes bw-probe-sample { from { translate: -100% 0; } to { translate: 270% 0; } }
+.bw-single-speed footer { margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--bw-line); justify-content: flex-end; }
+.bw-single-speed footer button { width: 110px; height: 36px; }

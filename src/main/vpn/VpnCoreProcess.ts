@@ -15,6 +15,33 @@ export interface VpnCoreEvent {
   data?: any;
   code?: string;
 }
+
+// Only expose known failure metadata. Never spread a native payload into the
+// state tree, which is also used by the home screen and by browser clients.
+export function failureFields(data?: {stage?:unknown; serverCode?:unknown; endpoint?:unknown; tunnelStatus?:unknown}) {
+  return {
+    ...(typeof data?.stage === 'string' && data.stage && {stage:data.stage}),
+    ...(typeof data?.serverCode === 'string' && data.serverCode && {serverCode:data.serverCode}),
+    ...(typeof data?.endpoint === 'string' && data.endpoint && {endpoint:data.endpoint}),
+    ...(typeof data?.tunnelStatus === 'number' && Number.isInteger(data.tunnelStatus) &&
+      data.tunnelStatus > 0 && data.tunnelStatus <= 255 && {tunnelStatus:data.tunnelStatus}),
+  };
+}
+
+/** A request may fail before the session starts. Preserve what the native API
+ * sent, keeping machine-readable fields separate from the error text. */
+export class VpnRequestError extends Error {
+  readonly fields: ReturnType<typeof failureFields>;
+  get stage() { return this.fields.stage; }
+  get serverCode() { return this.fields.serverCode; }
+  readonly code?: string;
+  constructor(code: string | undefined, data?: {message?:unknown; stage?:unknown; serverCode?:unknown; endpoint?:unknown; tunnelStatus?:unknown}) {
+    super(typeof data?.message === 'string' && data.message ? data.message :
+      typeof data?.serverCode === 'string' && data.serverCode ? data.serverCode : code || 'CORE_FAILED');
+    this.fields = failureFields(data);
+    this.code = code;
+  }
+}
 export function childEnvironment(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   return Object.fromEntries(
     Object.entries(env).filter(
@@ -119,8 +146,8 @@ export class VpnCoreProcess extends EventEmitter {
         stdio: ['pipe', 'pipe', 'pipe'],
       });
       this.child = child;
-      child.stdin.on('error', () => {
-        if (this.child === child) this.emit('fault', 'CORE_PIPE_CLOSED');
+      child.stdin.on('error', error => {
+        if (this.child === child) this.emit('fault', 'CORE_PIPE_CLOSED', error);
       });
       let ready = false;
       const timer = setTimeout(() => {
@@ -144,7 +171,7 @@ export class VpnCoreProcess extends EventEmitter {
           clearTimeout(request.timer);
           this.pending.delete(e.id);
           if (e.type === 'error')
-            request.reject(new Error(e.code || 'CORE_FAILED'));
+            request.reject(new VpnRequestError(e.code, e.data));
           else request.resolve(e);
         }
         this.emit('event', e);
@@ -152,16 +179,16 @@ export class VpnCoreProcess extends EventEmitter {
       child.stdout.on('data', (chunk) => {
         try {
           decoder.push(chunk);
-        } catch {
-          this.emit('fault', 'CORE_PROTOCOL_INVALID');
+        } catch (error) {
+          this.emit('fault', 'CORE_PROTOCOL_INVALID', error);
           child.kill();
         }
       });
       // Never forward raw native stderr: upstream panic/logs can contain authentication material.
       child.stderr.resume();
-      child.on('error', () => {
+      child.on('error', error => {
         clearTimeout(timer);
-        reject(new Error('CORE_SPAWN_FAILED'));
+        reject(new VpnRequestError('CORE_SPAWN_FAILED', {stage:'spawn', message:error.message}));
       });
       child.on('close', () => {
         clearTimeout(timer);

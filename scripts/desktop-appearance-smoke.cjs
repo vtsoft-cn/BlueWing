@@ -92,7 +92,11 @@ module.exports = async function checkAppearance({js, ready, click, press, fill, 
         const layout=document.querySelector('.bw-layout'),name='--photo-cards';
         const prior=layout.style.getPropertyValue(name);
         const swatch=document.createElement('canvas').getContext('2d');
-        const surfaces=${JSON.stringify(selectors)}.map(selector=>layout.querySelector(selector));
+        const surfaces=${JSON.stringify(selectors)}.map(selector=>{
+          const el=layout.querySelector(selector);
+          if(!el)throw new Error('Missing wallpaper surface '+selector);
+          return el;
+        });
         const samples=[];
         try{
           for(const value of [prior,...${JSON.stringify(values)}]){
@@ -112,7 +116,7 @@ module.exports = async function checkAppearance({js, ready, click, press, fill, 
       await tab('VPN 接入');
       await ready('!!document.querySelector(".vpn-connection-card")');
       const [vpn,opaque,clear]=await surfaceAlpha([
-        '.vpn-multi-summary','.vpn-profile-item.selected','.vpn-connection-card','.vpn-flow-strip','.vpn-outlet-item'
+        '.vpn-multi-summary','.vpn-profile-item.selected','.vpn-connection-card','.vpn-routing-overview','.vpn-outlet-item'
       ],['20%','75%']);
       assert.ok(vpn.every((v,i)=>clear[i]<v && v<opaque[i]),'VPN surfaces follow photo transparency '+vpn);
       await tab('流量路径');

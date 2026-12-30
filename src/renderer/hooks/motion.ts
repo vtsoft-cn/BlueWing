@@ -5,6 +5,14 @@ export const reduceMotion = () => typeof document !== 'undefined' && (
   window.matchMedia('(prefers-reduced-motion: reduce)').matches
 );
 
+/** Only interpolate nearby scrolls. A jump between distant results should
+ * not force the user to watch every intervening card pass by. */
+export function revealItem(el: HTMLElement) {
+  const rect = el.getBoundingClientRect();
+  const close = rect.bottom > -innerHeight && rect.top < 2 * innerHeight;
+  el.scrollIntoView({block:'nearest', inline:'nearest', behavior: close && !reduceMotion() ? 'smooth' : 'instant'});
+}
+
 /** Measure the selected item only when the selection or its size changes.
  * No cloned text and no stale timers when the user clicks through a row. */
 export function useSelectionMotion(selected: string | number | boolean) {
@@ -37,14 +45,54 @@ export function useSelectionMotion(selected: string | number | boolean) {
   return ref;
 }
 
-const ease = 'cubic-bezier(.2,.8,.24,1)';
+export const listEase = 'cubic-bezier(.2,.78,.22,1)';
+const rowAnimation = 'bw-list-motion';
+const originInView = new WeakMap<HTMLElement, number>();
+
+/** A menu or keyboard move may also scroll the list. Bring the final slot
+ * into view before layout, but start the animation at the original screen
+ * position even if the two rows are many screens apart. */
+export function moveRowInView(row: HTMLElement, target: HTMLElement, commit: () => void) {
+  const list = row.parentElement!;
+  const y = target.offsetTop + (target.offsetTop > row.offsetTop ? target.offsetHeight - row.offsetHeight : 0);
+  const top = Math.max(y + row.offsetHeight - list.clientHeight, Math.min(list.scrollTop, y));
+  if (top === list.scrollTop) return commit();
+  const before = row.getBoundingClientRect().top;
+  list.scrollTop = top;
+  originInView.set(row, before - list.getBoundingClientRect().top - list.clientTop);
+  try { commit(); } finally { originInView.delete(row); }
+}
+
+/** Hand an interrupted list transition over to direct manipulation without
+ * snapping to the row's layout slot. Return the offset still on screen. */
+export function takeRowMotion(row: HTMLElement) {
+  const active = row.getAnimations().filter(a => a.id === rowAnimation);
+  if (!active.length) return 0;
+  const transform = getComputedStyle(row).transform;
+  active.forEach(a => a.cancel());
+  return transform === 'none' ? 0 : new DOMMatrixReadOnly(transform).m42;
+}
+
+export function returnRow(row: HTMLElement) {
+  const transform = getComputedStyle(row).transform;
+  if (transform === 'none' || new DOMMatrixReadOnly(transform).isIdentity) return;
+  const animation = row.animate([{transform}, {transform:'none'}],
+    {id:rowAnimation, duration:200, easing:listEase});
+  row.dataset.rankMotion = 'return';
+  const done = () => {
+    if (row.dataset.rankMotion === 'return' && !row.getAnimations().some(a => a.id === rowAnimation))
+      delete row.dataset.rankMotion;
+  };
+  animation.onfinish = done;
+  animation.oncancel = done;
+}
 type Position = { x: number; y: number };
 
 /** Track keyed nodes in layout coordinates, independent of the scroll offset.
  * A ranking can scroll in its own container or in a parent (the dialog table). */
 export function useListMotion<T extends HTMLElement>(
   key: string,
-  scope: 'all' | 'viewport' = 'all',
+  scope: 'all' | 'viewport' | 'grid' = 'all',
   scrollRef?: RefObject<HTMLElement | null>,
 ) {
   const ref = useRef<T>(null);
@@ -65,8 +113,11 @@ export function useListMotion<T extends HTMLElement>(
 
     const viewport = scope === 'viewport';
     const animate = !reduceMotion() && last.current.size > 0;
-    const top = viewport ? scroller.scrollTop : 0;
-    const height = viewport ? scroller.clientHeight : Infinity;
+    // A card grid scrolls with the page. Skip off-screen rows just like the
+    // ranking list, even if a filter replaces an entire page of cards.
+    const grid = scope === 'grid';
+    const top = viewport ? scroller.scrollTop : grid && animate ? -container.getBoundingClientRect().top : 0;
+    const height = viewport ? scroller.clientHeight : grid ? window.innerHeight : Infinity;
     const visible = (y: number, h: number) => y < top + height && y + h > top;
     const positions = new Map<HTMLElement, Position>();
     const moves: {row: HTMLElement; start: number; end: number; x: number; entering: boolean}[] = [];
@@ -75,19 +126,32 @@ export function useListMotion<T extends HTMLElement>(
     // a slot for next time, even if a large list just reversed completely.
     if (viewport || container.childElementCount <= 300) {
       for (const row of Array.from(container.children) as HTMLElement[]) {
-        if (viewport && !row.matches('button,li,tr')) continue;
+        if (viewport && !row.matches('button,li,tr,[role="button"]')) continue;
         const pos = {x: row.offsetLeft, y: row.offsetTop};
         positions.set(row, pos);
         if (!animate) continue;
         const old = last.current.get(row);
         const interrupted = moving.current.has(row);
-        if (!interrupted && old && old.x === pos.x && old.y === pos.y) continue;
+        if (!interrupted && old && old.x === pos.x && old.y === pos.y && !row.hasAttribute('data-preview')) continue;
         const transform = (interrupted || row.hasAttribute('data-preview')) && getComputedStyle(row).transform;
         const current = transform && transform !== 'none' ? new DOMMatrixReadOnly(transform) : undefined;
         const x = (old?.x ?? pos.x) - pos.x + (current?.m41 ?? 0);
-        const y = (old?.y ?? pos.y) - pos.y + (current?.m42 ?? 0);
+        const screenY = viewport ? originInView.get(row) : undefined;
+        const y = screenY === undefined
+          ? (old?.y ?? pos.y) - pos.y + (current?.m42 ?? 0)
+          : screenY + top - pos.y;
         if (old && !x && !y) continue;
         let start = y, end = 0;
+        if (grid) {
+          const h = row.offsetHeight;
+          if (!visible(pos.y, h) && !visible(pos.y+y, h)) continue;
+          // Distant results enter from the nearest edge. They should not
+          // streak through rows that did not move during the filter.
+          if (Math.abs(y)>height) {
+            if (!visible(pos.y,h)) continue;
+            start = Math.sign(y)*Math.min(h,64);
+          }
+        }
         if (viewport) {
           const h = row.offsetHeight;
           const arrives = visible(pos.y, h);
@@ -107,9 +171,9 @@ export function useListMotion<T extends HTMLElement>(
       const animation = row.animate(entering
         ? [{opacity:0,transform:'translateY(-6px)'},{opacity:1,transform:'translateY(0)'}]
         : [{ transform: `translate3d(${x}px,${start}px,0)` }, { transform: `translate3d(0,${end}px,0)` }],
-        {duration: entering ? 185 : viewport ? 320 : 240, easing: ease});
+        {id:rowAnimation, duration: entering ? 185 : viewport ? 320 : 240, easing: listEase});
       moving.current.set(row, animation);
-      animation.onfinish = () => {
+      animation.oncancel = animation.onfinish = () => {
         if (moving.current.get(row) !== animation) return;
         moving.current.delete(row);
         row.removeAttribute('data-rank-motion');

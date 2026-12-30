@@ -6,7 +6,7 @@ import fs from 'fs';
 import path from 'path';
 import { LogManager } from '../main/log/LogManager';
 import { Database } from '../main/db/Database';
-import { detectRegion } from '../renderer/pages/Nodes';
+import { detectRegion } from '../utils/nodeRegion';
 import { ProxyNode } from '../types';
 
 const TEST_DB_DIR = path.resolve(__dirname, 'temp_db_ui_log_test');
@@ -72,6 +72,11 @@ describe('Geographic Region Detection', () => {
 
     const unknown = detectRegion('自定义节点', '192.168.1.1');
     assert.equal(unknown.id, 'other');
+    assert.equal(detectRegion('Node 01', 'status.example.org').id, 'other');
+    assert.equal(detectRegion('Australia 01').id, 'au');
+    assert.equal(detectRegion('Russia').id, 'ru');
+    assert.equal(detectRegion('东京', 'hk.example.org').id, 'jp');
+    assert.equal(detectRegion('专线', 'de02.example.org').id, 'de');
   });
 });
 

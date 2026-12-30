@@ -1,4 +1,5 @@
 import type { ProxyNode } from '../types';
+import { formatEndpoint } from './ip';
 
 /** Preserve connection-critical fields when a copied node is imported again. */
 export function vlessShareLink(node: ProxyNode): string {
@@ -30,6 +31,5 @@ export function vlessShareLink(node: ProxyNode): string {
   }
   if (node.insecure !== undefined) query.set('allowInsecure', node.insecure ? '1' : '0');
   if (node.xhttpExtraHeaders) query.set('extra', JSON.stringify({ headers: node.xhttpExtraHeaders }));
-  const host = node.server.includes(':') && !node.server.startsWith('[') ? `[${node.server}]` : node.server;
-  return `vless://${encodeURIComponent(node.uuid || '')}@${host}:${node.port}?${query}#${encodeURIComponent(node.name)}`;
+  return `vless://${encodeURIComponent(node.uuid || '')}@${formatEndpoint(node.server, node.port)}?${query}#${encodeURIComponent(node.name)}`;
 }

@@ -121,6 +121,19 @@ exports.test=async ({handle,js,page,click,ready,shot,press})=>{
   await visible('确认合并');
   await click('.bw-sync-close');
   await ready('!document.querySelector(".bw-sync")');
+  // Leaving the dialog after starting a drag inside it is not a backdrop click.
+  await press('扫码同步');
+  const title=await js('(()=>{const b=document.getElementById("bw-sync-title").getBoundingClientRect();return {x:Math.round(b.x+b.width/2),y:Math.round(b.y+b.height/2)}})()');
+  const outside={x:10,y:100};
+  const mouse=(type,where)=>page.sendInputEvent({type,...where,button:'left',clickCount:1});
+  mouse('mouseDown',title);
+  mouse('mouseMove',outside);
+  mouse('mouseUp',outside);
+  await wait(260);
+  assert.equal(await js('!!document.querySelector(".bw-sync[open]:not([data-exiting])")'),true);
+  mouse('mouseDown',outside);
+  mouse('mouseUp',outside);
+  await ready('!document.querySelector(".bw-sync")');
   assert.equal(writes,2);
   console.log('PASS QR screen to image and synthetic webcam, explicit overwrite and merge, inactive camera denied, resume missing frame and cancel');
 };

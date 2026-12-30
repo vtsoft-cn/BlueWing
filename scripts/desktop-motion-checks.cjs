@@ -3,7 +3,7 @@
 const assert = require('node:assert/strict');
 const { setTimeout: wait } = require('node:timers/promises');
 
-module.exports = async function checkTrafficMotion({page, js, ready, click, press, tab, geometry, apps, applyPreview}) {
+module.exports = async function checkTrafficMotion({ipcMain, settings, page, js, ready, click, press, fill, tab, geometry, apps, applyPreview}) {
   const locationOf = async selector => js(`(()=>{
     const bounds=document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();
     return {x:Math.round(bounds.left+bounds.width/2),y:Math.round(bounds.top+bounds.height/2)};
@@ -18,6 +18,31 @@ module.exports = async function checkTrafficMotion({page, js, ready, click, pres
     if (hold && type==='mouseMove') await ready(`window.dragPoint==='${pt.x},${pt.y}'`);
     await wait(delay);
   };
+  const blur = () => js('window.dispatchEvent(new Event("blur"));void 0');
+  const key = async keyCode => {
+    page.sendInputEvent({type:'keyDown',keyCode});
+    page.sendInputEvent({type:'keyUp',keyCode});
+    await wait(60);
+  };
+  const header = await locationOf('header.bw-window');
+  const moves=[];
+  const begin=()=>moves.push('start'), finish=()=>moves.push('end');
+  ipcMain.on('window:drag-begin',begin);
+  ipcMain.on('window:drag-end',finish);
+  try {
+    for (const interrupt of [blur,()=>key('Escape')]) {
+      await pointer('mouseMove',header);
+      await pointer('mouseDown',header,true);
+      await interrupt();
+      await wait(80);
+      assert.equal(moves.at(-1),'end','title drag must stop on interruption, before mouseup');
+      await pointer('mouseUp',header);
+    }
+    assert.deepEqual(moves,['start','end','start','end']);
+  } finally {
+    ipcMain.removeListener('window:drag-begin',begin);
+    ipcMain.removeListener('window:drag-end',finish);
+  }
   // Read the painted transform (not just the requested CSS variable). A
   // stale frame between blur, click and React's selection commit is visible.
   async function watchLanding(selector) {
@@ -36,7 +61,7 @@ module.exports = async function checkTrafficMotion({page, js, ready, click, pres
         } else {
           const s=getComputedStyle(track,knob?'::after':'::before');
           const m=s.transform==='none'?new DOMMatrixReadOnly():new DOMMatrixReadOnly(s.transform);
-          pos=knob ? m.m41 : vertical ? m.m42+parseFloat(s.height)/2 : parseFloat(s.left)+m.m41+parseFloat(s.width)/2;
+          pos=knob ? parseFloat(s.translate) : vertical ? m.m42+parseFloat(s.height)/2 : parseFloat(s.left)+m.m41+parseFloat(s.width)/2;
         }
         window.releaseFrames.push(Math.round(pos*10)/10);
         window.releaseFrame=requestAnimationFrame(read);
@@ -53,6 +78,20 @@ module.exports = async function checkTrafficMotion({page, js, ready, click, pres
     };
   }
 
+  // Probe the painted glass, not just data attributes. Press must lift it
+  // before capture and release must ease it back without resizing the label.
+  async function expectLift(selector,held) {
+    await ready(`(()=>{
+      const el=document.querySelector(${JSON.stringify(selector)});
+      const tab=el.querySelector(':scope.bw-section-tabs > span');
+      const css=getComputedStyle(tab || el, tab ? null : el.matches('.bw-switch') ? '::after' : '::before');
+      const [x,y=x]=css.scale==='none'?[1]:css.scale.split(' ').map(Number);
+      return css.transitionProperty.includes('scale') && (${held}
+        ? x>1 && y>1.03 && Math.max(x,y)<=1.15
+        : x===1 && y===1);
+    })()`);
+  }
+
   async function scrub(track,start,dest,{outside=false,reverse=false,escape=false,grab=0,gap=0}={}) {
     const a=await locationOf(track+' '+start);
     const b=await locationOf(track+' '+dest);
@@ -62,6 +101,7 @@ module.exports = async function checkTrafficMotion({page, js, ready, click, pres
     const between={x:Math.round(a.x*.44+b.x*.56),y:Math.round(a.y*.44+b.y*.56)};
     await pointer('mouseMove',a);
     await pointer('mouseDown',a,true);
+    if(axis==='x') await expectLift(track,true);
     await pointer('mouseMove',between,true);
     const read = () => js(`(()=>{
       const bar=document.querySelector(${JSON.stringify(track)});
@@ -89,6 +129,7 @@ module.exports = async function checkTrafficMotion({page, js, ready, click, pres
     if (verify && track === '.bw-policy') await applyPreview();
     await ready('!document.querySelector("[data-scrub],[data-aim]")');
     if(verify) { await wait(210); await verify(); }
+    if(axis==='x') await expectLift(track,false);
   }
   const sendRates=async (numbers, names=apps)=>{
     const applications=names.map((name,i)=>({
@@ -133,6 +174,13 @@ module.exports = async function checkTrafficMotion({page, js, ready, click, pres
   page.sendInputEvent({type:'keyUp',keyCode:'Escape'});
   await pointer('mouseUp',at(.37));
   assert.equal((await measure()).time,picked.time,'Escape cancels');
+  await pointer('mouseDown',at(.37),true);
+  await pointer('mouseMove',at(.15),true);
+  await blur();
+  await pointer('mouseMove',at(.31),true);
+  await pointer('mouseUp',at(.31));
+  assert.equal((await measure()).time,picked.time,'window blur rolls back the held sample');
+  assert.equal((await measure()).held,false);
   await click('.bw-replay');
   assert.equal((await measure()).picked,'false');
   console.log('PASS graph tracking, sample confirmation and cancel');
@@ -154,7 +202,7 @@ module.exports = async function checkTrafficMotion({page, js, ready, click, pres
   await click(effect);
   await wait(290);
   const target=await js('document.querySelector(".bw-select-list button:nth-child(3)").textContent');
-  await scrub('.bw-select-list','button:first-child','button:nth-child(3)');
+  await scrub('.bw-select-list','button:nth-child(2)','button:nth-child(3)');
   await ready('!document.querySelector(".bw-select-list")');
   assert.equal(await readEffect(),target);
   await click(effect);
@@ -162,6 +210,24 @@ module.exports = async function checkTrafficMotion({page, js, ready, click, pres
   await scrub('.bw-select-list','button:nth-child(3)','button:first-child');
   await ready('!document.querySelector(".bw-select-list")');
   assert.equal(await readEffect(),original);
+  const radius='[aria-label=卡片圆角]';
+  await js('document.querySelector("[aria-label=卡片圆角]").scrollIntoView({block:"center"})');
+  await wait(250);
+  const point=await locationOf(radius);
+  const originalRadius = await js('document.querySelector("[aria-label=卡片圆角]").value');
+  const saved = settings.appearance.details?.radius;
+  for (const interrupt of [()=>key('Escape'),blur]) {
+    await pointer('mouseMove',point);
+    await pointer('mouseDown',point,true);
+    await pointer('mouseMove',{...point,x:point.x-48},true);
+    await key('Shift');
+    assert.equal(settings.appearance.details?.radius,saved,'unrelated keyup must not save');
+    await interrupt();
+    await pointer('mouseMove',{...point,x:point.x+50},true);
+    await pointer('mouseUp',{...point,x:point.x+50},false,180);
+    assert.equal(await js('document.querySelector("[aria-label=卡片圆角]").value'),originalRadius);
+    assert.equal(settings.appearance.details?.radius,saved,'cancelled native slider committed');
+  }
   await press('配色动效');
   console.log('PASS profile and dropdown dragging with independent actions');
 
@@ -254,8 +320,21 @@ module.exports = async function checkTrafficMotion({page, js, ready, click, pres
   await click('.bw-auto-order');
   await wait(365);
   assert.deepEqual(await order(),first.slice().reverse());
-  await scrub('.bw-app-list','button:nth-child(2)','button:nth-child(5)',{grab:7,gap:4});
+  await js('document.querySelector("[aria-label=搜索应用]").focus()');
+  await scrub('.bw-app-list','button:nth-child(3)','button:nth-child(5)',{grab:7,gap:4});
   assert.equal(await chosen(),first[0]);
+
+  // Escape before the drag threshold cancels even an inactive press.
+  const range='[aria-label=路径统计时段]';
+  const inactive=await locationOf(range+' button:last-child');
+  await pointer('mouseMove',inactive);
+  await pointer('mouseDown',inactive,true);
+  await expectLift(range,true);
+  assert.deepEqual(await locationOf(range+' button:last-child'),inactive,'pressed text should stay still');
+  await key('Escape');
+  await pointer('mouseUp',inactive);
+  await expectLift(range,false);
+  assert.equal(await js('document.querySelector("[aria-label=路径统计时段] button").ariaPressed'),'true');
 
   // Shared hit testing across lists, tabs, policies and switches.
   await scrub('[aria-label=路径统计时段]','button:first-child','button:last-child',{outside:true});
@@ -265,17 +344,22 @@ module.exports = async function checkTrafficMotion({page, js, ready, click, pres
   assert.deepEqual(await order(),first);
   await scrub('.bw-section-tabs','[data-target=paths]','[data-target=diagnostics]',{reverse:true});
   assert.equal((await geometry()).tab,'paths');
-  await scrub('.bw-section-tabs','[data-target=paths]','[data-target=diagnostics]',{gap:9});
+  await scrub('.bw-section-tabs','[data-target=website]','[data-target=diagnostics]',{gap:9});
   assert.equal((await geometry()).tab,'diagnostics');
-  // Hovering over an inactive item is still a preview. A press on that
-  // item must never pick up the marker on the other side of the group.
+  // Pressing an inactive item leaves the page alone until intentional drag
+  // and release. A cancelled drag returns to the active page, not the origin.
   const start=await locationOf('[data-nav=nodes]');
   const goal=await locationOf('[data-nav=vpn-access]');
   await pointer('mouseMove',start);
   await pointer('mouseDown',start,true);
-  await pointer('mouseMove',goal,true);
+  await pointer('mouseMove',{x:start.x,y:start.y+2},true);
   assert.equal(await js('document.querySelector(".bw-nav-list").hasAttribute("data-scrub")'),false);
+  await pointer('mouseMove',goal,true);
+  assert.equal(await js('document.querySelector(".bw-nav-list [data-aim]")?.dataset.nav'),'vpn-access');
+  assert.equal((await geometry()).tab,'diagnostics');
+  await key('Escape');
   await pointer('mouseUp',goal);
+  await ready('!document.querySelector("[data-scrub],[data-aim]")');
   assert.equal((await geometry()).tab,'diagnostics');
   const source=await locationOf('[data-nav=paths]');
   const heading=await locationOf('.bw-nav-list section:nth-child(3) h2');
@@ -286,13 +370,13 @@ module.exports = async function checkTrafficMotion({page, js, ready, click, pres
   await pointer('mouseUp',heading);
   await ready('!document.querySelector("[data-scrub]")');
   assert.equal((await geometry()).tab,'diagnostics');
-  await scrub('.bw-nav-list','[data-nav=paths]','[data-nav=app-routing]',{grab:8,gap:6});
+  await scrub('.bw-nav-list','[data-nav=nodes]','[data-nav=app-routing]',{grab:8,gap:6});
   assert.equal((await geometry()).tab,'app-routing');
   const policies=()=>js('document.querySelector(".bw-policy")?.getAttribute("data-action")');
   const old=await policies();
   await scrub('.bw-policy','button:first-child','button:nth-child(3)',{reverse:true});
   assert.equal(await policies(),old,'preview must not commit');
-  await scrub('.bw-policy','button:first-child','button:nth-child(3)',{escape:true});
+  await scrub('.bw-policy','button:nth-child(2)','button:nth-child(3)',{escape:true});
   assert.equal(await policies(),old,'Escape must not commit');
   // Simulate a delayed state commit while the rest of the renderer is
   // painting. Even here, no frame may expose the previous position.
@@ -315,10 +399,12 @@ module.exports = async function checkTrafficMotion({page, js, ready, click, pres
   assert.equal(await state(),'true');
   await pointer('mouseMove',side(7));
   await pointer('mouseDown',side(7),true);
+  await expectLift(sw+' .bw-switch',true);
   await pointer('mouseMove',side(-7),true);
   assert.equal(await state(),'true','switch preview should not commit');
   await pointer('mouseMove',side(8),true);
   await pointer('mouseUp',side(8),false,230);
+  await expectLift(sw+' .bw-switch',false);
   assert.equal(await state(),'true','switch should stay checked after reversing');
   for (const dir of [1,-1]) {
     await pointer('mouseMove',side(dir*7));
@@ -364,6 +450,43 @@ module.exports = async function checkTrafficMotion({page, js, ready, click, pres
   assert.equal(await scrollTop(),anchor);
   await js('document.documentElement.removeAttribute("data-reduce-motion");void 0');
   await js("window.removeEventListener('pointermove',window.dragProbe,true);delete window.dragProbe;delete window.dragPoint");
+  // A multi-process app occupies one rank. Its individual processes must
+  // still be searchable, inspectable, and selectable for diagnostics.
+  await sendRates([100,50,110],['bw-fixture-editor.exe','bw-fixture-worker.exe','bw-fixture-browser.exe']);
+  await ready('document.querySelectorAll(".bw-app-list button").length===2 && document.querySelector(".bw-app-list").innerText.includes("演示编辑器")');
+  await fill('.bw-inspect-list input[type=search]','bw-fixture-worker.exe');
+  await ready('document.querySelectorAll(".bw-app-list button").length===1');
+  await click('.bw-app-list button');
+  assert.equal(await chosen(),'演示编辑器');
+  const beforeTitle=await locationOf('.bw-usage-title h3');
+  await click('.bw-usage-title summary');
+  await ready('document.querySelector(".bw-usage-title details")?.open');
+  assert.deepEqual(await locationOf('.bw-usage-title h3'),beforeTitle,'disclosure must not move the app name');
+  assert.equal(await js('document.querySelectorAll(".bw-process-entry").length'),2);
+  await ready('document.querySelector(".bw-usage-title .bw-appmark img")?.naturalWidth > 0');
+  assert.ok(await js('!!document.querySelector(".bw-app-list [aria-pressed=true] .bw-appmark img")'),
+    'the sibling icon must replace the fallback after an interrupted lookup');
+  assert.equal(await js('document.querySelector(".bw-usage-metrics strong").textContent'),'150.0 KB/s');
+  assert.equal(await js('document.querySelector(".bw-usage tbody td:last-child").textContent'),'4');
+  await click('.bw-process-entry button[aria-label="排查 bw-fixture-worker.exe"]');
+  await ready('document.querySelector("select[aria-label=排查应用]")?.value==="bw-fixture-worker.exe"');
+  await tab('应用分流');
+  await ready('document.querySelector(".bw-recent-apps")?.innerText.includes("演示编辑器 · bw-fixture-editor.exe")');
+  assert.ok(await js('document.querySelector(".bw-recent-apps").innerText.includes("演示编辑器 · bw-fixture-worker.exe")'),
+    'process-specific routing actions must remain distinguishable');
+  await tab('首页');
+  await ready('document.querySelectorAll(".bw-leaders li").length===2');
+  assert.equal(await js('document.querySelector(".bw-leaders li strong").textContent'),'演示编辑器');
+  assert.ok(await js('!!document.querySelector(".bw-leaders li:first-child img")'));
+  assert.equal(await js('document.querySelector(".bw-leaders li b").textContent'),'150.0 KB/s');
+  await click('.bw-rates button:first-child');
+  await ready('document.querySelectorAll(".bw-rank-table tbody tr").length===2');
+  assert.equal(await js('document.querySelector(".bw-rank-table tbody td:nth-child(2)").textContent'),'150.0 KB/s');
+  await click('[aria-label=统计时段] button:nth-child(2)');
+  assert.equal(await js('document.querySelectorAll(".bw-rank-table tbody tr").length'),2);
+  await click('[aria-labelledby=traffic-title] [aria-label=关闭]');
+  await ready('!document.querySelector(".bw-rank-table")');
+  console.log('PASS grouped dashboard, rank dialog, path totals, process search and diagnostic selection');
   console.log('PASS first hover, continuous marker release, off-centre grip, group gaps and delayed selection');
   console.log('PASS long ranking, viewport budget and reduced motion');
   console.log('PASS live ordering, hold, hover preview, locked detail and pointer drag release/cancel');

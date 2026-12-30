@@ -10,7 +10,7 @@ import { WebsiteTests } from '../main/net/WebsiteTests';
 import { CorporatePolicy } from '../main/vpn/CorporatePolicy';
 import { ProfileRepository } from '../main/vpn/ProfileRepository';
 import { websiteInput } from '../utils/website';
-import { finding, problem } from '../utils/websiteResult';
+import { finding, nextWebsiteRetry, problem } from '../utils/websiteResult';
 import { firstByte, runningWebsite, type WebsiteRun } from '../types/website';
 import { websiteFixture } from '../../scripts/website-fixture.cjs';
 
@@ -18,6 +18,22 @@ const host = 'probe.example.org';
 const target = { url: 'http://' + host + '/probe?token=do-not-send#private', seconds: 0 } as const;
 const binary = path.resolve(process.platform === 'win32' ? 'bin/sing-box.exe' : 'work/linux-cores/sing-box');
 const native = { skip: !fs.existsSync(binary), timeout: 30000 };
+
+test('website countdown follows the next idle route without hiding a pending request', () => {
+  const run: WebsiteRun = { ...target, seconds: 300, id: 'x', node: 'A', startedAt: 0,
+    rule: { stage: 'idle', remaining: 57 }, global: { stage: 'response' } };
+  assert.equal(nextWebsiteRetry(run), undefined);
+  run.global = { stage: 'idle', remaining: 55 };
+  assert.equal(nextWebsiteRetry(run), 55);
+  run.global = { stage: 'idle', failure: 'closed', remaining: 54 };
+  assert.equal(nextWebsiteRetry(run), 57);
+  run.rule = { stage: 'idle', remaining: 0 };
+  assert.equal(nextWebsiteRetry(run), 0);
+  run.rule = { stage: 'reuse' };
+  assert.equal(nextWebsiteRetry(run), undefined);
+  run.rule = { stage: 'done' };
+  assert.equal(nextWebsiteRetry(run), undefined);
+});
 
 function context(t: TestContext, port = 8080): WebsiteContext {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bluewing-site-'));

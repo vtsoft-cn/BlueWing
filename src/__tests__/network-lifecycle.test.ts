@@ -159,12 +159,19 @@ test('main and tray stop names the active company sessions; cancel and supersede
     }},
   };
   vm.runInNewContext(entryFunctions(['toggleCore']),context);
-  assert.equal(await context.toggleCore(false),false);
+  let accepted = 0;
+  const acknowledge = () => {
+    assert.equal(stopCalls,0,'acknowledge before proxy restoration starts');
+    accepted++;
+  };
+  assert.equal(await context.toggleCore(false,acknowledge),false);
   answer=1;
-  assert.equal(await context.toggleCore(false),false);
+  assert.equal(await context.toggleCore(false,acknowledge),false);
+  assert.equal(accepted,0);
   assert.equal(stopCalls,0);
   assert.equal(recoveryStops,0);
-  assert.equal(await context.toggleCore(false),true);
+  assert.equal(await context.toggleCore(false,acknowledge),true);
+  assert.equal(accepted,1);
   assert.equal(recoveryStops,1);
   assert.equal(stopCalls,1);
 });

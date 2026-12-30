@@ -1,10 +1,11 @@
 import { useId, useLayoutEffect, useRef } from 'react';
+import { greetScene } from '../appearance/wingCue';
 import artwork from '../../images/compact.svg?raw';
 import { reduceMotion } from '../hooks/motion';
 
 // Lift, downstroke and a tucked recovery. Keep the same path commands and
 // shoulder in every pose. The feather shares the front wing's trailing tip.
-const poses = {
+export const wingPoses = {
   back: [
     'M61 54C53 25 32 19 24 1C10 16 20 41 38 54Z',
     'M61 54C47 36 25 44 6 34C12 55 29 64 43 58Z',
@@ -22,26 +23,40 @@ const poses = {
   ],
 };
 
-function startFlight(mark: SVGSVGElement) {
+function brandArtwork(id: string) {
+  const xml = artwork.replaceAll('id="', 'id="'+id).replaceAll('url(#', 'url(#'+id);
+  const svg = new DOMParser().parseFromString(xml, 'image/svg+xml').documentElement;
+  return document.importNode(svg, true) as unknown as SVGSVGElement;
+}
+
+function beatWings(mark: SVGSVGElement, beat: number, iterations = Infinity) {
   const get = (part: string) => mark.querySelector<SVGElement>('[data-part="'+part+'"]')!;
-  const beat = 800;
   const animations: Animation[] = [];
   const play = (part: string, frames: Keyframe[], duration: number) => {
-    animations.push(get(part).animate(frames, { duration, iterations: Infinity }));
+    animations.push(get(part).animate(frames, { duration, iterations }));
   };
-  for (const key of Object.keys(poses) as (keyof typeof poses)[]) {
+  for (const key of Object.keys(wingPoses) as (keyof typeof wingPoses)[]) {
     const rest = get(key).getAttribute('d')!;
     // The far wing leads. Carry velocity through recovery and the loop seam.
     const offsets = key === 'back' ? [0, .15, .47, .7, 1] : [0, .2, .53, .76, 1];
     const easing = ['cubic-bezier(.27,.55,.55,1)', 'cubic-bezier(.42,0,.5,1)',
       'cubic-bezier(.4,0,.66,.55)', 'cubic-bezier(.32,.35,.7,.78)'];
-    play(key, [rest, ...poses[key], rest].map((d,i) => ({
+    play(key, [rest, ...wingPoses[key], rest].map((d,i) => ({
       d: 'path("' + d + '")', offset: offsets[i], easing: easing[i] ?? 'linear',
     })), beat);
   }
   // Lift follows the downstroke. The globe and the orbit stay fixed.
   play('bird', ['none','translateY(1.3px) rotate(1deg)','translate(.6px,-2.3px) rotate(-2deg)','none']
     .map((transform,i) => ({transform,offset:[0,.28,.65,1][i],easing:'ease-in-out'})), beat);
+  return animations;
+}
+
+function startFlight(mark: SVGSVGElement, beat: number) {
+  const animations = beatWings(mark, beat);
+  const play = (part: string, frames: Keyframe[], duration: number) => {
+    const target = mark.querySelector<SVGElement>('[data-part="'+part+'"]')!;
+    animations.push(target.animate(frames, { duration, iterations: Infinity }));
+  };
   play('eye', [1,1,.12,1,1].map((v,i)=>({transform:'scaleY('+v+')',offset:[0,.74,.76,.79,1][i]})), beat*4);
   play('trail', [
     {strokeDashoffset:'0', opacity:0}, {strokeDashoffset:'-11', opacity:.95, offset:.1},
@@ -62,11 +77,10 @@ export function BrandMark({ size }: { size: number }) {
   useLayoutEffect(() => {
     const host = root.current!;
     // Namespace the gradient references when the About and sidebar marks coexist.
-    const xml = artwork.replaceAll('id="', 'id="'+id).replaceAll('url(#', 'url(#'+id);
-    const svg = new DOMParser().parseFromString(xml, 'image/svg+xml').documentElement;
-    const mark = document.importNode(svg, true) as unknown as SVGSVGElement;
+    const mark = brandArtwork(id);
     host.replaceChildren(mark);
     const preference = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const highContrast = window.matchMedia('(forced-colors: active)');
     let active: Animation[] = [];
     let blend: Animation[] = [];
     const stop = () => {
@@ -75,7 +89,10 @@ export function BrandMark({ size }: { size: number }) {
       active = [];
       blend = [];
     };
-    const change = () => { if (reduceMotion() || document.hidden) stop(); };
+    const still = () => reduceMotion() || document.hidden || highContrast.matches ||
+      document.documentElement.dataset.effect === 'none';
+    const change = () => { if (still()) stop(); };
+    const tempo = () => Math.min(1.4,Math.max(.65,Number(getComputedStyle(host).getPropertyValue('--bw-icon-speed')) || 1));
     // A re-entry during landing blends from the visible pose into the new
     // wingbeat. Read once per pointer boundary, never on an animation frame.
     const interrupt = () => {
@@ -94,30 +111,57 @@ export function BrandMark({ size }: { size: number }) {
       return (duration: number) => pose.map(({target,frame}) =>
         target.animate([frame, {}], { duration, easing: 'cubic-bezier(.22,.61,.36,1)' }));
     };
-    const enter = (event: PointerEvent) => {
-      if (event.pointerType === 'touch' || reduceMotion() || document.hidden) return;
+    const lift = (greet=false) => {
+      if (still() || !mark.querySelector('[data-part=bird]')) return;
       const resume = interrupt();
-      active = startFlight(mark);
+      const beat = 800 * tempo();
+      active = startFlight(mark, beat);
+      if (greet && host.closest('.bw-brand') && document.documentElement.hasAttribute('data-wing-response')) {
+        greetScene(beat);
+      }
       blend = resume(140);
+    };
+    const enter = (event: PointerEvent) => { if (event.pointerType !== 'touch') lift(true); };
+    const land = () => { if (host.matches(':hover')) lift(); };
+    const flutter = () => {
+      if (document.hidden || reduceMotion() || !mark.querySelector('[data-part=bird]')) return;
+      const resume = interrupt();
+      const beat=510*tempo();
+      active = beatWings(mark,beat,1);
+      // At compact heights keep the orbit in the brand and send the
+      // glint around it, clear of the first menu row.
+      active.push(mark.querySelector('[data-part=trail]')!.animate([
+        {opacity:0,strokeDashoffset:'0'}, {opacity:.96,strokeDashoffset:'-21',offset:.24},
+        {opacity:0,strokeDashoffset:'-92'},
+      ],{duration:beat}));
+      blend = resume(95);
     };
     const leave = () => {
       const settle = interrupt();
       active = settle(220);
     };
     const observer = new MutationObserver(change);
-    observer.observe(document.documentElement,{attributes:true,attributeFilter:['data-reduce-motion']});
+    observer.observe(document.documentElement,{attributes:true,attributeFilter:['data-reduce-motion','data-effect']});
+    host.addEventListener('bw-takeoff',stop);
+    host.addEventListener('bw-land',land);
+    host.addEventListener('bw-flutter',flutter);
     host.addEventListener('pointerenter',enter);
     host.addEventListener('pointerleave',leave);
     host.addEventListener('pointercancel',stop);
     document.addEventListener('visibilitychange',change);
     preference.addEventListener('change',change);
+    highContrast.addEventListener('change',change);
     return () => {
       stop(); observer.disconnect(); host.replaceChildren();
+      host.removeEventListener('bw-takeoff',stop);
+      host.removeEventListener('bw-land',land);
+      host.removeEventListener('bw-flutter',flutter);
       host.removeEventListener('pointerenter',enter);
       host.removeEventListener('pointerleave',leave);
       host.removeEventListener('pointercancel',stop);
       document.removeEventListener('visibilitychange',change);
       preference.removeEventListener('change',change);
+      highContrast.removeEventListener('change',change);
     };
   },[id]);
   return <span className="bw-brand-mark no-drag" ref={root} style={{width:size,height:size}} aria-hidden="true"/>;

@@ -133,7 +133,17 @@ export function AppRouting({appRules,nodes,applications = [],onSaveAppRules,onOp
   const blocked = new Set(appRules.map(row=>keyOf(row.exePath)));
   const recent = applications.filter(a=>valid(file(a.name)) && !blocked.has(keyOf(a.name)) &&
     a.downloadSpeed + a.uploadSpeed > 0).slice(0,6);
-  const identity = useAppDirectory([...appRules.map(r=>r.exePath), ...recent.map(a=>a.name)]);
+  // Rules target individual executable names, even when traffic is shown
+  // as a single application. Identify same-title processes before filtering.
+  const names = [...appRules.map(r=>r.exePath), ...recent.map(a=>a.name)];
+  const identity = useAppDirectory(names);
+  const labels = new Map<string,number>();
+  for (const name of names) {
+    const { label } = identity(name);
+    labels.set(label,(labels.get(label) ?? 0) + 1);
+  }
+  const ruleLabel = ({label,process}:ReturnType<typeof identity>) =>
+    (labels.get(label) ?? 0) > 1 ? label + ' · ' + process : label;
   const rows = appRules.filter(r=>[r.name,r.exePath,identity(r.exePath).label]
     .join(' ').toLowerCase().includes(query.trim().toLowerCase()));
   const list = useListMotion<HTMLDivElement>(JSON.stringify(rows.map(r=>r.id)));
@@ -164,7 +174,7 @@ export function AppRouting({appRules,nodes,applications = [],onSaveAppRules,onOp
       <div ref={list} className="bw-app-policies">
         {rows.map(r=>{
           const info=identity(r.exePath);
-          const label=info.label;
+          const label=ruleLabel(info);
           const sample=traffic.get(keyOf(r.exePath));
           const paths = sample?.paths?.filter(p=>p.active || p.downloadSpeed || p.uploadSpeed) ?? [];
           const routes = [...new Set(paths.map(p=>describeOutlet(p.tag,nodes,snapshot).name))].join('、');
@@ -194,7 +204,7 @@ export function AppRouting({appRules,nodes,applications = [],onSaveAppRules,onOp
         const info=identity(app.name);
         return <div key={app.name}>
           <AppMark identity={info}/>
-          <span className="bw-app-copy" title={info.detail}><strong>{info.label}</strong>
+          <span className="bw-app-copy" title={info.detail}><strong>{ruleLabel(info)}</strong>
             <small>{formatSpeed(app.downloadSpeed+app.uploadSpeed)}</small></span>
           <button className="bw-link" disabled={busy} onClick={()=>void add(app.name,'direct',info.label)}>直连</button>
           <button className="bw-link" disabled={busy} onClick={()=>void add(app.name,'proxy',info.label)}>走代理</button>

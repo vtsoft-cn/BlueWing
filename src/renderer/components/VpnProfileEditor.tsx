@@ -11,7 +11,6 @@ import {
   Globe2,
   KeyRound,
   LoaderCircle,
-  LockKeyhole,
   Network,
   RefreshCw,
   Settings2,
@@ -25,12 +24,15 @@ import {
   VpnProtocol,
 } from '../../types/corporateVpn';
 import { vpnProviders } from '../vpn/providers';
+import { vpnErrorText } from '../vpn/connection';
 import { vpnTrafficModes } from '../../utils/vpnRouting';
-import { parseVpnGatewayUrl } from '../../utils/vpnGateway';
+import { vpnLoginEntry } from '../../utils/vpnLogin';
+import { DEFAULT_VPN_PORT, vpnAlias, vpnProfileName } from '../../utils/vpnGateway';
+import { useVpnAccount, useVpnGateway } from '../hooks/useVpnGateway';
 import { VpnTargetsFields } from './VpnTargetsFields';
 import { Button } from './ui';
 import { Portal } from './Portal';
-import { Select } from './Select';
+import { NativeSelect, Select } from './Select';
 import { toast } from './Toast';
 import { useModalExit } from '../hooks/useModalExit';
 import { modalOverlayClass, modalPopClass, useBackdrop } from './ModalShell';
@@ -50,7 +52,7 @@ export const newVpnProfile = (protocol: VpnProtocol = 'easyconnect'): VpnProfile
   id: '',
   name: '',
   protocol,
-  gateway: { host: '', port: protocol === 'softether' ? 5555 : 10443 },
+  gateway: { host: '', port: DEFAULT_VPN_PORT },
   username: '',
   authMethod: 'auth/psw',
   loginDomain: protocol === 'softether' ? 'VPN' : '',
@@ -82,16 +84,21 @@ export function VpnProfileEditor({
   initialTab = 'connection',
   readOnly = false,
   passwordSaved = false,
+  canConnect,
 }: {
   profile: VpnProfile;
   encryptionAvailable: boolean;
   onClose: () => void;
-  onSaved: (profile: VpnProfile, keepOpen?: boolean) => Promise<void>;
+  canConnect: boolean;
+  onSaved: (profile: VpnProfile, options?: { keepOpen?: boolean; connectPassword?: string }) => Promise<void>;
   initialTab?: 'connection' | 'routing' | 'advanced';
   readOnly?: boolean;
   passwordSaved?: boolean;
 }) {
-  const [form, setForm] = useState(() => structuredClone(profile));
+  const [form, setForm] = useState(() => ({...structuredClone(profile), name: vpnAlias(profile)}));
+  const server = useVpnGateway(profile.gateway, form.protocol);
+  const sms = form.authMethod === 'auth/smsCheckCode';
+  const account = useVpnAccount(form.username, sms);
   const [domains, setDomains] = useState(
     profile.targets.flatMap((t) => t.domains).join('\n'),
   );
@@ -107,24 +114,32 @@ export function VpnProfileEditor({
   const tabStrip = useSelectionMotion(tab);
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
+  const [partialSave, setPartialSave] = useState(false);
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [confirmation, setConfirmation] = useState<'discard'>();
   const root = useRef<HTMLDivElement>(null);
   const initial = useRef(JSON.stringify({ form, domains, cidrs, hosts, password: '' }));
-  const dirty =
-    JSON.stringify({ form, domains, cidrs, hosts, password }) !== initial.current;
+  const dirty = JSON.stringify({ form, domains, cidrs, hosts, password }) !== initial.current ||
+    (server.gateway ? server.gateway.host !== form.gateway.host || server.gateway.port !== form.gateway.port : !!server.address || !!form.gateway.host);
   const provider = vpnProviders[form.protocol];
+  // aTrust may offer SMS or several different login domains. Let the gateway
+  // identify the method before asking for credentials on a new connection.
+  const discoverFirst = !profile.id && provider.authDiscovery;
+  const directSetup = !profile.id && !provider.authDiscovery && canConnect && !sms;
+  const connectOnSave = directSetup && !!password;
+  const showPasswordField = !sms && !discoverFirst && (directSetup || form.rememberPassword || readOnly);
   const savedGateway =
     !!profile.id &&
     profile.protocol === form.protocol &&
-    profile.gateway.host === form.gateway.host &&
-    profile.gateway.port === form.gateway.port;
+    profile.gateway.host === server.gateway?.host &&
+    profile.gateway.port === server.gateway.port;
   const methods = savedGateway ? form.authChoices || [] : [];
+  const entry = vpnLoginEntry(methods, form);
   const hasSavedPassword = passwordSaved && savedGateway && form.rememberPassword &&
     profile.username === form.username && profile.authMethod === form.authMethod && profile.loginDomain === form.loginDomain;
   // 收场动画:无未保存修改直接动画关闭;有修改先就地确认(编辑器保持可见,不播动画)
-  const { exiting, requestClose: animatedClose } = useModalExit(onClose);
+  const { exiting, requestClose: animatedClose, exitRef } = useModalExit(onClose);
   const close = () => {
     if (busy) return;
     if (dirty && !readOnly) {
@@ -170,33 +185,23 @@ export function VpnProfileEditor({
   const run = async (operation: string, job: () => Promise<void>) => {
     setBusy(operation);
     setError('');
+    setPartialSave(false);
     try {
       await job();
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(vpnErrorText(e));
     } finally {
       setBusy('');
     }
   };
-  const persist = async () => {
+  const persist = async (connectNow: boolean) => {
     if (readOnly) throw new Error('连接期间配置只读，请先断开 VPN 再修改。');
-    if (password && !encryptionAvailable) throw new Error('系统加密不可用，无法保存密码。');
-    let gateway = form.gateway;
-    try {
-      gateway = parseVpnGatewayUrl(gateway.host, form.protocol) ?? gateway;
-    } catch (error) {
+    if (password && form.rememberPassword && !encryptionAvailable) throw new Error('系统加密不可用，无法保存密码。');
+    const gateway = server.validate();
+    const username = gateway && account.validate();
+    if (!gateway || !username) {
       setTab('connection');
-      throw error;
-    }
-    if (
-      !form.name.trim() ||
-      !gateway.host.trim() ||
-      !Number.isInteger(gateway.port) ||
-      gateway.port < 1 ||
-      gateway.port > 65535
-    ) {
-      setTab('connection');
-      throw new Error('请填写配置名称、网关地址和有效端口。');
+      return;
     }
     const fixed: Record<string, string[]> = {};
     for (const row of hosts
@@ -217,6 +222,10 @@ export function VpnProfileEditor({
         JSON.stringify(profile.targets.flatMap((t) => t.cidrs));
     const result = await window.electronAPI.corporateVpn.save({
       ...form,
+      name: vpnProfileName(form.name, gateway),
+      username,
+      rememberPassword: !sms && form.rememberPassword,
+      loginDomain: form.protocol === 'softether' ? form.loginDomain.trim() || 'VPN' : form.loginDomain,
       gateway,
       hosts: fixed,
       targets: unchanged
@@ -242,19 +251,23 @@ export function VpnProfileEditor({
               : []),
           ],
     });
-    setForm(result.profile);
-    if (password) {
+    const savedForm = { ...result.profile, name: vpnAlias(result.profile) };
+    setForm(savedForm);
+    // The existing connection path handles a one-time secret. Only the
+    // explicit save-only path needs to write a remembered password here.
+    if (password && !sms && form.rememberPassword && !connectNow) {
       try {
         await window.electronAPI.corporateVpn.savePassword(result.profile.id, password, true);
         setPassword('');
         setShowPassword(false);
       } catch (error) {
-        await onSaved(result.profile, true);
-        throw new Error(`接入配置已保存，但密码保存失败：${error instanceof Error ? error.message : String(error)}`);
+        await onSaved(result.profile, { keepOpen: true });
+        setPartialSave(true);
+        throw error;
       }
     }
     initial.current = JSON.stringify({
-      form: result.profile,
+      form: savedForm,
       domains,
       cidrs,
       hosts,
@@ -262,9 +275,13 @@ export function VpnProfileEditor({
     });
     return result;
   };
-  const save = async () => {
-    const result = await persist();
-    await onSaved(result.profile);
+  const save = async (connectNow = false) => {
+    const result = await persist(connectNow);
+    if (!result) return;
+    setPassword('');
+    setShowPassword(false);
+    await onSaved(result.profile, connectNow ? { connectPassword: password } : undefined);
+    if (connectNow) return;
     toast.success(
       result.requiresCoreRebuild
         ? '配置已保存，连接 VPN 时自动准备分流'
@@ -274,6 +291,7 @@ export function VpnProfileEditor({
   return (
     <Portal>
       <div
+        ref={exitRef}
         {...backdrop}
         className={`vpn-modal-backdrop no-drag ${modalOverlayClass(exiting)}`}
       >
@@ -293,7 +311,7 @@ export function VpnProfileEditor({
               <h2 id="vpn-editor-title">
                 {readOnly ? '查看接入' : profile.id ? '编辑接入' : '新增 VPN 接入'}
               </h2>
-              <p>{readOnly ? 'VPN 连接期间只读，断开后可修改配置。' : '设置连接方式与需要通过 VPN 访问的资源'}</p>
+              <p>{readOnly ? 'VPN 连接期间只读，断开后可修改配置。' : provider.name + ' · 使用公司提供的服务器地址和账号'}</p>
             </div>
             <button
               type="button"
@@ -329,13 +347,14 @@ export function VpnProfileEditor({
             className="vpn-editor-form"
             onSubmit={(e) => {
               e.preventDefault();
-              if (!readOnly) run('save', save);
+              if (!readOnly && !busy) void run('save', () => save(connectOnSave));
             }}
           >
             <div className="vpn-editor-body">
               {error && (
-                <div className="vpn-notice danger" role="alert">
-                  {error}
+                <div className="vpn-notice danger vpn-inline-error" role="alert">
+                  {partialSave && <strong>接入配置已保存，密码未保存</strong>}
+                  <pre>{error}</pre>
                 </div>
               )}
               <fieldset
@@ -351,117 +370,50 @@ export function VpnProfileEditor({
                 >
 
                   <label className="vpn-field">
-                    <span>
-                      配置名称 <em>*</em>
-                    </span>
-                    <input
-                      className="vpn-input"
-                      aria-label="配置名称"
-                      placeholder="例如：办公网络、研发环境"
-                      maxLength={100}
-                      value={form.name}
-                      onChange={(e) =>
-                        setForm({ ...form, name: e.target.value })
-                      }
-                    />
+                    <span>服务器地址 <em>*</em></span>
+                    <input className="vpn-input" {...server.input} />
+                    <small id="vpn-server-hint" aria-live="polite">{server.hint}</small>
                   </label>
-                  <div className="vpn-gateway-fields">
+                  <div className="vpn-two-columns">
                     <label className="vpn-field">
-                      <span>
-                        网关地址 <em>*</em>
-                      </span>
-                      <input
-                        className="vpn-input font-mono"
-                        aria-label="网关地址"
-                        placeholder={form.protocol === 'atrust' ? 'https://vpn.example.com:44333' : 'vpn.example.com'}
-                        value={form.gateway.host}
-                        onChange={(e) =>
-                          setForm({
-                            ...form,
-                            gateway: { ...form.gateway, host: e.target.value },
-                          })
-                        }
-                        onBlur={() => {
-                          try {
-                            const gateway = parseVpnGatewayUrl(form.gateway.host, form.protocol);
-                            if (gateway) setForm(current => ({ ...current, gateway }));
-                          } catch {
-                            // Leave the text available to edit. Save shows the validation error.
-                          }
-                        }}
-                      />
-                      <small>{form.protocol === 'atrust' ? '支持域名、IP 或 HTTPS 网关地址' : '填写域名或 IP，不含 https://'}</small>
+                      <span>{sms ? '账号 / 手机号' : '登录账号'} <em>*</em></span>
+                      <input className="vpn-input" {...account.input}
+                        onChange={e => setForm({ ...form, username: e.target.value })} />
+                      {account.error && <small role="alert" id="vpn-account-hint">{account.error}</small>}
                     </label>
                     <label className="vpn-field">
-                      <span>
-                        端口 <em>*</em>
-                      </span>
-                      <input
-                        type="number"
-                        aria-label="网关端口"
-                        min={1}
-                        max={65535}
-                        className="vpn-input font-mono"
-                        value={form.gateway.port}
-                        onChange={(e) =>
-                          setForm({
-                            ...form,
-                            gateway: {
-                              ...form.gateway,
-                              port: Number(e.target.value),
-                            },
-                          })
-                        }
-                      />
+                      <span>配置名称 <span className="vpn-optional">可选</span></span>
+                      <input className="vpn-input" aria-label="配置名称" maxLength={100}
+                        placeholder={server.gateway ? vpnProfileName('', server.gateway) : '留空使用服务器地址'}
+                        value={form.name} onChange={e => setForm({ ...form, name: e.target.value })} />
                     </label>
                   </div>
-                  <label className="vpn-field">
-                    <span>
-                      {form.authMethod === 'auth/smsCheckCode'
-                        ? '账号 / 手机号'
-                        : '登录账号'}
-                    </span>
-                    <input
-                      className="vpn-input"
-                      aria-label="登录账号"
-                      autoComplete="off"
-                      placeholder="输入你的 VPN 账号"
-                      value={form.username}
-                      onChange={(e) =>
-                        setForm({ ...form, username: e.target.value })
-                      }
-                    />
-                  </label>
                   {form.protocol === 'softether' && (
                     <>
                       <div className="vpn-two-columns">
                         <label className="vpn-field">
-                          <span>Virtual HUB <em>*</em></span>
+                          <span>虚拟 HUB</span>
                           <input className="vpn-input" aria-label="Virtual HUB" value={form.loginDomain}
-                            placeholder="例如 VPN，由管理员提供" maxLength={100}
+                            placeholder="留空使用 VPN" maxLength={100}
                             onChange={(e) => setForm({ ...form, loginDomain: e.target.value })} />
                         </label>
                         <label className="vpn-field">
                           <span>认证方式</span>
-                          <select className="vpn-input" aria-label="SoftEther 认证方式" value={form.authMethod}
+                          <NativeSelect className="vpn-input" aria-label="SoftEther 认证方式" value={form.authMethod}
                             onChange={(e) => setForm({ ...form, authMethod: e.target.value })}>
                             <option value="auth/psw">标准密码认证</option>
                             <option value="softether/radius">RADIUS / 域账号密码</option>
-                          </select>
+                          </NativeSelect>
                         </label>
                       </div>
-                      <div className="vpn-notice"><Network size={17} /><p>
-                        内置原生协议，无需同时运行 SoftEther VPN Client。自动获取虚拟地址与 DNS；
-                        公司网段或域名可在「高级分流」补充，不改变系统默认网关。
-                      </p></div>
                     </>
                   )}
                   {provider.authDiscovery && (
                     <div className="vpn-auth-settings">
-                      <div className="vpn-section-heading">
+                      {savedGateway && <div className="vpn-section-heading">
                         <div>
-                          <h3>身份认证</h3>
-                          <p>从已保存的网关获取可用登录方式</p>
+                          <h3>登录方式</h3>
+                          <p>按公司要求选择登录方式</p>
                         </div>
                         <button
                           type="button"
@@ -469,13 +421,7 @@ export function VpnProfileEditor({
                           disabled={!!busy}
                           onClick={() =>
                             run('discover', async () => {
-                              let profileId = form.id;
-                              if (!savedGateway) {
-                                const result = await persist();
-                                profileId = result.profile.id;
-                                await onSaved(result.profile, true);
-                              }
-                              const discovered: VpnAuthMethod[] = await window.electronAPI.corporateVpn.discover(profileId);
+                              const discovered: VpnAuthMethod[] = await window.electronAPI.corporateVpn.discover(form.id);
                               setForm(current => ({ ...current, authChoices: discovered,
                                 authName: discovered.find(m => m.loginDomain === current.loginDomain && m.authType === current.authMethod)?.authName || '' }));
                               toast.success('认证方式已获取');
@@ -490,31 +436,29 @@ export function VpnProfileEditor({
                           ) : (
                             <RefreshCw size={14} />
                           )}
-                          {savedGateway ? '获取认证方式' : '保存并获取认证方式'}
+                          获取认证方式
                         </button>
-                      </div>
-                      {!savedGateway && (
-                        <p className="vpn-field-hint">
-                          将先保存当前配置，再从网关发现可用的登录方式。
-                        </p>
-                      )}
+                      </div>}
                       {!!methods.length && (
                         <label className="vpn-field">
                           <span>网关认证方式</span>
                           <Select
                             className="w-full"
                             ariaLabel="网关认证方式"
-                            value={form.loginDomain + '|' + form.authMethod}
+                            value={(entry?.loginDomain ?? form.loginDomain) + '|' + form.authMethod}
                             onChange={(v) => {
                               const [loginDomain, authMethod] = v.split('|');
                               const method = methods.find((m) => m.loginDomain === loginDomain && m.authType === authMethod);
+                              if (authMethod !== form.authMethod || loginDomain !== form.loginDomain) {
+                                setPassword(''); setShowPassword(false);
+                              }
                               setForm({ ...form, loginDomain, authMethod, authName: method?.authName || '', authChoices: methods });
                             }}
                             options={[
-                              ...(!methods.some((m) => m.loginDomain === form.loginDomain && m.authType === form.authMethod)
+                              ...(!entry
                                 ? [{
                                     value: form.loginDomain + '|' + form.authMethod,
-                                    label: form.authName || '当前入口尚未匹配，请获取认证方式',
+                                    label: '请选择登录方式',
                                   }]
                                 : []),
                               ...methods.map((method) => ({
@@ -527,8 +471,9 @@ export function VpnProfileEditor({
                         </label>
                       )}
                       <details className="vpn-auth-parameters">
-                      <summary>手动配置认证参数</summary>
-                      <p className="vpn-field-hint">通常选择上面的认证入口即可。仅在管理员提供参数时手动填写。</p>
+                      <summary>{form.loginDomain || sms ? '手动设置 · ' + (form.loginDomain || '短信验证码')
+                        : savedGateway ? '手动设置登录域或短信登录' : '登录方式 · 保存后自动获取'}</summary>
+                      <p className="vpn-field-hint">公司指定了登录域或需要短信登录时再填写。</p>
                       <div className="vpn-two-columns">
                         <label className="vpn-field">
                           <span>登录域</span>
@@ -548,7 +493,10 @@ export function VpnProfileEditor({
                             className="w-full"
                             ariaLabel="认证方式"
                             value={form.authMethod}
-                            onChange={(v) => setForm({ ...form, authMethod: v, authName: '' })}
+                            onChange={(v) => {
+                              if (v !== form.authMethod) { setPassword(''); setShowPassword(false); }
+                              setForm({ ...form, authMethod: v, authName: '' });
+                            }}
                             options={[
                               { value: 'auth/psw', label: '账号密码' },
                               { value: 'auth/smsCheckCode', label: '短信验证码' },
@@ -559,7 +507,7 @@ export function VpnProfileEditor({
                       </details>
                     </div>
                   )}
-                  {form.authMethod !== 'auth/smsCheckCode' && (
+                  {showPasswordField && (
                     <div className="vpn-field">
                       <label htmlFor="vpn-editor-password">登录密码 <span className="vpn-optional">可选</span></label>
                       <div className="vpn-editor-password">
@@ -570,27 +518,23 @@ export function VpnProfileEditor({
                           type={showPassword ? 'text' : 'password'}
                           autoComplete="new-password"
                           maxLength={4096}
-                          disabled={!encryptionAvailable}
-                          placeholder={hasSavedPassword ? '已加密保存；留空保留已有密码' : '输入密码，随配置加密保存'}
+                          disabled={!directSetup && !encryptionAvailable}
+                          placeholder={hasSavedPassword ? '留空保留已保存的密码' : directSetup ? '输入密码可直接连接' : '输入新密码'}
                           value={password}
-                          onChange={event => {
-                            setPassword(event.target.value);
-                            if (event.target.value) setForm({ ...form, rememberPassword: true });
-                          }}
+                          onChange={event => setPassword(event.target.value)}
                         />
                         <button type="button" className="vpn-icon-button" aria-label={showPassword ? '隐藏配置密码' : '显示配置密码'} onClick={() => setShowPassword(!showPassword)}>
                           {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
                         </button>
                       </div>
-                      <small>{readOnly ? '已保存的密码不回显。' : '填写后随「保存配置」一起加密保存，验证码仍在连接时输入。'}</small>
+                      <small>{readOnly ? '已保存的密码不回显。' : hasSavedPassword ? '留空保留已保存的密码。'
+                        : form.rememberPassword ? '密码将加密保存在本机。'
+                        : password ? '密码仅用于这次连接，选择「仅保存配置」会清空密码。'
+                        : '也可以先保存配置，连接时再输入密码。'}</small>
                     </div>
                   )}
                   <div className="vpn-storage-settings">
-                    <div className="flex gap-2 items-center">
-                      <LockKeyhole size={15} />
-                      <span>凭据保存</span>
-                    </div>
-                    <label>
+                    {!sms && !discoverFirst && <label>
                       <input
                         type="checkbox"
                         className="w-4 h-4 rounded text-blue-600 focus:ring-0"
@@ -601,11 +545,11 @@ export function VpnProfileEditor({
                             ...form,
                             rememberPassword: e.target.checked,
                           });
-                          if (!e.target.checked) { setPassword(''); setShowPassword(false); }
+                          if (!e.target.checked && !directSetup) { setPassword(''); setShowPassword(false); }
                         }}
                       />
                       加密记住密码
-                    </label>
+                    </label>}
                     {provider.deviceSession && (
                       <label>
                         <input
@@ -620,14 +564,11 @@ export function VpnProfileEditor({
                             })
                           }
                         />
-                        加密记住设备会话
+                        在此设备上保持登录
                       </label>
                     )}
-                    <p>
-                      {encryptionAvailable
-                        ? '使用系统加密保存密码，验证码不保存。'
-                        : '系统加密当前不可用，密码仅用于本次连接。'}
-                    </p>
+                    {discoverFirst && <p>保存后按公司要求使用密码或验证码登录。</p>}
+                    {!encryptionAvailable && !sms && !discoverFirst && <p>系统加密不可用，无法在本机记住密码。</p>}
                   </div>
                 </section>
                 <section
@@ -671,7 +612,7 @@ export function VpnProfileEditor({
                   <label className="vpn-field"><span>分流优先级</span>
                     <input type="number" className="vpn-input" aria-label="分流优先级" min={1} max={9999}
                       value={form.routingPriority ?? 100} onChange={e => setForm({ ...form, routingPriority: Number(e.target.value) })}/>
-                    <small>数字越小越优先；同优先级按接入列表顺序。多个 VPN 同时连接时，重叠资源及默认公网策略按此顺序选择，明确的公司资源仍优先。</small>
+                    <small>数字越小越优先，同级按原始配置顺序。拖动列表只改变显示顺序。多个 VPN 同时连接时，重叠资源及默认公网策略按优先级选择，明确的公司资源仍优先。</small>
                   </label>
                   {(form.trafficMode || 'split') === 'split' && (
                     <div className="vpn-auto-discovery">
@@ -694,7 +635,7 @@ export function VpnProfileEditor({
                     <div className="vpn-custom-outlets">
                       {([['domestic', '国内公网'], ['foreign', '国外网站'], ['lan', '其他局域网']] as const).map(([key, label]) => (
                         <label className="vpn-field" key={key}><span>{label}</span>
-                          <select className="vpn-input" aria-label={`${label}出口`}
+                          <NativeSelect className="vpn-input" aria-label={`${label}出口`}
                             value={form.customRouting?.[key] || (key === 'foreign' ? 'proxy' : 'direct')}
                             onChange={e => setForm({ ...form, customRouting: {
                               domestic: 'direct', foreign: 'proxy', lan: 'direct', ...form.customRouting,
@@ -703,7 +644,7 @@ export function VpnProfileEditor({
                             <option value="direct">本机网络</option>
                             <option value="vpn">此 VPN</option>
                             <option value="proxy">公网代理（未启用时直连）</option>
-                          </select>
+                          </NativeSelect>
                         </label>
                       ))}
                     </div>
@@ -891,18 +832,20 @@ export function VpnProfileEditor({
                       </button>
                     </div>
                   )}
-                  <label className="vpn-field">
+                  {form.protocol === 'softether' ? (
+                    <p className="vpn-field-hint">可在「连接日志」查看 SoftEther 认证、隧道和分流记录。</p>
+                  ) : <label className="vpn-field">
                     <span>本机诊断日志</span>
-                    <select className="vpn-input" aria-label="本机诊断日志"
+                    <NativeSelect className="vpn-input" aria-label="本机诊断日志"
                       value={form.diagnosticMode || 'off'}
                       onChange={e => setForm({ ...form, diagnosticMode: e.target.value as VpnProfile['diagnosticMode'] })}>
                       <option value="off">连接过程与错误</option>
                       <option value="detail">连接诊断（请求路径、状态和耗时）</option>
                       <option value="full">记录 HTTP 收发（地址、请求头、响应头、正文）</option>
-                    </select>
+                    </NativeSelect>
                     <small>{form.protocol === 'easyconnect' && '基础日志已包含资源请求状态、耗时、规则数和 DNS 统计。'}可在连接页面打开或清空本机日志。每个文件最多约 10 MB，保留一份轮换文件。</small>
-                  </label>
-                  {form.diagnosticMode === 'full' && <div className="vpn-notice danger" role="status"><p>
+                  </label>}
+                  {form.protocol !== 'softether' && form.diagnosticMode === 'full' && <div className="vpn-notice danger" role="status"><p>
                     HTTP 报文仅保存在本机，当前系统账户可查看。密码、验证码和会话密钥会隐藏，正文可能包含公司内部数据。每个接入保留最近 80 条，超过容量时从旧到新清理。
                   </p></div>}
                 </section>
@@ -939,6 +882,11 @@ export function VpnProfileEditor({
                   >
                     {readOnly ? '关闭' : '取消'}
                   </Button>
+                  {connectOnSave && !readOnly && (
+                    <Button type="button" variant="ghost" disabled={!!busy} onClick={() => run('save', () => save())}>
+                      仅保存配置
+                    </Button>
+                  )}
                   {!readOnly && (
                     <Button type="submit" disabled={!!busy}>
                       {busy === 'save' ? (
@@ -949,7 +897,7 @@ export function VpnProfileEditor({
                       ) : (
                         <Check size={16} />
                       )}
-                      保存配置
+                      {connectOnSave ? '保存并连接' : '保存配置'}
                     </Button>
                   )}
                 </div>
@@ -982,22 +930,25 @@ function CertificateInspector({
     sequence.current++;
     setCertificate(undefined);
     setConfirm(false);
+    setError('');
     setBusy(false);
     return () => {
       sequence.current++;
     };
-  }, [profile.id, profile.gateway.host, profile.gateway.port]);
+  }, [savedGateway, profile.id, profile.gateway.host, profile.gateway.port]);
   const read = async () => {
     const version = ++sequence.current;
     setBusy(true);
     setError('');
+    setCertificate(undefined);
+    setConfirm(false);
     try {
       const value = await window.electronAPI.corporateVpn.certificate(
         profile.id,
       );
       if (version === sequence.current) setCertificate(value);
     } catch (e) {
-      if (version === sequence.current) setError(String(e));
+      if (version === sequence.current) setError(vpnErrorText(e));
     } finally {
       if (version === sequence.current) setBusy(false);
     }
@@ -1011,14 +962,6 @@ function CertificateInspector({
     profile.gateway.host,
     profile.gateway.port,
   ]);
-  const issues: Record<string, string> = {
-    UNTRUSTED_AUTHORITY: '签发者未被系统信任，可能使用了自签名证书。',
-    NAME_MISMATCH: '证书名称与当前网关地址不匹配。',
-    EXPIRED: '服务器证书已过期。',
-    NOT_YET_VALID: '服务器证书尚未到生效时间。',
-    INVALID_CA: '保存的 CA 证书无法读取。',
-    CHAIN_INVALID: '证书链未通过校验。',
-  };
   return (
     <div className="vpn-certificate-panel">
       <div className="vpn-section-heading">
@@ -1047,9 +990,7 @@ function CertificateInspector({
         </button>
       </div>
       {error && (
-        <p className="vpn-inline-error" role="alert">
-          {error}
-        </p>
+        <div className="vpn-inline-error" role="alert"><pre>{error}</pre></div>
       )}
       {certificate && (
         <div className="vpn-certificate-details">
@@ -1066,12 +1007,9 @@ function CertificateInspector({
             {!!certificate.trustIssues?.length && (
               <>
                 <dt>校验结果</dt>
-                <dd>
-                  <ul className="vpn-certificate-issues">
-                    {certificate.trustIssues.map((issue) => (
-                      <li key={issue}>{issues[issue] || '证书校验未通过。'}</li>
-                    ))}
-                  </ul>
+                <dd className="vpn-inline-error">
+                  <span className="vpn-certificate-issues">{certificate.trustIssues.join(' · ')}</span>
+                  {certificate.verificationError && <pre>{certificate.verificationError}</pre>}
                 </dd>
               </>
             )}

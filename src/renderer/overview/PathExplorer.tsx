@@ -9,7 +9,7 @@ import { useVpnSnapshot } from '../vpn/useVpnSnapshot';
 import { useListMotion } from '../hooks/motion';
 import { Segment } from '../components/Segment';
 import { trafficMessage } from './TrafficBoard';
-import { AppMark, useAppDirectory } from '../components/AppIdentity';
+import { AppMark, useTrafficApps } from '../components/AppIdentity';
 import { describeOutlet, companyTraffic } from './outlets';
 
 type Traffic = OutletTraffic | ApplicationTraffic;
@@ -115,15 +115,11 @@ export function PathExplorer({ traffic, nodes, running, initialApp, inspect, ini
   const searchFocus = useRef<string | undefined>(undefined);
   const source = useMemo(() => company ? companyTraffic(traffic.applications) : traffic.applications ?? [],
     [company, traffic.applications]);
-  const all = useAppOrder(source, live, !automatic || pointing || browsing);
-  const appInfo = useAppDirectory(all.map(app => app.name));
+  const { applications, appInfo, resolve } = useTrafficApps(source);
+  const all = useAppOrder(applications, live, !automatic || pointing || browsing);
   const term = query.trim().toLowerCase();
-  const names = new Map<string, number>();
-  const rows = all.map(app => {
-    const identity = appInfo(app.name);
-    names.set(identity.label, (names.get(identity.label) || 0) + 1);
-    return { app, identity };
-  }).filter(({identity}) => !term || identity.label.toLowerCase().includes(term) || identity.detail.toLowerCase().includes(term));
+  const rows = all.map(app => ({app, identity:appInfo(app.name)}))
+    .filter(({identity}) => !term || identity.label.toLowerCase().includes(term) || identity.detail.toLowerCase().includes(term));
   const order = JSON.stringify(rows.map(({app}) => app.name));
   const list = useListMotion<HTMLDivElement>(order, 'viewport');
   useLayoutEffect(() => {
@@ -153,7 +149,7 @@ export function PathExplorer({ traffic, nodes, running, initialApp, inspect, ini
       track.removeEventListener('pointercancel', leave);
     };
   }, [list]);
-  const match = rows.find(({app}) => app.name === focus);
+  const match = focus === undefined ? undefined : rows.find(({app}) => app.name === resolve(focus));
   const current = match ?? (term ? rows.find(({app}) => app.name === searchFocus.current) ?? rows[0]
     : focus === undefined ? rows[0] : undefined);
   const selected = current?.app.name;
@@ -193,8 +189,9 @@ export function PathExplorer({ traffic, nodes, running, initialApp, inspect, ini
           <label className="bw-company-filter"><input type="checkbox" checked={company} onChange={e => {
             const checked = e.target.checked;
             setCompany(checked);
-            if (checked && !companyTraffic(traffic.applications).some(item => item.name === selected)) {
-              setFocus(undefined);
+            if (checked) {
+              const member = companyTraffic(traffic.applications).find(item => resolve(item.name) === selected);
+              setFocus(member?.name);
             }
           }}/>仅企业 VPN</label>
           <button className="bw-link bw-auto-order" aria-label="自动排序" aria-pressed={automatic}
@@ -209,8 +206,7 @@ export function PathExplorer({ traffic, nodes, running, initialApp, inspect, ini
           {rows.map(({app, identity}) => <button key={app.name} aria-pressed={selected === app.name}
             onClick={() => setFocus(app.name)}>
             <AppMark identity={identity}/>
-            <span title={identity.detail}>{identity.label}
-              {names.get(identity.label)! > 1 && <small>{identity.process}</small>}</span>
+            <span title={identity.detail}>{identity.label}</span>
             <small>{format(value(app, live))}</small>
           </button>)}
           {!rows.length && <div className="bw-quiet">{empty}</div>}
@@ -225,12 +221,20 @@ export function PathExplorer({ traffic, nodes, running, initialApp, inspect, ini
             <div><h3 title={identity.detail}>{identity.label}</h3>
               <small>{company ? '企业 VPN 流量' : '本次连接'} · {app.paths?.length ? app.paths.length + ' 条线路' : '应用流量'}</small>
             </div>
-            <button className="bw-link" onClick={()=>inspect(app.name)}>排查</button>
-            {identity.process && <details><summary>进程信息 <ChevronDown size={14}/></summary>
-              <div><strong>{identity.process}</strong>
-                {identity.paths.length > 1 && ' · 同名进程已合并'}
-                {identity.paths.map(path => <code key={path}>{path}</code>)}
-              </div>
+            {identity.entries.length === 1 && <button className="bw-link" onClick={()=>inspect(app.name)}>排查</button>}
+            {identity.process && <details>
+              <summary>{identity.entries.length > 1 ? identity.entries.length + ' 个进程' : '进程信息'} <ChevronDown size={14}/></summary>
+              <div>{identity.entries.map(entry => <div className="bw-process-entry" key={entry.app.name}>
+                <div><strong>{entry.process}</strong>
+                  {entry.paths.length > 1 && ' · 同名进程已合并'}
+                  {identity.entries.length > 1 && <>
+                    <span>↓ {format(live ? entry.app.downloadSpeed : entry.app.totalDownload)}</span>
+                    <span>↑ {format(live ? entry.app.uploadSpeed : entry.app.totalUpload)}</span>
+                    <button className="bw-link" aria-label={'排查 ' + entry.process} onClick={()=>inspect(entry.app.name)}>排查</button>
+                  </>}
+                </div>
+                {entry.paths.map(path => <code key={path}>{path}</code>)}
+              </div>)}</div>
             </details>}
           </div>
           <div className="bw-usage-metrics">

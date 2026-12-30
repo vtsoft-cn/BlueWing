@@ -30,6 +30,16 @@ function fixture(latency: LatencyResult = { latency: 93, via: 'proxy-probe' }, d
 }
 
 describe('Node measurements describe only the selected test', () => {
+  test('each stage sees an immutable point in the measurement, without future results', async () => {
+    const seen: unknown[] = [];
+    await measureNode(fixture(), tcp, 'full', new AbortController().signal,
+      (stage, sample) => seen.push([stage, sample]));
+    assert.deepEqual(seen, [['ping', {}], ['latency', { ping: 25 }], ['download', { ping: 25, httpLatency: 93 }]]);
+    seen.length = 0;
+    await measureNode(fixture(), udp, 'full', new AbortController().signal,
+      (stage, sample) => seen.push([stage, sample]));
+    assert.deepEqual(seen, [['latency', {}], ['download', { httpLatency: 93 }]]);
+  });
   test('a listening TCP port cannot mask two failed proxy checks', async () => {
     const api = fixture({ latency: -1, via: 'proxy-probe', reason: 'TLS 握手失败' }, 0);
     const result = (await measureNode(api, tcp, 'full', new AbortController().signal))!;

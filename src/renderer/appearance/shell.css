@@ -20,6 +20,16 @@ html.dark {
 .bw-content { max-width: 1360px; margin: 0 auto; }
 .bw-top-frame { position: relative; flex: none; height: 36px; }
 .bw-top-frame .bw-window > div:first-child { max-width: 51%; }
+.bw-quick-outlet {
+  display: inline-flex; align-items: center; gap: 6px; min-width: 26px; height: 26px;
+  margin-inline-start: -4px; padding: 0 6px; border-radius: var(--bw-control, 9px); color: var(--bw-muted);
+  transition: color .16s, background-color .16s;
+}
+.bw-quick-outlet:not(:disabled):is(:hover, :focus-visible, [aria-expanded=true]) {
+  color: var(--bw-accent); background-color: var(--bw-tint);
+}
+.bw-quick-outlet > svg { flex: none; transition: transform .16s ease-out; }
+.bw-quick-outlet[aria-expanded=true] > svg { transform: rotate(180deg); }
 .bw-top-frame .vpn-global-status {
   position: absolute; right: 102px; top: 4px; height: 28px; z-index: 51;
   font-size: 11px; gap: 6px; padding: 0 10px; background: transparent; color: var(--bw-muted);
@@ -28,15 +38,17 @@ html.dark {
 .bw-top-frame .vpn-global-status:hover { color: var(--bw-ink); background: var(--bw-tint); }
 .bw-top-frame .vpn-global-status > svg:first-child { color: var(--bw-accent); }
 .bw-top-frame .vpn-global-status .vpn-badge { font-size: 11px; }
-.bw-top-frame .bw-switch-line { margin: 0; height: 28px; padding: 0 9px; font-size: 11px; }
-.bw-top-frame .bw-switch-line .bw-link { padding: 3px; font-size: 11px; }
+.bw-top-frame .bw-switch-line { height: 26px; padding: 0 8px; font-size: 11px; }
+.bw-top-frame .bw-outlet-undo { flex-shrink: 0; padding: 4px 5px; font-size: 11px; gap: 3px; }
 /* Starting styles only apply when a view appears. Re-enabling motion on a
    mounted view must never replay its entrance. */
-.bw-page-enter, .bw-section-head ~ * {
-  transition: opacity .22s ease-out, translate .23s cubic-bezier(.2,.65,.25,1);
+/* A section switch already introduces the panel. Fading the parent as well
+   would dim the toolbar and multiply both starting opacities. */
+.bw-page-enter:not(:has(> .bw-section-head)), .bw-section-head ~ * {
+  transition: opacity .18s ease-out, translate .23s cubic-bezier(.2,.65,.25,1);
 }
 @starting-style {
-  .bw-page-enter, .bw-section-head ~ * { opacity: .46; translate: 0 6px; }
+  .bw-page-enter:not(:has(> .bw-section-head)), .bw-section-head ~ * { opacity:.74; translate:0 5px; }
 }
 @keyframes bw-page-in { from { opacity: .46; translate: 0 6px; } to { opacity: 1; translate: 0 0; } }
 .bw-window { padding-left: var(--bw-inset); height: 36px; }
@@ -98,12 +110,12 @@ html.dark {
 .bw-sidebar section:last-child { margin: auto 0 0; padding-top: 8px; border-top: 1px solid var(--bw-line); }
 .bw-sidebar section:last-child h2 { display: none; }
 @media (max-height: 739px) {
-  .bw-brand { min-height: 54px; height: 54px; }
+  .bw-brand { min-height: 58px; height: 58px; padding-bottom: 4px; }
   .bw-sidebar section { margin-bottom: 6px; }
   .bw-sidebar h2 { padding-block: 3px; }
   .bw-sidebar button { height: 35px; }
 }
-@media (max-height: 649px) {
+@media (max-height: 559px) {
   .bw-sidebar h2 { display: none; }
   .bw-sidebar section { margin-bottom: 8px; }
 }
@@ -112,7 +124,7 @@ html.dark {
 .bw-titlebar p { color: var(--bw-muted); font-size: 12px; margin-top: 3px; }
 .bw-card {
   border-radius: var(--bw-radius); background: var(--bw-card); border: 1px solid var(--bw-line);
-  box-shadow: 0 3px 12px #0e265e04; min-width: 0;
+  box-shadow: var(--tile-shadow); min-width: 0;
 }
 .bw-card h3 { font-size: 15px; font-weight: 650; }
 .bw-button, .bw-primary, .bw-link {
@@ -134,14 +146,14 @@ html.dark {
   align-items: center; justify-content: center; gap: 4px; white-space: nowrap;
 }
 .bw-segment button:hover { color: var(--bw-ink); }
-.bw-segment [aria-pressed=true] { background: var(--bw-card); color: var(--bw-accent); font-weight: 650; box-shadow: 0 1px 5px #091e4b14; }
+.bw-segment [aria-pressed=true] { background: var(--bw-card); color: var(--bw-accent); box-shadow: 0 1px 5px #091e4b14; }
 .bw-switch { position: relative; height: 20px; width: 35px; background: var(--bw-muted); border-radius: 999px; transition: background .22s; display: inline-flex; flex: none; }
 .bw-switch::after {
   content: ""; border-radius: 50%; width: 14px; height: 14px; margin: 3px; background: var(--bw-card);
-  box-shadow: 0 1px 3px #08194720; transition: transform .26s cubic-bezier(.18,.8,.26,1.15);
+  box-shadow: 0 1px 3px #08194720; translate: 0px;
 }
 [aria-checked=true] > .bw-switch { background: var(--bw-accent); }
-[aria-checked=true] > .bw-switch::after { transform: translateX(15px); background: var(--bw-on); }
+[aria-checked=true] > .bw-switch::after { translate: 15px; background: var(--bw-on); }
 :root[data-reduce-motion] *, :root[data-reduce-motion] *::after, :root[data-reduce-motion] *::before {
   animation: none !important; transition: none !important; scroll-behavior: auto !important;
 }
@@ -162,10 +174,10 @@ html.dark {
 .bw-section-tabs > span {
   position: absolute; z-index: -1; left: 4px; top: 4px; bottom: 4px;
   width: calc((100% - 8px) / var(--count)); border-radius: 9px;
-  background: var(--bw-tint); transition: transform .26s cubic-bezier(.25,.76,.24,1);
+  background: var(--bw-tint);
+  transition: translate .26s cubic-bezier(.25,.76,.24,1), var(--control-depth);
 }
 .bw-section-tabs button:hover, .bw-section-tabs button[aria-current] { color: var(--bw-accent); }
-.bw-section-tabs button[aria-current] { font-weight: 650; }
 @media(max-width: 1110px) {
   .bw-section-tabs button { padding: 5px 9px; font-size: 12px; }
 }
@@ -233,7 +245,7 @@ html.dark {
 .bw-app-update [role=alert] { color: var(--bw-ink); font-size: 13px; margin-bottom: 12px; }
 .bw-update-dialog {
   display: flex; flex-direction: column; width: min(584px,94vw); max-height: min(620px,82vh); overflow: hidden;
-  color: var(--bw-ink); background: var(--bw-card); box-shadow: 0 18px 70px #020b2040;
+  color: var(--bw-ink); background: var(--bw-card); box-shadow:var(--popup-shadow);
 }
 .bw-update-dialog header, .bw-update-dialog footer > div { display: flex; align-items: center; gap: 10px; }
 .bw-update-dialog header { padding: 14px 18px 14px 22px; border-bottom: 1px solid var(--bw-line); }

@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { useSelectionMotion } from '../hooks/motion';
 import { ModalCloseX, ModalShell } from '../components/ModalShell';
 import { useModalClose } from '../components/ModalShell';
 import { KeyRound, Settings2, Check } from 'lucide-react';
@@ -33,6 +34,7 @@ const VpnProfileEditorPanel: React.FC<VpnProfileEditorModalProps> = ({ profile, 
   const [customDomainsText, setCustomDomainsText] = useState('');
   const [hostsText, setHostsText] = useState('');
   const [tab, setTab] = useState<'connection' | 'advanced'>('connection');
+  const tabStrip = useSelectionMotion(tab);
 
   useEffect(() => {
     if (profile) {
@@ -109,7 +111,7 @@ const VpnProfileEditorPanel: React.FC<VpnProfileEditorModalProps> = ({ profile, 
           </header>
 
           {/* 分类 tab(与 corporate 编辑器同款结构) */}
-          <div className="vpn-editor-tabs" role="tablist" aria-label="接入设置分类">
+          <div ref={tabStrip} className="vpn-editor-tabs bw-sliding" role="tablist" aria-label="接入设置分类">
             <button
               type="button"
               role="tab"

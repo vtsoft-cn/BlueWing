@@ -1,0 +1,43 @@
+.bw-diagnostic-return {
+  display:flex; align-items:center; flex:none; gap:10px; font-size:12px;
+  max-width:1360px; width:calc(100% - 2 * var(--bw-padding)); margin:2px auto 6px;
+  color:var(--bw-muted); background:color-mix(in srgb,var(--bw-accent) 8%, transparent);
+  border:1px solid color-mix(in srgb,var(--bw-accent) 22%, transparent);
+  padding:3px 7px 3px 10px; border-radius:var(--bw-control,10px);
+}
+.bw-diagnostic-return > span { flex:1; min-width:0; text-overflow:ellipsis; white-space:nowrap; overflow:hidden; }
+.bw-diagnostic-return b { font-weight:600; color:var(--bw-ink); }
+.bw-diagnostic-return .bw-link { font-size:12px; gap:5px; padding:5px; }
+.bw-diagnostic-return .bw-link:first-child { margin-right:4px; }
+.bw-host[data-diagnostic-match], .bw-match-list [data-diagnostic-match] { position:relative; border-radius:8px; }
+.bw-rule[data-diagnostic-match]:not([data-dragging=true]),
+.bw-host[data-diagnostic-match], .bw-match-list [data-diagnostic-match] {
+  background-color:color-mix(in srgb,var(--bw-accent) 12%,transparent);
+  outline:1px solid color-mix(in srgb,var(--bw-accent) 32%,transparent); outline-offset:-1px;
+}
+:is(.bw-rule,.bw-host,.bw-match-list button)[data-diagnostic-match]::before {
+  content:''; position:absolute; inset:17% auto 17% 0; width:3px; pointer-events:none;
+  background:var(--bw-accent); border-radius:3px;
+}
+.bw-host[data-diagnostic-match]::before { left:-5px; }
+:is(.bw-rule,.bw-host,.bw-match-list button)[data-diagnostic-match]::after {
+  content:''; position:absolute; inset:0; pointer-events:none; border-radius:inherit;
+  background-color:color-mix(in srgb,var(--bw-accent) 17%,transparent);
+  opacity:0;
+}
+@media (prefers-reduced-motion:no-preference) {
+  :root:not([data-reduce-motion]) :is(.bw-rule,.bw-host)[data-diagnostic-match]:focus::after {
+    animation:bw-locate-match .72s var(--bw-glide) both;
+  }
+  /* A return to the originating result reads in the opposite direction. */
+  :root:not([data-reduce-motion]) .bw-match-list [data-diagnostic-match]:focus::after {
+    transform:scaleX(-1);
+    animation:bw-locate-match .52s var(--bw-glide) both;
+  }
+}
+@keyframes bw-locate-match {
+  0% { clip-path:inset(0 100% 0 0); opacity:0; }
+  30% { opacity:1; }
+  76%,100% { clip-path:inset(0); }
+  100% { opacity:0; }
+}

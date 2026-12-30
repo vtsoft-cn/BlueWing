@@ -3,7 +3,8 @@ import { VpnDiagnostics } from '../main/vpn/VpnDiagnostics';
 import { readFileSync } from 'node:fs';
 import { refreshedNodes } from '../main/net/Profiles';
 import { UniversalSubscriptionParser } from '../main/net/UniversalSubscriptionParser';
-import { parseUsage, readSubscription } from '../main/net/SubscriptionBody';
+import { parseUsage, readSubscription, subscriptionFailure } from '../main/net/SubscriptionBody';
+import { quickSubscriptionUrl } from '../utils/subscriptionLink';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -15,9 +16,67 @@ import { ConfigGenerator } from '../main/core/ConfigGenerator';
 import { protocolPairs } from '../main/core/ProtocolPair';
 import { CredentialSecurity } from '../main/security/CredentialSecurity';
 import type { QuickImportResult, ProxyNode } from '../types';
+import { nodeShareText } from '../utils/nodeShare';
+import { indexNodes } from '../utils/nodeSearch';
 
 const link = 'vless://e9385443-bb9c-4f95-b886-d977424da089@fixture.invalid:443?security=tls&sni=fixture.invalid#One';
 const sub = 'https://fixtures.invalid/sub?key=fixture-token';
+
+test('shared node search handles region, group and protocol together without indexing credentials', () => {
+  const nodes: ProxyNode[] = [
+    {id:'n1', name:'东京 · 01', server:'a.example.org', port:443, type:'vless', starred:true, groupId:'g1'},
+    {id:'n2', name:'东京 · 02', server:'b.example.org', port:443, type:'vless', groupId:'g2', uuid:'not-searchable'},
+    {id:'n3', name:'新加坡', server:'c.example.org', port:443, type:'trojan', groupId:'g1', password:'not-searchable'},
+  ];
+  const index = indexNodes(nodes,[{id:'g1',name:'城市专线'}]);
+  const find = (q:string, favorites=false)=>nodes.filter(index.match(q,favorites)).map(n=>n.id);
+  assert.deepEqual(find(' 日本　vLesS  ４４３ '), ['n1','n2']);
+  assert.deepEqual(find('jp 城市专线'), ['n1']);
+  assert.deepEqual(find('东京',true), ['n1']);
+  assert.deepEqual(find('not-searchable'), []);
+  assert.equal(index.address(nodes[0]), 'a.example.org:443');
+  const duplicate = {...nodes[0], id:'manual', groupId:'default', server:'2001:db8::8', name:'东京 · ０１'};
+  const shared = indexNodes([...nodes,duplicate],[{id:'g1',name:'城市专线'}]);
+  assert.equal(shared.address(nodes[0]), '城市专线 · a.example.org:443');
+  assert.equal(shared.address(duplicate), '手动导入 · [2001:db8::8]:443');
+  assert.equal(shared.match('手动导入 [2001:db8::8]:443')(duplicate),true);
+});
+
+test('shared links round-trip Unicode names, IPv6 and escaped login fields through the actual importer', () => {
+  const base = {id:'n1', name:'东京 · 01 🇯🇵 #1', groupId:'g1', server:'2001:db8::1', port:8443};
+  const password = '中@/#:?%=a%2F';
+  const username = '用户:name';
+  const uuid = 'e9385443-bb9c-4f95-b886-d977424da089';
+  const samples: ProxyNode[] = [
+    {...base,type:'vmess',uuid,transport:'ws',transportPath:'/ws?test',transportHost:'s.example.org'},
+    {...base,type:'shadowsocks',method:'aes-256-gcm',password},
+    {...base,type:'trojan',password,transport:'ws',transportPath:'/ws?test',transportHost:'media.example.org',alpn:['h2','http/1.1']},
+    {...base,type:'tuic',uuid,password,congestionControl:'cubic'},
+    {...base,type:'hysteria2',password,obfs:'a&b',alpn:['h3'],upMbps:22,downMbps:355},
+    {...base,type:'naive',port:80,username,password},
+    {...base,type:'socks',port:80,username,password},
+  ];
+  for (const sample of samples) {
+    const shared = nodeShareText(sample);
+    assert.ok(shared);
+    const parsed = BackupService.parseRawContent(shared).nodes[0];
+    for (const field of Object.keys(sample) as (keyof ProxyNode)[]) {
+      if (field !== 'id' && field !== 'groupId') assert.deepEqual(parsed?.[field], sample[field],sample.type+'.'+field);
+    }
+  }
+  assert.equal(nodeShareText({...samples[0],credentialsUnavailable:true}),undefined);
+  assert.equal(nodeShareText({...samples[4],tlsCertificate:'LOCAL'}),undefined);
+  assert.equal(nodeShareText({...samples[4],insecure:true}),undefined);
+  assert.equal(nodeShareText({...samples[1],obfs:'plugin'}),undefined);
+  assert.equal(nodeShareText({...base,type:'http'}),undefined);
+  assert.equal(nodeShareText({...base,type:'shadowsocks',password}),undefined);
+  assert.equal(nodeShareText({...base,type:'tuic',password}),undefined);
+  const rawOutbound = {type:'trojan',server:base.server,server_port:443,password,
+    tls:{enabled:true,server_name:'origin.example.org',alpn:['http/1.1']}};
+  const literal = nodeShareText({...base,type:'trojan',rawOutbound});
+  assert.ok(literal);
+  assert.deepEqual(BackupService.parseRawContent(literal).nodes[0]?.rawOutbound,{...rawOutbound,tag:base.name});
+});
 
 function reset(t: import('node:test').TestContext) {
   const dir = mkdtempSync(join(tmpdir(), 'bluewing-import-'));
@@ -172,6 +231,23 @@ test('Windows backup remaps source IDs, does not adopt imported IDs as reference
   assert.equal(rule.enabled,false);
   assert.equal(rule.outbound,db.getNodes()[1].id);
   assert.deepEqual(db.getSettings(),settings);
+});
+
+test('single feed detection never treats proxy credentials or several inputs as a download request',()=>{
+  assert.equal(quickSubscriptionUrl('  https://provider.test/feed?token=abcdef  ')?.hostname,'provider.test');
+  for (const text of ['https://a.test/\nhttps://b.test/','http://user:password@proxy.test:8888/',
+    'http://proxy.test:8080', 'socks://proxy.test:8888', '{"url":"https://provider.test"}']) {
+    assert.equal(quickSubscriptionUrl(text),undefined);
+  }
+});
+
+test('subscription errors retain Chromium and HTTP details but never echo private links',()=>{
+  assert.equal(subscriptionFailure(new Error('net::ERR_NAME_NOT_RESOLVED'),false),'net::ERR_NAME_NOT_RESOLVED');
+  assert.equal(subscriptionFailure(new Error('HTTP 403'),false),'HTTP 403');
+  const message=subscriptionFailure(new Error('net::ERR_CERT_INVALID https://sub.test/sub/keyabc?token=ab123'),false);
+  assert.match(message,/net::ERR_CERT_INVALID/);
+  assert.doesNotMatch(message,/keyabc|ab123/);
+  assert.match(subscriptionFailure(new Error('ERR_ABORTED'),true),/下载超时.*ERR_ABORTED/);
 });
 
 test('subscription refresh preserves exact node IDs across rename/order, never transfers stats across accounts', () => {

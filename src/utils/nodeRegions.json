@@ -1,0 +1,13 @@
+[
+  {"id": "hk", "name": "香港", "flag": "🇭🇰", "pattern": "hong\\s*kong|港|(?:^|[^a-z])hk(?![a-z])"},
+  {"id": "jp", "name": "日本", "flag": "🇯🇵", "pattern": "japan|日本|东京|大阪|(?:^|[^a-z])jp(?![a-z])"},
+  {"id": "sg", "name": "新加坡", "flag": "🇸🇬", "pattern": "singapore|新加坡|狮城|(?:^|[^a-z])sg(?![a-z])"},
+  {"id": "us", "name": "美国", "flag": "🇺🇸", "pattern": "united\\s*states|美|洛杉矶|硅谷|西雅图|纽约|波特兰|达拉斯|(?:^|[^a-z])usa?(?![a-z])"},
+  {"id": "tw", "name": "台湾", "flag": "🇹🇼", "pattern": "taiwan|台湾|台北|台中|(?:^|[^a-z])tw(?![a-z])"},
+  {"id": "kr", "name": "韩国", "flag": "🇰🇷", "pattern": "korea|韩国|首尔|(?:^|[^a-z])kr(?![a-z])"},
+  {"id": "uk", "name": "英国", "flag": "🇬🇧", "pattern": "united\\s*kingdom|英国|伦敦|(?:^|[^a-z])(?:uk|gb)(?![a-z])"},
+  {"id": "de", "name": "德国", "flag": "🇩🇪", "pattern": "germany|德国|法兰克福|(?:^|[^a-z])de(?![a-z])"},
+  {"id": "ca", "name": "加拿大", "flag": "🇨🇦", "pattern": "canada|加拿大|(?:^|[^a-z])ca(?![a-z])"},
+  {"id": "au", "name": "澳大利亚", "flag": "🇦🇺", "pattern": "australia|澳大利亚|悉尼|(?:^|[^a-z])au(?![a-z])"},
+  {"id": "ru", "name": "俄罗斯", "flag": "🇷🇺", "pattern": "russia|俄罗斯|莫斯科|(?:^|[^a-z])ru(?![a-z])"}
+]

@@ -1,7 +1,7 @@
 /* The same anchor is shared by the dashboard and theme preview. The small
    portrait follows this anchor, never the other way around. */
 .bw-control-layer {
-  position:absolute;inset:0;container-type:size;pointer-events:none;
+  position:absolute;inset:0;container-type:size;pointer-events:none;overflow:clip;
   --diameter:clamp(56px,min(13cqw,34cqh),80px);
   --bust:min(60cqw,135cqh);
 }

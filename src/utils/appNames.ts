@@ -26,6 +26,9 @@ export function appName(raw: string, description?: string, product?: string) {
   const short = processFile(raw).replace(/\.exe$/i, '');
   if (!short) return '未识别应用';
   const fallback = apps.get(short.toLowerCase());
+  // System descriptions follow the language of the executable, which
+  // can differ from the UI language (e.g. Host Process for Windows Services).
+  if (/^(?:svchost|explorer)$/i.test(short) && fallback) return fallback;
   const usable = (input?: string) => {
     const name = input?.trim().replace(/\.exe$/i, '');
     if (!name || name.length > 100 || /[\u0000-\u001F\u202A-\u202E\u2066-\u2069]/.test(name) ||

@@ -14,13 +14,13 @@ export const useModalClose = () => useContext(ModalCloseContext);
 export function useBackdrop(dismiss: () => void) {
   const press = React.useRef<{ id: number; x: number; y: number } | null>(null);
   const clear = () => { press.current = null; };
-  const track = (e: React.PointerEvent<HTMLDivElement>) => {
+  const track = (e: React.PointerEvent<HTMLElement>) => {
     const start = press.current;
     if (start && (e.pointerId !== start.id || e.target !== e.currentTarget ||
       Math.hypot(e.clientX - start.x, e.clientY - start.y) > 6)) clear();
   };
   return {
-    onPointerDownCapture(e: React.PointerEvent<HTMLDivElement>) {
+    onPointerDownCapture(e: React.PointerEvent<HTMLElement>) {
       clear();
       if (e.target !== e.currentTarget || e.button !== 0 || !e.isPrimary) return;
       press.current = { id: e.pointerId, x: e.clientX, y: e.clientY };
@@ -31,7 +31,7 @@ export function useBackdrop(dismiss: () => void) {
     onPointerMoveCapture: track,
     onPointerUpCapture: track,
     onPointerCancelCapture: clear,
-    onClick(e: React.MouseEvent<HTMLDivElement>) {
+    onClick(e: React.MouseEvent<HTMLElement>) {
       const clicked = press.current !== null || e.detail === 0;
       clear();
       if (e.target !== e.currentTarget) return;
@@ -89,12 +89,13 @@ export const ModalShell: React.FC<ModalShellProps> = ({
   z = 200,
   busy = false,
 }) => {
-  const { exiting, requestClose: exit } = useModalExit(onClose);
+  const { exiting, requestClose: exit, exitRef } = useModalExit(onClose);
   const requestClose = busy ? () => {} : exit;
   const backdrop = useBackdrop(requestClose);
   return (
     <ModalCloseContext.Provider value={requestClose}>
     <div
+      ref={exitRef}
       {...backdrop}
       onKeyDown={e => {
         if (e.key === 'Escape' && !e.defaultPrevented && !e.nativeEvent.isComposing) {

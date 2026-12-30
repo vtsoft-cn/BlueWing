@@ -1,4 +1,5 @@
 import { reduceMotion } from './motion';
+import { onDragInterrupt } from './pointerDrag';
 
 // Capture on the surrounding track only after an intentional drag. Ordinary
 // clicks and keyboard activation stay native. The pressed button never gets
@@ -7,7 +8,7 @@ type Drag = {
   track: HTMLElement;
   vertical?: boolean;
   preview: (event: PointerEvent) => void;
-  finish: (commit: boolean) => void;
+  finish: (commit: boolean, nativeClick?: boolean) => void;
 };
 
 const selected = '[aria-current=page],[aria-selected=true],[aria-pressed=true]';
@@ -54,26 +55,36 @@ function settle(element: HTMLElement, distance: number, paint: (t: number) => vo
 }
 
 function choice(track: HTMLElement, origin: HTMLElement, vertical: boolean, down: PointerEvent): Drag | undefined {
-  // A desktop drag picks up the highlighted item. Other rows keep native
-  // click/hover behaviour even if the pointer crosses into another control.
-  if (!origin.matches(selected)) return;
+  // The press anchors the preview, but cancellation always goes back to
+  // the actual selection. An inactive row never needs a preparatory click.
   const box = track.getBoundingClientRect();
   const offset = vertical ? box.top + track.clientTop - track.scrollTop : box.left + track.clientLeft - track.scrollLeft;
   const selector = track.matches('.vpn-profile-items') ? ':scope > .vpn-profile-item'
     : track.matches('.bw-nav-list') ? 'button[data-nav]' : ':scope > button';
+  // Match useSelectionMotion's layout pixels for these strips. Mixing
+  // fractional bounds with offsetWidth can start a second slide on release.
+  const measured = !vertical && track.matches('.bw-sliding:not(.dock-track)');
   const choices = Array.from(track.querySelectorAll<HTMLElement>(selector)).map(button => {
+    if (measured) {
+      const size = button.offsetWidth;
+      return {button, size, center:offset + button.offsetLeft + size / 2, top:button.offsetTop};
+    }
     const rect = button.getBoundingClientRect();
     const size = vertical ? rect.height : rect.width;
     return {button, size, center:(vertical ? rect.top : rect.left) + size / 2, top:rect.top};
   }).filter(item => item.size > 0).sort((a,b) => a.center - b.center);
   const from = choices.find(c => c.button === origin);
   if (!from || choices.length < 2 || (!vertical && choices.some(o => Math.abs(o.top - from.top) > 3))) return;
+  const initial = choices.find(c => c.button.matches(selected));
 
+  // The floating bottom bar owns horizontal touch gestures all the way to
+  // release. A thumb frequently arcs above the narrow strip on a phone.
+  const follow = down.pointerType === 'touch' && track.hasAttribute('data-follow-touch');
   const press = vertical ? down.clientY : down.clientX;
   // A second gesture may pick up a marker that is still settling.
   const pending = offset + parseFloat(track.style.getPropertyValue('--scrub-start')) +
     parseFloat(track.style.getPropertyValue('--scrub-span')) / 2;
-  const pivot = Math.abs(press - pending) <= from.size / 2 ? pending : from.center;
+  const pivot = from === initial && Math.abs(press - pending) <= from.size / 2 ? pending : from.center;
   const grip = (press - pivot) / from.size;
   const anchor = (item: typeof choices[number]) => item.center + grip * item.size;
   let last: typeof from | undefined;
@@ -99,18 +110,29 @@ function choice(track: HTMLElement, origin: HTMLElement, vertical: boolean, down
       center = a.center + (b.center - a.center) * t;
       const target = t < .5 ? a : b;
       // The empty space above Settings and section headings are not targets.
-      const inRow = !vertical || Math.abs(center - target.center) <= target.size / 2 + pad;
-      const next = inside && inRow && !target.button.matches(disabled) ? target : undefined;
+      const inRow = !vertical || Math.abs(pos - target.center) <= target.size / 2 + pad;
+      const next = (follow || inside) && inRow && !target.button.matches(disabled) ? target : undefined;
       if (last !== next) {
         last?.button.removeAttribute('data-aim');
         last = next;
         last?.button.setAttribute('data-aim', '');
       }
-      track.toggleAttribute('data-scrub', true);
+      if (event === down) track.dataset.scrub = 'press';
+      else if (track.dataset.scrub !== '') track.dataset.scrub = '';
       paint(center, size);
     },
-    finish(commit) {
-      const to = commit && last && track.contains(last.button) && !last.button.matches(disabled) ? last : from;
+    finish(commit, nativeClick) {
+      const to = commit && last && track.contains(last.button) && !last.button.matches(disabled) ? last : initial;
+      const clear = () => {
+        last?.button.removeAttribute('data-aim');
+        track.removeAttribute('data-scrub');
+        track.style.removeProperty('--scrub-start');
+        track.style.removeProperty('--scrub-span');
+      };
+      if (nativeClick || !to || !track.contains(to.button) || (initial && !initial.button.matches(selected))) {
+        clear();
+        return;
+      }
       const button = to.button;
       // Do not release the temporary styles before focus/click: both can
       // force a paint of the stale position.
@@ -120,16 +142,10 @@ function choice(track: HTMLElement, origin: HTMLElement, vertical: boolean, down
         t => paint(center + (to.center - center)*t, size + (to.size - size)*t),
         () => {
           if (button.matches(selected)) return 'selected';
-          return origin.matches(selected) && track.contains(button) ? 'pending' : 'replaced';
-        },
-        () => {
-          last?.button.removeAttribute('data-aim');
-          track.removeAttribute('data-scrub');
-          track.style.removeProperty('--scrub-start');
-          track.style.removeProperty('--scrub-span');
-        });
-      if (to === from || button.matches(selected)) return;
-      if (!button.matches('[role=option]')) button.focus({preventScroll:true});
+          return (!initial || initial.button.matches(selected)) && track.contains(button) ? 'pending' : 'replaced';
+        }, clear);
+      if (to === initial || button.matches(selected)) return;
+      if (!follow && !button.matches('[role=option]')) button.focus({preventScroll:true});
       button.click();
     },
   };
@@ -140,29 +156,33 @@ function toggle(button: HTMLButtonElement, thumb: HTMLElement, down: PointerEven
   const checked = button.ariaChecked === 'true';
   const travel = thumb.offsetWidth - thumb.offsetHeight;
   const scale = thumb.offsetWidth / box.width;
-  const transform = getComputedStyle(thumb, '::after').transform;
-  const start = transform === 'none' ? 0 : new DOMMatrixReadOnly(transform).m41;
+  // Translation is independent of the visual lift, including when a
+  // second press interrupts an in-progress click or landing.
+  const start = parseFloat(getComputedStyle(thumb, '::after').translate) || 0;
   let x = start;
   const paint = (left: number) => thumb.style.setProperty('--thumb-x', left + 'px');
+  const clear = () => {
+    thumb.removeAttribute('data-checked');
+    thumb.style.removeProperty('--thumb-x');
+  };
   return {
     track: button.parentElement!,
     preview(event) {
+      if (event === down) thumb.setAttribute('data-held', '');
       const dy = Math.abs(event.clientY - down.clientY);
       x = dy > box.height ? start : Math.max(0, Math.min(travel, start + (event.clientX - down.clientX)*scale));
-      thumb.setAttribute('data-checked', String(x > travel / 2));
+      thumb.setAttribute('data-checked', String(event === down ? checked : x > travel / 2));
       paint(x);
     },
-    finish(commit) {
+    finish(commit, nativeClick) {
+      thumb.removeAttribute('data-held');
+      if (nativeClick) { clear(); return; }
       const current = button.ariaChecked === 'true';
       const next = commit && current === checked && button.isConnected && !button.disabled ? x > travel / 2 : current;
       const target = next ? travel : 0;
       thumb.setAttribute('data-checked', String(next));
       settle(thumb, Math.abs(target - x), t => paint(x + (target - x)*t),
-        () => (button.ariaChecked === 'true') === next ? 'selected' : 'pending',
-        () => {
-          thumb.removeAttribute('data-checked');
-          thumb.style.removeProperty('--thumb-x');
-        });
+        () => (button.ariaChecked === 'true') === next ? 'selected' : 'pending', clear);
       if (next !== current) button.click();
     },
   };
@@ -191,22 +211,27 @@ export function listenForChoiceDrags() {
     const options = { signal: events.signal, capture: true };
     const slop = down.pointerType === 'touch' ? 8 : 4;
     let dragging = false;
+    // Horizontal controls respond to pressure before the drag threshold.
+    // A regular click keeps native focus/activation. Lists wait for motion.
+    const previewPress = !drag.vertical;
+    const follow = track.hasAttribute('data-follow-touch') && down.pointerType === 'touch';
+    if (previewPress) drag.preview(down);
     const end = (commit: boolean) => {
       events.abort();
       stop = undefined;
-      if (dragging) drag.finish(commit && track.isConnected);
+      if (dragging || previewPress) drag.finish(commit && track.isConnected, !dragging);
     };
     const cancel = () => end(false);
     stop = cancel;
     window.addEventListener('pointermove', e => {
       if (e.pointerId !== down.pointerId) return;
-      if (!track.isConnected) { cancel(); return; }
+      if (!track.isConnected || !e.buttons) { cancel(); return; }
       if (!dragging) {
         const dx = Math.abs(e.clientX - down.clientX), dy = Math.abs(e.clientY - down.clientY);
         const travel = drag.vertical ? dy : dx;
         const across = drag.vertical ? dx : dy;
-        if (across > slop && across > travel) { cancel(); return; }
-        if (travel < slop || !e.buttons) return;
+        if (!follow && across > slop && across > travel) { cancel(); return; }
+        if (travel < slop && (!follow || across < slop)) return;
         try { track.setPointerCapture(down.pointerId); }
         catch { cancel(); return; }
         dragging = true;
@@ -219,18 +244,25 @@ export function listenForChoiceDrags() {
       end(true);
     }, options);
     window.addEventListener('pointerdown', cancel, options);
-    window.addEventListener('pointercancel', cancel, options);
+    window.addEventListener('pointercancel', e => { if (e.pointerId === down.pointerId) cancel(); }, options);
     window.addEventListener('lostpointercapture', e => {
       if (e.target === track && e.pointerId === down.pointerId) cancel();
     }, options);
     window.addEventListener('keydown', e => {
-      if (e.key === 'Escape' && dragging) { e.preventDefault(); e.stopPropagation(); cancel(); }
+      if (e.key !== 'Escape' || (!dragging && !previewPress)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      // On a stationary press, release on the track instead of clicking the
+      // button the user just cancelled. A true drag already owns capture.
+      if (!dragging && track.isConnected && down.buttons) {
+        try { track.setPointerCapture(down.pointerId); } catch { /* pointer already up */ }
+      }
+      cancel();
     }, options);
     window.addEventListener('scroll', e => {
       if (e.target instanceof Node && e.target.contains(track)) cancel();
     }, options);
-    window.addEventListener('blur', cancel, { signal: events.signal });
-    window.addEventListener('resize', cancel, { signal: events.signal });
+    onDragInterrupt(events.signal, cancel);
   }
   document.addEventListener('pointerdown', begin);
   return () => { stop?.(); document.removeEventListener('pointerdown', begin); };

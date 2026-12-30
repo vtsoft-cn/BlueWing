@@ -57,7 +57,7 @@ export function cableCar(c:Pen,t:number,day:boolean,small:boolean,power:number) 
   c.restore();
 }
 
-export const alpine:Illustration=(c,t,day,small,{drive,backgroundOnly})=>{
+export const alpine:Illustration=(c,t,day,small,{drive,backgroundOnly,cue})=>{
   backdrop(c,...(day?['#3187e0','#a5daff','#ffe3c1','#9cd3ff']:['#07152e','#174376','#8d798e','#284b72']));
   const {left,right,top,bottom}=viewport(c);
   const snow=day?'#fff9e8':'#e6efff';
@@ -111,8 +111,11 @@ export const alpine:Illustration=(c,t,day,small,{drive,backgroundOnly})=>{
   cableCar(c,drive.travel,day,false,drive.position);
   c.restore();
   for(let i=0;i<3;i++){
-    const y=-69+Math.cos(i*2.7+t*.5)*12;
-    const dy=4*Math.sin(t*3.1+i);
+    // Let the distant flock echo the wingbeat in sequence. Neither the
+    // front cabin nor the speed of the cable follows the bird.
+    const flap=cue ? ((2-i)*cue.reply+i*cue.follow)/2 : 0;
+    const y=-69+Math.cos(i*2.7+t*.5)*12-12*flap;
+    const dy=4*Math.sin(t*3.1+i)-3*flap;
     for(let x=firstCopy(104-t*11-i*22,left-11,480);x<right+11;x+=480)
       line(c,`M${x-9} ${y-dy} q6 -1 9 ${dy+1} q4 -5 9 ${-dy}`,day?'#0b467c':'#d8ecff',1.55);
   }

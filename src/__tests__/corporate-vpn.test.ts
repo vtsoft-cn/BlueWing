@@ -1,4 +1,6 @@
 import { test } from 'node:test';
+import { vpnLoginEntry } from '../utils/vpnLogin';
+import { parseVpnGateway, vpnGatewayAddress, vpnProfileName, vpnAlias } from '../utils/vpnGateway';
 import assert from 'node:assert/strict';
 import fs from 'fs';
 import os from 'os';
@@ -17,7 +19,10 @@ import {
   FrameDecoder,
   childEnvironment,
   VpnCoreProcess,
+  VpnRequestError,
 } from '../main/vpn/VpnCoreProcess';
+import { failureText, vpnErrorText } from '../renderer/vpn/connection';
+import { browserStatus } from '../web/server/enterprise';
 import { CorporateVpnManager } from '../main/vpn/CorporateVpnManager';
 import { CorporateVpnSession } from '../main/vpn/CorporateVpnSession';
 import { applyCorporateConfig } from '../main/vpn/CorporateConfig';
@@ -355,7 +360,7 @@ test('aTrust captcha uses natural image dimensions and ordered coordinate pairs'
   assert.throws(() => captchaAnswer([], 0, 0));
 });
 
-test('VPN profiles normalize endpoints and reject URLs, path traversal and broad routes', () => {
+test('VPN profiles normalize endpoints and reject malformed addresses, path traversal and broad routes', () => {
   const p = validateProfile({
     ...sample(),
     gateway: { host: 'VPN.EXAMPLE.COM', port: 443 },
@@ -364,7 +369,7 @@ test('VPN profiles normalize endpoints and reject URLs, path traversal and broad
   assert.ok(p.id);
   assert.equal(p.targets[0].cidrs[0], '10.20.30.40/32');
   for (const host of [
-    'https://vpn.example.com',
+    'http://vpn.example.com',
     'user:pass@vpn.example.com',
     'vpn.example.com/path',
     'localhost\nother',
@@ -389,7 +394,71 @@ test('VPN profiles normalize endpoints and reject URLs, path traversal and broad
     }),
   );
 });
-test('aTrust accepts an HTTPS gateway URL and preserves separate ports for bare hosts', () => {
+test('One server field for EasyConnect, aTrust and SoftEther with a 443 default and optional name', () => {
+  for (const protocol of ['easyconnect', 'atrust', 'softether']) {
+    const profile = { ...sample(), name: '', protocol, loginDomain: 'VPN', username: 'tester' };
+    for (const [address, host, port, label] of [
+      ['  VPN.example.com  ', 'vpn.example.com', 443, 'vpn.example.com'],
+      ['vpn.example.com:443', 'vpn.example.com', 443, 'vpn.example.com'],
+      ['vpn.example.com：10443', 'vpn.example.com', 10443, 'vpn.example.com:10443'],
+      ['192.168.1.1', '192.168.1.1', 443, '192.168.1.1'],
+      ['10.2.4.6:5555', '10.2.4.6', 5555, '10.2.4.6:5555'],
+      ['office', 'office', 443, 'office'],
+      ['https://VPN.example.com:65535/auth?state=private#sso', 'vpn.example.com', 65535, 'vpn.example.com:65535'],
+      ['https://vpn.example.com?next=https://app.example.com', 'vpn.example.com', 443, 'vpn.example.com'],
+      ['https://[2001:db8::1]:10443/login', '2001:db8::1', 10443, '[2001:db8::1]:10443'],
+      ['2001:db8::1', '2001:db8::1', 443, '[2001:db8::1]'],
+      ['[::1]', '::1', 443, '[::1]'],
+      ['公司.example', 'xn--55qx5d.example', 443, 'xn--55qx5d.example'],
+    ] as const) {
+      const gateway = parseVpnGateway(address);
+      assert.deepEqual(gateway, { host, port });
+      assert.equal(vpnGatewayAddress(gateway), label);
+      assert.deepEqual(parseVpnGateway(label), gateway);
+      const p = validateProfile({ ...profile, gateway: { host: address } });
+      assert.deepEqual(p.gateway, gateway);
+      assert.equal(p.name, label);
+      assert.equal(JSON.stringify(p).includes('private#sso'), false);
+      assert.deepEqual(validateProfile(p).gateway, gateway);
+    }
+  }
+});
+
+test('Only a unique compatible login entry is inferred and explicit choices always win', () => {
+  const a = {loginDomain: 'branch', authName: '分公司', authType: 'auth/psw', supported:true};
+  const b = {...a,loginDomain:'hq'};
+  const sms = {...b,authType:'auth/smsCheckCode'};
+  const password = {loginDomain:'',authMethod:'auth/psw'};
+  assert.equal(vpnLoginEntry([sms, a],password), a);
+  assert.equal(vpnLoginEntry([sms, a],{...password,authMethod:sms.authType}),sms);
+  assert.equal(vpnLoginEntry([a, b],password), undefined);
+  assert.equal(vpnLoginEntry([a, b],{...password,loginDomain:'hq'}),b);
+  assert.equal(vpnLoginEntry([a],{...password,loginDomain:'hq'}),undefined);
+  const builtIn = {...a,loginDomain:''};
+  assert.equal(vpnLoginEntry([b,builtIn],password),builtIn);
+});
+
+test('An automatic account label follows its address and custom names remain unchanged', () => {
+  const gateway = parseVpnGateway('office.example:5555');
+  const name = vpnProfileName('',gateway);
+  const updated = parseVpnGateway('hq.example');
+  assert.equal(vpnProfileName(vpnAlias({name,gateway}),updated),'hq.example');
+  assert.equal(vpnProfileName(vpnAlias({name:'总部网络',gateway}),updated),'总部网络');
+});
+test('Invalid input never falls back to another host or port', () => {
+  for (const invalid of [
+    '', 'vpn:', ':123', 'vpn:0', 'vpn:-2', 'vpn:65536', 'vpn:abc', 'vpn:4.43', 'vpn: 443',
+    'https://', 'https://vpn:/login', 'http://office', 'ftp://server', 'https://user:pass@vpn',
+    'https://@vpn', 'https:///vpn', 'https://vpn\\@other', 'v pn', '*.*.corp', 'vpn.corp/path',
+    'vpn#123', 'vpn?key=test', 'vpn%2Ecorp', 'localhost\nother', '127.1', '0x7f000001', '010.0.0.1',
+    '999.0.0.1', 'vpn..com', '[vpn]', '[]:443', '[::1', '2001:db8::1]', '::bad::b', '[::1]:',
+    'https://2001:db8::1:8443', 'https://[::1]:8443:42', 'https://.invalid', '[127.0.0.1]',
+  ]) assert.throws(() => parseVpnGateway(invalid), Error, invalid);
+  for (const port of [0, -1, 1.5, '443', 65536, null]) {
+    assert.throws(() => validateProfile({ ...sample(), gateway:{host:'vpn.example.org',port} }));
+  }
+});
+test('A pasted address supplies its own port, saved gateway objects retain explicit ports', () => {
   const profile = { ...sample(), protocol: 'atrust' };
   for (const [host, expectedHost, expectedPort] of [
     ['https://VPN.EXAMPLE.COM:44333/', 'vpn.example.com', 44333],
@@ -403,8 +472,8 @@ test('aTrust accepts an HTTPS gateway URL and preserves separate ports for bare 
   for (const host of [
     'http://vpn.example.com',
     'https://user:password@vpn.example.com',
-    'https://vpn.example.com/login',
-    'https://vpn.example.com?x=1',
+    'https://vpn.example.com:/login',
+    'https://vpn.example.com:65536?x=1',
     'https://vpn.example.com:0',
     'https://vpn.example.com:65536',
   ]) {
@@ -1015,7 +1084,7 @@ test('Port collisions preserve leases on reconnect and reassign only on explicit
   core.request = async (type: string, data: any) => {
     if (type === 'configure') assert.deepEqual(data.endpoints.map((e: any) => e.profile.id), [p.id]);
     if (type === 'configure' && conflicts-- > 0)
-      throw new Error('LOCAL_PORT_IN_USE');
+      throw conflicts ? new Error('LOCAL_PORT_IN_USE') : new VpnRequestError('LOCAL_PORT_IN_USE', {stage:'configure',message:'listen tcp4: bind: address already in use'});
     core.send(type, data);
     return { v: 1, type: 'endpointsReady', generation: 0 };
   };
@@ -1509,6 +1578,111 @@ test('Company import failure rolls main database back with profile store', async
   );
   assert.notEqual(db.getSettings().mixedPort, 29999);
 });
+test('A web login sees only its own gateway errors and never receives another browser’s failure or a credential',()=>{
+  const raw='POST https://gateway.example:9443/one?realm=R\nresponseBody: <Error>session expired</Error>\n  otp=123456\n  <Password>test-secret</Password>';
+  const state={state:'failed' as const,generation:3,error:'GATEWAY_UNREACHABLE',errorDetail:{stage:'dial',message:raw}};
+  const own=browserStatus(state,true);
+  assert.equal(own.error,state.error);
+  assert.equal(own.reason,raw.replace('123456','[REDACTED]').replace('test-secret','[REDACTED]'));
+  const other=browserStatus(state,false);
+  assert.equal(other.error,state.error);
+  assert.equal(other.reason,undefined);
+  assert.doesNotMatch(JSON.stringify(other),/realm=|123456|test-secret|session expired/);
+  assert.equal(browserStatus({...state,error:raw},false).error,undefined);
+});
+test('Connection, discovery and retries have independent logs even with the same generation', async t => {
+  const dir = temp(t), repo = new ProfileRepository(dir), log = new VpnDiagnostics(dir);
+  const p = repo.save({ ...sample(), protocol:'atrust', diagnosticMode:'full' });
+  const original = 'Post "https://vpn.example.com:9443/customer/login?realm=office": EOF\r\n\trequestId=ce73dc07-0161-4604-b166-16099cc99899  ';
+  const details = {stage:'authCheck',message:original,serverCode:'75500503'};
+  const native = new VpnRequestError('GATEWAY_UNREACHABLE',details);
+  assert.equal(native.message, original);
+  assert.equal(native.stage, details.stage);
+  assert.equal(native.serverCode, details.serverCode);
+  assert.equal(vpnErrorText(new Error("Error invoking remote method 'vpn:discover': Error: " + original)), original);
+  assert.equal(failureText({error:native.code, errorDetail:details}), original);
+  assert.equal(failureText({error:'GATEWAY_UNREACHABLE'}),'GATEWAY_UNREACHABLE');
+  log.begin(p,12);
+  const initial = log.info(p).attempt!;
+  log.write(p.id,{event:'auth-start'});
+  log.write(p.id,{event:'http-exchange',method:'POST',route:'/customer/login',httpStatus:200,record:'one.bwhttp'});
+  log.write(p.id,{event:'connection-error',code:native.code,...details});
+  const finish = log.begin(p,12,0,true);
+  log.write(p.id,{event:'discovery-error',message:'connect: refused\n  realm=office'});
+  finish();
+  const lookup = log.info(p).discovery!;
+  assert.equal(log.info(p).attempt,initial);
+  assert.notEqual(lookup,initial);
+  log.write(p.id,{event:'disconnect'});
+  log.begin(p,12,1);
+  log.write(p.id,{event:'connection-error',message:'401\npassword=example-key&other=1\nthird line'});
+  const next = log.info(p).attempt!;
+  assert.notEqual(next,initial);
+  const first = await log.read(p.id,initial);
+  assert.equal(first.partial,false);
+  assert.deepEqual(first.steps.map(row=>row.event),['connection-start','auth-start','http-exchange','connection-error','disconnect']);
+  assert.equal(first.steps[2].record,'one.bwhttp');
+  assert.equal(first.steps[3].message,original);
+  assert.equal(JSON.parse(first.steps[3].raw).message,original);
+  const discovery = await log.read(p.id,lookup);
+  assert.deepEqual(discovery.steps.map(row=>row.event),['discovery-start','discovery-error']);
+  assert.equal((await log.read(p.id)).attempt,next);
+  assert.equal((await log.read(p.id,next)).steps.at(-1)?.message,'401\npassword=[REDACTED]&other=1\nthird line');
+  assert.deepEqual((await log.read('no-other-access',initial)).steps,[]);
+  await assert.rejects(log.read(p.id,'../sensitive'),/编号/);
+  log.clear(p.id);
+  assert.deepEqual((await log.read(p.id,initial)).steps,[]);
+  log.write(p.id,{event:'auth-start'});
+  assert.equal((await log.read(p.id,next)).partial,true);
+  log.clear(p.id,true);
+  assert.equal(log.info(p).attempt,undefined);
+});
+test('HTTP metadata reaches the right connection without credentials or duplicate full-mode steps',async t=>{
+  const dir=temp(t), repo=new ProfileRepository(dir), log=new VpnDiagnostics(dir);
+  const p=repo.save({...sample(), diagnosticMode:'detail'});
+  log.begin(p,2);
+  const data={method:'POST',stage:'/passport/authCheck?token=example-secret',status:200,durationMs:47,
+    url:'https://vpn.invalid/?token=example-secret',body:'example-secret'};
+  log.trace(p.id,data,2);
+  log.trace(p.id,{method:'GET',stage:'/auth',error:'reset by peer\n    trace=q1',durationMs:91},2);
+  const report=await log.read(p.id);
+  assert.deepEqual(report.steps.map(step=>step.event),['connection-start','http-summary','http-error']);
+  const request=JSON.parse(report.steps[1].raw);
+  assert.equal(request.route,'/passport/authCheck');
+  assert.equal(request.httpStatus,200);
+  assert.equal(request.durationMs,47);
+  assert.equal(report.steps[2].message,'reset by peer\n    trace=q1');
+  assert.ok(!fs.readFileSync(log.file(p.id),'utf8').includes('example-secret'));
+  log.begin({...p, diagnosticMode:'full'},3);
+  log.write(p.id,{event:'http-exchange',method:'POST',route:'/passport/authCheck',httpStatus:200,record:'a.bwhttp'});
+  log.trace(p.id,data,3);
+  assert.deepEqual((await log.read(p.id)).steps.map(step=>step.event),['connection-start','http-exchange']);
+  log.trace(p.id,{...data,captureError:'HTTP_REPORT_TOO_LARGE'},3);
+  assert.deepEqual((await log.read(p.id)).steps.slice(-2).map(step=>step.event),['capture-error','http-summary']);
+});
+
+test('VPN diagnostic reader handles rotation, interrupted writes and bounded histories',async t=>{
+  const dir=temp(t),repo=new ProfileRepository(dir),log=new VpnDiagnostics(dir);
+  const p=repo.save(sample());
+  log.begin(p,8);
+  const id=log.info(p).attempt!;
+  const file=log.file(p.id);
+  fs.renameSync(file,file+'.1');
+  log.write(p.id,{event:'auth-start'});
+  log.write(p.id,{event:'connection-error',message:'EOF'});
+  const report=await log.read(p.id,id);
+  assert.equal(report.partial,false);
+  assert.deepEqual(report.steps.map(r=>r.event),['connection-start','auth-start','connection-error']);
+  fs.appendFileSync(file,'{"unwritten":');
+  assert.equal((await log.read(p.id,id)).partial,true);
+  fs.appendFileSync(file,'\n');
+  for(let i=0;i<175;i++)log.write(p.id,{event:'probe-retry',tries:i});
+  log.write(p.id,{event:'connection-error',message:'last failure'});
+  const tail=await log.read(p.id,id);
+  assert.equal(tail.partial,true);
+  assert.equal(tail.steps.length,160);
+  assert.equal(tail.steps.at(-1)?.message,'last failure');
+});
 test('Every diagnostic mode redacts submitted input, and clear removes rotated logs', t => {
   const dir = temp(t), repo = new ProfileRepository(dir), log = new VpnDiagnostics(dir, 100);
   const secret = '  fixture-password\\n!\n', otp = ' 123456 ';
@@ -1578,9 +1752,12 @@ test('VPN diagnostics correlate the active generation and preserve original trus
   emit('challenge', { id: 'otp', kind: 'otp', title: 'code', expiresAt: Date.now() + 30000 });
   manager.respond('otp', generation, '654321', p.id);
   assert.throws(() => manager.respond('otp', generation, 'stale-otp', p.id), /EXPIRED/);
-  const detail = { stage: 'authCheck', serverCode: '75500503', message: 'authCheck failed with code 75500503: client is not installed' };
+  const detail = { stage: 'authCheck', serverCode: '75500503', message: 'client is not installed\n  requestId=office-42' };
   emit('error', detail, generation, 'ATRUST_TRUSTED_ENDPOINT_REQUIRED');
   assert.deepEqual(manager.snapshot().state.errorDetail, detail);
+  const attempt = manager.snapshot().diagnostics?.[p.id].attempt;
+  assert.ok(attempt);
+  assert.equal((await manager.readDiagnostics(p.id,attempt)).steps.at(-1)?.message,detail.message);
   const text = fs.readFileSync(manager.diagnosticFile(p.id), 'utf8');
   assert.ok(text.includes('75500503'));
   for (const secret of ['example-local-password', '654321', 'original-cookie-123']) assert.ok(!text.includes(secret));
@@ -1634,6 +1811,24 @@ test('Profile ordering and password changes do not invalidate installed VPN outb
   assert.equal(manager.snapshot().state.state, 'authenticating');
 });
 
+test('An early listener failure belongs to this attempt on the dashboard and in the log', async t => {
+  const dir=temp(t), repo=new ProfileRepository(dir), p=repo.save(sample()), core=new FakeCore();
+  const manager=new CorporateVpnManager(repo,new CorporatePolicy(dir),new CredentialVault(dir,unavailable),core as unknown as VpnCoreProcess,{
+    running:()=>false,pid:()=>undefined,settings:()=>({mixedPort:12345}),
+  });
+  t.after(()=>manager.dispose());
+  const reason='listen tcp 127.0.0.1:41080: bind: address already in use\n  errno=10048';
+  t.mock.method(manager,'prepareRuntime',async()=>{throw new Error(reason);});
+  await assert.rejects(manager.connect(p.id,'must-not-send'),{message:reason});
+  const snapshot=manager.snapshot();
+  assert.equal(snapshot.states[p.id].state,'failed');
+  assert.equal(failureText(snapshot.states[p.id]),reason);
+  assert.equal(snapshot.states[p.id].errorDetail?.stage,'runtime');
+  const report=await manager.readDiagnostics(p.id,snapshot.diagnostics?.[p.id].attempt);
+  assert.equal(report.steps.at(-1)?.message,reason);
+  assert.equal(report.steps.filter(row=>row.event==='connection-start').length,1);
+  assert.equal(core.commands.some(command=>command.type==='connect'),false);
+});
 test('Cold start prepares routing without a proxy node and refuses login when preparation fails', async t => {
   for (const success of [true, false]) {
     const dir = temp(t), repo = new ProfileRepository(dir), p = repo.save(sample()), core = new FakeCore();

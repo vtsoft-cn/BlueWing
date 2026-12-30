@@ -103,7 +103,8 @@ export function normalizeAppearance(raw: unknown): Appearance {
         mode: item.mode === 'light' || item.mode === 'dark' ? item.mode : 'system' });
     }
   }
-  return { ...sceneOptions(source), reducedMotion: source.reducedMotion === true, saved };
+  return { ...sceneOptions(source), reducedMotion: source.reducedMotion === true,
+    flight: source.flight !== false, saved };
 }
 
 export function saveScene(preferences: Appearance, mode: SurfaceMode, title: string): Appearance {
@@ -224,6 +225,7 @@ export function createPalette(pref: SceneOptions, dark: boolean) {
   const highlight=readable(custom?.highlight||mix(secondary,accent,.2),behind,dark);
   const positive=readable(mix(dark?'#59f6b7':'#006e48',accent,.18),behind,dark);
   const warning=readable(mix(dark?'#ffbd67':'#944108',secondary,.14),behind,dark);
+  const danger=readable(dark?'#ff9da6':'#bb3042',behind,dark);
   const border=custom?.border||mix(surface,skin.edge,skin.id==='minimal'?(dark?.2:.35):skin.id==='paper'?.58:dark ? .34:.32);
   const radius=pref.details?.radius??skin.radius;
   const control=pref.details?.radius===undefined?skin.control:Math.min(16,Math.round(radius*.62));
@@ -231,7 +233,7 @@ export function createPalette(pref: SceneOptions, dark: boolean) {
   const shadow=pref.details?.shadow??(['minimal','paper'].includes(skin.id)?0:30);
   return {
     scene,skin,accent,base,surface,tint,secondary,ink,muted,border,radius,control,thickness,shadow,
-    icon,highlight,positive,warning,
+    icon,highlight,positive,warning,danger,
     onAccent:contrast('#071322',accent)>contrast('#ffffff',accent)?'#071322':'#ffffff',
   };
 }
@@ -252,12 +254,25 @@ export function themeVariables(preferences: SceneOptions, dark: boolean) {
   const opacity = glass?.tint === 'none' ? 0 : glass?.strength ?? menuGlass.strength;
   const pane = mix(p.base, tint, opacity / 100);
   const lightInk = contrast('#ffffff', pane) > contrast('#000000', pane);
+  // Compact selections carry both accent labels and secondary text. Preserve
+  // their colours and limit the local overlay independently of the larger lens.
+  let choice=p.tint;
+  if (preferences.details?.decoration !== false) {
+    for (let strength=Math.min(18,opacity);strength>0;strength--) {
+      const candidate=mix(p.tint,tint,strength/100);
+      if (contrast(p.accent,candidate)>=4.5 && contrast(p.muted,candidate)>=4.5 && contrast(p.ink,candidate)>=7) {
+        choice=candidate;
+        break;
+      }
+    }
+  }
   const result: Record<string, string> = {
+    '--bw-choice': choice,
     '--bw-glass': tint,
     '--bw-glass-mix': opacity+'%',
     '--bw-glass-ink': readable(mix(p.ink,p.accent,.37), pane, lightInk),
     '--bw-glass-blur': (glass?.blur ?? menuGlass.blur)+'px',
-    '--bw-icon':p.icon,'--bw-highlight':p.highlight,'--bw-positive':p.positive,'--bw-warn':p.warning,
+    '--bw-icon':p.icon,'--bw-highlight':p.highlight,'--bw-positive':p.positive,'--bw-warn':p.warning,'--bw-danger':p.danger,
     '--bw-logo-hue':Math.round(hue(p.icon)-206)+'deg','--bw-logo-color':String(Math.min(1,chroma/60)),
     '--bw-icon-speed':String(100/(preferences.details?.speed||100)),
     '--bw-accent': p.accent, '--bw-base': p.base, '--bw-card': p.surface,
@@ -282,7 +297,7 @@ export function themeVariables(preferences: SceneOptions, dark: boolean) {
   const neutrals: Record<string, string> = dark
     ? { 950:p.base,900:p.surface,800:mix(p.surface,p.border,.59),700:p.border,
         600:mix(p.border,p.ink,.26),500:mix(p.muted,p.border,.22),400:p.muted,300:mix(p.muted,p.ink,.52),200:p.ink,100:p.ink }
-    : { 50: p.base, 100: mix(p.base, p.accent, .035), 200: p.border, 300:mix(p.border,p.ink,.1),500:p.muted,600:p.muted,700:mix(p.muted,p.ink,.65),800:p.ink,900:p.ink };
+    : { 50: p.base, 100: mix(p.base, p.accent, .035), 200: p.border, 300:mix(p.border,p.ink,.1),400:p.muted,500:p.muted,600:p.muted,700:mix(p.muted,p.ink,.65),800:p.ink,900:p.ink };
   for (const [level, tone] of Object.entries(neutrals)) result['--bw-slate-' + level] = rgb(tone).join(' ');
   return result;
 }

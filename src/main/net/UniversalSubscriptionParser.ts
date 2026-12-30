@@ -1,5 +1,10 @@
 import { ProxyNode } from '../../types';
 
+function readAlpn(search: URLSearchParams) {
+  const values = search.get('alpn')?.split(',').map(value => value.trim()).filter(Boolean);
+  return values?.length ? values : undefined;
+}
+
 export class UniversalSubscriptionParser {
   /**
    * Safely decodes a URI component without throwing on invalid percent escapes
@@ -385,7 +390,7 @@ export class UniversalSubscriptionParser {
       publicKey: search.get('pbk') || undefined,
       shortId: search.get('sid') || undefined,
       fingerprint: search.get('fp') || 'chrome',
-      alpn: search.get('alpn')?.split(',').map(value => value.trim()).filter(Boolean),
+      alpn: readAlpn(search),
       insecure: insecure === null ? undefined : ['1', 'true'].includes(insecure.toLowerCase()),
       transport: (search.get('type') as any) || 'tcp',
       transportPath: search.get('path') || undefined,
@@ -413,8 +418,9 @@ export class UniversalSubscriptionParser {
       method: obj.scy || 'auto',
       tls: obj.tls === 'tls',
       sni: obj.sni || obj.host,
-      transport: obj.net === 'ws' ? 'ws' : (obj.net === 'grpc' ? 'grpc' : 'tcp'),
+      transport: ['ws', 'grpc', 'http', 'xhttp'].includes(obj.net) ? obj.net : 'tcp',
       transportPath: obj.path,
+      transportHost: obj.host || undefined,
     };
   }
 
@@ -431,11 +437,13 @@ export class UniversalSubscriptionParser {
       server: url.hostname.replace(/^\[|\]$/g, ''),
       port: Number(url.port) || 443,
       groupId: 'default',
-      password: url.username,
+      password: this.safeDecodeUri(url.username),
       tls: true,
       sni: search.get('sni') || url.hostname,
+      alpn: readAlpn(search),
       transport: (search.get('type') as any) || 'tcp',
       transportPath: search.get('path') || undefined,
+      transportHost: search.get('host') || undefined,
     };
   }
 
@@ -449,8 +457,7 @@ export class UniversalSubscriptionParser {
 
     let method = 'aes-256-gcm';
     let password = '';
-    let server = '';
-    let port = 8388;
+    let address = '';
 
     if (cleanUri.includes('@')) {
       // SIP002 format
@@ -469,9 +476,7 @@ export class UniversalSubscriptionParser {
         password = parts.slice(1).join(':');
       }
 
-      const hpParts = hostPort.split(':');
-      server = hpParts[0].replace(/^\[|\]$/g, '');
-      port = Number(hpParts[1]) || 8388;
+      address = hostPort;
     } else {
       // Legacy format
       const decoded = this.safeBase64Decode(cleanUri);
@@ -482,14 +487,15 @@ export class UniversalSubscriptionParser {
         const parts = userinfo.split(':');
         method = parts[0];
         password = parts.slice(1).join(':');
-        const hpParts = hostPort.split(':');
-        server = hpParts[0].replace(/^\[|\]$/g, '');
-        port = Number(hpParts[1]) || 8388;
+        address = hostPort;
       }
     }
 
-    if (!server) return null;
-
+    // A colon inside a bracketed IPv6 address is not a port separator.
+    const match = /^(?:\[([^\]]+)\]|([^:]+))(?::(\d+))?$/.exec(address);
+    if (!match) return null;
+    const server = match[1] || match[2];
+    const port = Number(match[3] || 8388);
     return {
       id: Math.random().toString(36).substring(2),
       name: name || `${server}:${port}`,
@@ -508,6 +514,10 @@ export class UniversalSubscriptionParser {
     const rawTag = url.hash.replace(/^#/, '');
     const name = this.safeDecodeUri(rawTag) || url.hostname;
     const search = url.searchParams;
+    const bandwidth = (field: string) => {
+      const value = Number(search.get(field));
+      return Number.isSafeInteger(value) && value > 0 ? value : undefined;
+    };
 
     return {
       id: Math.random().toString(36).substring(2),
@@ -516,9 +526,12 @@ export class UniversalSubscriptionParser {
       server: url.hostname.replace(/^\[|\]$/g, ''),
       port: Number(url.port) || 443,
       groupId: 'default',
-      password: url.username,
+      password: this.safeDecodeUri(url.username),
       tls: true,
       sni: search.get('sni') || url.hostname,
+      alpn: readAlpn(search),
+      upMbps: bandwidth('up_mbps'),
+      downMbps: bandwidth('down_mbps'),
       obfs: search.get('obfs-password') || search.get('obfs') || undefined,
     };
   }
@@ -537,8 +550,8 @@ export class UniversalSubscriptionParser {
       server: url.hostname.replace(/^\[|\]$/g, ''),
       port: Number(url.port) || 443,
       groupId: 'default',
-      uuid: url.username,
-      password: url.password,
+      uuid: this.safeDecodeUri(url.username),
+      password: this.safeDecodeUri(url.password),
       tls: true,
       sni: search.get('sni') || url.hostname,
       congestionControl: search.get('congestion_control') || 'bbr',
@@ -580,7 +593,7 @@ export class UniversalSubscriptionParser {
     const down = search.get('downmbps') || search.get('down_mbps') || search.get('down') || undefined;
     const peer = search.get('peer') || search.get('sni') || url.hostname;
     const insecure = search.get('insecure') === '1' || search.get('insecure') === 'true';
-    const alpn = search.get('alpn') ? search.get('alpn')!.split(',').map((s) => s.trim()).filter(Boolean) : undefined;
+    const alpn = readAlpn(search);
     const obfs = search.get('obfs') || undefined;
 
     return {
@@ -604,7 +617,8 @@ export class UniversalSubscriptionParser {
 
   /** naive://username:password@host:port?sni=xx#name(NaiveProxy,基于 Cronet) */
   public static parseNaive(uri: string): ProxyNode | null {
-    const url = new URL(uri.replace(/^naive:\/\//, 'http://'));
+    // Rewriting as HTTP drops an explicit port 80 before we can read it.
+    const url = new URL(uri);
     const rawTag = url.hash.replace(/^#/, '');
     const name = this.safeDecodeUri(rawTag) || url.hostname;
 
@@ -624,13 +638,12 @@ export class UniversalSubscriptionParser {
   }
 
   public static parseSocks(uri: string): ProxyNode | null {
-    const cleanUri = uri.replace(/^socks5:\/\//, 'http://').replace(/^socks:\/\//, 'http://');
-    const url = new URL(cleanUri);
+    const url = new URL(uri);
     const rawTag = url.hash.replace(/^#/, '');
     const name = this.safeDecodeUri(rawTag) || url.hostname;
 
-    let username = url.username;
-    let password = url.password;
+    let username = this.safeDecodeUri(url.username);
+    let password = this.safeDecodeUri(url.password);
 
     if (username && !password && !username.includes(':')) {
       const decoded = this.safeBase64Decode(username);

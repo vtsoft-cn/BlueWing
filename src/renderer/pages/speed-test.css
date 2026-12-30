@@ -1,0 +1,27 @@
+/* Keep all seven columns aligned while samples arrive, including for long
+   subscription names. Lay out rows independently so an offscreen update
+   doesn't recalculate column widths for the entire table. */
+.bw-speed-table { container: measurements / inline-size; min-width: 704px; }
+.bw-speed-table, .bw-speed-table :is(thead, tbody) { display: block; }
+.bw-speed-table tr {
+  display: grid;
+  grid-template-columns: minmax(146px, 1fr) minmax(150px, 1.25fr) 88px 94px 112px 148px 110px;
+  align-items: center;
+}
+.bw-speed-table :is(td, th) { min-width: 0; padding: 8px 10px; }
+.bw-speed-table :is(td, th):first-child { padding-left: 16px; }
+.bw-speed-table :is(td, th):last-child { padding-right: 16px; }
+.bw-speed-table thead tr { min-height: 40px; }
+.bw-speed-table tbody tr { min-height: 49px; font-variant-numeric: tabular-nums; }
+.bw-speed-table[data-long-list] tbody tr {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 48px;
+}
+@container measurements (width < 848px) {
+  .bw-speed-table tr {
+    grid-template-columns: minmax(106px, 1fr) minmax(122px, 1.1fr) 72px 78px 90px 122px 100px;
+  }
+  .bw-speed-table :is(td, th) { padding-inline: 6px; }
+  .bw-speed-table :is(td, th):first-child { padding-left: 12px; }
+  .bw-speed-table :is(td, th):last-child { padding-right: 12px; }
+}

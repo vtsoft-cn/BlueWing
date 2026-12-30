@@ -60,6 +60,7 @@ export function planRefresh(group: string, parsed: ProxyNode[], all: ProxyNode[]
 
 export class SubscriptionRefresh {
   private reviews = new Map<string, Candidate>();
+  private failedAttempts = new Map<string, string>();
   private flights = new Map<string, { url: string; preview: boolean; promise: Promise<SubscriptionOutcome> }>();
 
   constructor(private source: Source) {}
@@ -69,11 +70,14 @@ export class SubscriptionRefresh {
       const staged = this.reviews.get(s.id);
       if (staged?.url === s.url) return { ...s, review: staged.review };
       if (this.flights.get(s.id)?.url === s.url) return { ...s, status: 'updating' };
+      const failureAttempt = this.failedAttempts.get(s.id);
+      if (s.status === 'error' && failureAttempt) return { ...s, failureAttempt };
       return s;
     });
   }
 
   invalidate(id: string) {
+    this.failedAttempts.delete(id);
     const staged = this.reviews.get(id);
     if (staged) clearTimeout(staged.timer);
     this.reviews.delete(id);
@@ -83,6 +87,7 @@ export class SubscriptionRefresh {
   reset() {
     for (const id of this.reviews.keys()) this.invalidate(id);
     this.flights.clear();
+    this.failedAttempts.clear();
   }
 
   update(id: string, preview = false): Promise<SubscriptionOutcome> {
@@ -144,7 +149,9 @@ export class SubscriptionRefresh {
       const parsed = UniversalSubscriptionParser.parse(result.content);
       const { nodes, review } = this.plan(sub.id, parsed);
       if (!nodes.length) throw new Error('未能从订阅源解析出有效节点');
-      const usage = result.userInfo && { upload: 0, download: 0, total: 0, expire: 0, ...result.userInfo };
+      // An omitted counter is unknown. Do not turn a quota-only header into
+      // a claim that the entire allowance is still available.
+      const usage = result.userInfo;
       trace.step('解析完成 · 新增 ' + review.added + ' · 保留 ' + review.retained + ' · 移除 ' + review.removed);
       // An ordinary refresh takes one click. Only ask before a removal or
       // when the user explicitly wants to review an existing subscription.
@@ -167,7 +174,8 @@ export class SubscriptionRefresh {
       if (!target) return false;
       const errorMessage = redactLogMessage(e instanceof Error ? e.message : '更新订阅失败');
       db.saveSubscriptions(db.getSubscriptions().map(s => s.id === target.id ? { ...s, status: 'error', errorMessage } : s));
-      trace.step('更新失败 · ' + failureCode(e) + ' · ' + (e instanceof Error ? e.message : String(e)), 'error');
+      this.failedAttempts.set(target.id, trace.attempt);
+      trace.step('更新失败 · ' + failureCode(e) + ' · ' + errorMessage, 'error');
       return false;
     }
   }

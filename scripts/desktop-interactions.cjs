@@ -26,6 +26,41 @@ module.exports = async function interactions({ipcMain, page, js, ready, click, p
   assert.equal(drags,0);
   ipcMain.off('window:drag-begin',drag);
 
+  // Interrupt the opening transition at a known point, then finish the
+  // reversed transition. A fixed dismissal timer leaves an invisible blocker.
+  const reversal = await js(`(async () => {
+    const button = document.querySelector('.bw-quick-outlet');
+    button.focus();
+    button.click();
+    const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
+    await frame();
+    await frame();
+    const dialog = document.querySelector('.bw-outlets');
+    const layer = dialog.parentElement;
+    if (document.documentElement.hasAttribute('data-reduce-motion') || matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      dialog.querySelector('[aria-label="关闭"]').click();
+      return null;
+    }
+    const fade = layer.getAnimations().find(a => a.transitionProperty === 'opacity');
+    if (!fade) throw new Error('Missing opacity transition');
+    fade.pause();
+    fade.currentTime = 40;
+    const start = Number(getComputedStyle(layer).opacity);
+    dialog.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
+    await frame();
+    const reversed = Number(getComputedStyle(layer).opacity);
+    const back = layer.getAnimations().find(a => a.transitionProperty === 'opacity');
+    back?.finish();
+    await frame();
+    await frame();
+    return {start, reversed, stuck:layer.isConnected};
+  })()`);
+  if (reversal) {
+    assert.ok(reversal.start > 0 && reversal.reversed <= reversal.start + .01, JSON.stringify(reversal));
+    assert.equal(reversal.stuck, false, 'Exit must release the overlay on transition completion');
+  }
+  await ready('!document.querySelector(".bw-outlets") && document.activeElement.matches(".bw-quick-outlet")');
+
   let count = 0;
   const records = Array.from({length:1000},(_,i) => ({
     id:String(i),level:'info',source:'core',timestamp:new Date().toISOString(),
@@ -180,6 +215,36 @@ async function checkVpnActions({ipcMain,page,js,ready,click,press,tab,fill,vpn})
     await ready('document.querySelector("main").dataset.page==="vpn-access"');
     assert.equal(quick.length,4,'Opening details must not initiate another connection');
     console.log('PASS dashboard VPN per-profile actions, cancel, credential prompt, challenge and separate details');
+
+    const company = snapshot.profiles.find(profile => profile.id === 'office1');
+    const originalChoices = company.authChoices;
+    try {
+      company.authChoices = ['总部账号','分公司账号'].map((authName,i)=>({
+        authName,authType:'auth/psw',loginDomain:'login'+i,supported:true,
+      }));
+      stateEvent('office1','idle');
+      await tab('首页');
+      await ready('document.querySelector(".bw-access-action[aria-label=\'选入口 研发中心\']")');
+      await click(second);
+      await ready('document.querySelectorAll(".vpn-auth-choice").length===2');
+      assert.equal(await home(),'vpn-access');
+      assert.equal(await js('!!document.querySelector("#bw-quick-secret,#vpn-login-password")'),false);
+      assert.equal(quick.length,4,'Choosing a login must not submit credentials');
+    } finally {
+      company.authChoices = originalChoices;
+      stateEvent('office1','idle');
+    }
+    await tab('连接诊断');
+    await ready('document.querySelector(".bw-report-address input")');
+    await fill('.bw-report-address input','https://10.10.0.28:8443/sso?ticket=test-only');
+    await press('检查');
+    await ready('document.querySelector(".bw-send select")?.value==="office0"');
+    await press('配置 VPN 分流');
+    await ready('document.querySelector("#vpn-website-address")?.value==="https://10.10.0.28:8443"');
+    await ready('document.querySelector("#vpn-address-preview")?.innerText.includes("已有 VPN 规则")');
+    assert.equal(await js('document.querySelector(".vpn-website-route .vpn-service-add").disabled'),true);
+    assert.equal(quick.length,4,'Viewing a covered IP should never disconnect or reconfigure a VPN');
+    console.log('PASS login choice from dashboard, diagnostic IP handoff and duplicate rule prevention');
   } finally {
     ipcMain.removeHandler('vpn:connect');
     ipcMain.removeHandler('vpn:disconnect');

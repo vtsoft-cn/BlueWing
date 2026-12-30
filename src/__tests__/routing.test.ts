@@ -13,11 +13,13 @@ import { UniversalSubscriptionParser } from '../main/net/UniversalSubscriptionPa
 import { SpeedTestRunner } from '../main/net/SpeedTestRunner';
 import { addressPattern, matchesSite, parseRuleDomains, parseSites, sitePattern, validSiteRule, windowsBypass, windowsExclusions } from '../utils/sitePatterns';
 import { companyTraffic } from '../renderer/overview/outlets';
-import { configuredMatches, containsAddress, parseDestination } from '../renderer/overview/diagnosis';
+import { configuredMatches, containsAddress, matchesVpnTarget, parseDestination, vpnMatches, vpnPrediction, vpnServiceTarget } from '../renderer/overview/diagnosis';
 import { appName } from '../utils/appNames';
-import { identify, ProcessScanner } from '../main/system/ProcessScanner';
+import { identify, ProcessScanner, windowsAppId } from '../main/system/ProcessScanner';
+import { groupApplicationTraffic } from '../renderer/overview/applicationTraffic';
+import { appendSample, topApps } from '../renderer/overview/history';
 import { ProxyNode, RouteRule, AppRule, DnsConfig, AppSettings } from '../types';
-import { VpnRuntime } from '../types/corporateVpn';
+import { VpnProfile, VpnRuntime, VpnSnapshot } from '../types/corporateVpn';
 
 const execFileAsync = promisify(execFile);
 
@@ -81,6 +83,58 @@ const sampleNode: ProxyNode = {
 };
 
 describe('ProcessScanner', () => {
+  test('recognises the packaged UI, its own tools and unrelated executables separately', () => {
+    const ui = windowsAppId('C:\\Program Files\\WindowsApps\\OpenAI.Codex_1.2.3_x64__vendor\\app\\ChatGPT.exe');
+    const cli = windowsAppId('D:\\Local\\OpenAI\\Codex\\bin\\123abc\\codex.exe');
+    assert.equal(ui, 'openai.codex');
+    assert.equal(cli, ui);
+    assert.notEqual(windowsAppId('C:\\Program Files\\WindowsApps\\OpenAI.ChatGPT_1.2.3_x64__vendor\\app\\ChatGPT.exe'), ui);
+    assert.notEqual(windowsAppId('C:\\Other\\codex.exe'), ui);
+    assert.equal(windowsAppId('D:\\Sangfor\\SSL\\ECAgent\\ECAgent.exe'), 'sangfor.easyconnect');
+    assert.notEqual(windowsAppId('D:\\Another\\ECAgent\\ECAgent.exe'), 'sangfor.easyconnect');
+    const mixed = identify('codex.exe', [
+      {name:'Codex',exePath:'C:\\Local\\OpenAI\\Codex\\bin\\123abc\\codex.exe',applicationId:cli},
+      {name:'Codex',exePath:'D:\\Other\\codex.exe'},
+    ]);
+    assert.equal(mixed.applicationId, undefined, 'an ambiguous process cannot claim a single owner');
+    assert.equal(mixed.paths.length, 2);
+  });
+  test('application ranking counts each process once and merges matching routes without mutating samples', () => {
+    const row = (name:string, speed:number, tag:string, matched:boolean) => {
+      const bytes = {downloadSpeed:speed,uploadSpeed:speed*2,totalDownload:speed*10,totalUpload:speed*20};
+      return {name,...bytes,recentDownload:speed*3,recentUpload:speed*4,
+        paths:[{tag,...bytes,matched,final:!matched,active:1}]};
+    };
+    const apps = [row('chatgpt.exe',10,'node-line',false),row('codex.exe',12,'node-line',true),
+      row('codex-tools.exe',8,'corp-out-office',false),row('independent.exe',60,'node-line',true)];
+    const input = structuredClone(apps);
+    const info = (name:string) => ({label:'Codex',applicationId:name==='independent.exe'?undefined:'openai.codex'});
+    const {applications,members,resolve} = groupApplicationTraffic(apps, info);
+    assert.equal(applications.length,2,'matching display text alone must not combine unrelated applications');
+    assert.equal(resolve('chatgpt.exe'),'codex.exe');
+    assert.equal(members.get('codex.exe')!.length,3);
+    const combined=applications[0];
+    assert.equal(combined.name,'codex.exe');
+    assert.deepEqual([combined.downloadSpeed,combined.uploadSpeed,combined.totalDownload,combined.totalUpload,
+      combined.recentDownload,combined.recentUpload],[30,60,300,600,90,120]);
+    assert.deepEqual(combined.paths?.find(p=>p.tag==='node-line'),{tag:'node-line',active:2,matched:true,final:true,
+      downloadSpeed:22,uploadSpeed:44,totalDownload:220,totalUpload:440});
+    assert.equal(companyTraffic(applications)[0].downloadSpeed,8);
+    assert.equal(groupApplicationTraffic(apps.slice().reverse(),info).resolve('chatgpt.exe'),'codex.exe');
+    const fewer=groupApplicationTraffic([apps[0],apps[3]],info);
+    assert.equal(fewer.resolve('codex.exe'),'chatgpt.exe','keep the same app open when the primary process exits');
+    assert.equal(fewer.resolve('independent.exe'),'independent.exe');
+    const otherApps = Array.from({length:5},(_,i)=>row('other'+i+'.exe',24-i,'other',true));
+    const [point] = appendSample([], {applications:[...apps.slice(0,3),...otherApps],
+      downloadSpeed:140,uploadSpeed:280,totalDownload:1400,totalUpload:2800,uptime:5,latency:13}, 5000,
+      name => name.startsWith('other') ? {label:name} : info(name));
+    const best = topApps(point.stats,'download');
+    assert.equal(best.length,5);
+    assert.equal(best[0].name,'codex.exe','combine before dropping lower-ranked processes');
+    assert.equal(best[0].downloadSpeed,30);
+    assert.equal(JSON.stringify(point).includes('openai.codex'),false);
+    assert.deepEqual(apps,input,'rate samples and process-specific rules must stay independent');
+  });
   test('uses desktop names without changing the traffic process key', () => {
     assert.equal(appName('CHROME.EXE'), 'Google Chrome');
     assert.equal(appName('msedge.exe'), 'Microsoft Edge');
@@ -717,6 +771,93 @@ describe('SpeedTestRunner.classifyProbeFailure', () => {
 });
 
 import { parseDnsAddress } from '../utils/dnsAddress';
+
+describe('Enterprise address evidence', () => {
+  function company(id:string, priority:number):VpnProfile {
+    return {id, name:id, protocol:'softether', gateway:{host:id+'.example.org',port:443},
+      username:'',authMethod:'',loginDomain:'',rememberPassword:false,rememberSession:false,tls:{},
+      targets:[{domains:['work.example.org'],cidrs:['10.42.0.0/16'],ports:['443','8100:8200']}],
+      hosts:{},bindInterface:'',socksPort:0,dnsPort:0,routingPriority:priority};
+  }
+  function connected():VpnSnapshot {
+    const state = {state:'connected' as const,generation:1,trafficProtected:true};
+    return {profiles:[company('west',40),company('east',10)],encryptionAvailable:false,
+      states:{west:{...state},east:{...state}},state};
+  }
+  test('enterprise priority applies to live routes and retained guards, never offline unprotected profiles', () => {
+    const snapshot=connected();
+    const query=parseDestination('https://dev.work.example.org:8123/a')!;
+    const hits=()=>vpnMatches(query,snapshot);
+    assert.deepEqual(hits().map(m=>m.profile.id), ['east','west']);
+    assert.equal(vpnPrediction(hits(),true)?.id,'east');
+    assert.equal(vpnPrediction(hits(),false)?.id,undefined);
+    snapshot.states.east.state='reconnect_wait';
+    assert.equal(vpnPrediction(hits(),true)?.label,'地址保护 · east');
+    snapshot.states.east.trafficProtected=false;
+    assert.equal(vpnPrediction(hits(),true)?.id,'west');
+    assert.match(vpnPrediction(hits(),true)!.reason,/排在前面的接入/);
+    snapshot.profiles[0].routingPriority=10;
+    snapshot.states.east.state='connected';
+    assert.equal(vpnPrediction(hits(),true)?.id,'west');
+    assert.equal(vpnPrediction([],true),undefined);
+  });
+  test('a company service uses just its host and TCP port across diagnosis and quick add', () => {
+    for (const [value, host, port, target] of [
+      ['https://Office.example.org:9443/login?ticket=sso#x','office.example.org',9443,'office.example.org'],
+      ['http://intra/help','intra',80,'intra'],
+      ['10.0.0.8：8443','10.0.0.8',8443,'10.0.0.8/32'],
+    ] as const) {
+      const d=parseDestination(value)!;
+      assert.equal(d.host,host);
+      assert.equal(d.port,port);
+      assert.deepEqual(parseDestination(d.origin),d);
+      assert.deepEqual(vpnServiceTarget(d),{
+        domains:d.ip ? [] : [target], cidrs:d.ip ? [target] : [], ports:[String(port)],network:'tcp',
+      });
+      assert.equal(matchesVpnTarget(d,vpnServiceTarget(d)!),true);
+      assert.equal(matchesVpnTarget({...d,port:port+1},vpnServiceTarget(d)!),false);
+    }
+    const ipv6=parseDestination('[fd00:0::1]:8022')!;
+    assert.equal(ipv6.host,'fd00::1');
+    assert.equal(ipv6.port,8022);
+    assert.equal(vpnServiceTarget(ipv6),undefined);
+    for (const raw of ['https://user:pass@company.example','ftp://corp','10.1','192.168.256.1',
+      '10.0.0.1:', '192.168.0.8:65536','0x7f000001','vpn.example:0']) {
+      assert.equal(parseDestination(raw),undefined,raw);
+    }
+    const d=parseDestination('10.42.0.8:8123')!;
+    const r=connected().profiles[0].targets[0];
+    assert.equal(matchesVpnTarget(d,r),true);
+    assert.equal(matchesVpnTarget(d,{...r,guardOnly:true}),false);
+    assert.equal(matchesVpnTarget(d,{...r,network:'udp'}),false);
+    assert.equal(matchesVpnTarget(d,{...r,ports:['443']}),false);
+    assert.equal(matchesVpnTarget(d,{...r,cidrs:['10.42.0.7/32']}),false);
+  });
+  test('an address-only guard cannot be mistaken for a permitted TCP route', () => {
+    const snapshot=connected();
+    const check=(raw:string)=>vpnPrediction(vpnMatches(parseDestination(raw)!, snapshot),true);
+    assert.equal(check('10.42.0.20')?.label,'企业 VPN · east');
+    assert.equal(check('10.42.0.20:8181')?.label,'企业 VPN · east');
+    assert.equal(check('10.42.0.20:8080')?.label,'地址保护 · east');
+    snapshot.profiles[1].targets[0].network='udp';
+    assert.equal(check('work.example.org')?.label,'地址保护 · east');
+    snapshot.profiles[1].targets[0].guardOnly=true;
+    snapshot.profiles[1].targets[0].network=undefined;
+    assert.equal(check('work.example.org')?.label,'地址保护 · east');
+    assert.equal(check('notwork.example.org'),undefined);
+    snapshot.profiles[1].hosts={'files.example.org':['fd00::3']};
+    assert.equal(check('files.example.org')?.id,'east');
+    assert.equal(check('[fd00:0:0:0::3]')?.id,'east');
+    snapshot.states.east.resources={hosts:{'files.example.org':['10.24.5.5'],'backup.example.org':['10.24.5.6']},
+      dnsServers:[],targets:[]};
+    assert.deepEqual(vpnMatches(parseDestination('files.example.org')!,snapshot)[0].sources,['固定解析']);
+    assert.equal(check('10.24.5.5'),undefined);
+    assert.equal(check('10.24.5.6')?.id,'east');
+    snapshot.discoveredTargets={east:[{domains:[],cidrs:['192.168.1.9/32']}]};
+    assert.equal(check('192.168.1.9')?.id,undefined);
+    assert.equal(check('192.168.1.9')?.label,'自动识别的企业资源');
+  });
+});
 
 describe('Website and IP routing', () => {
   const userRules: RouteRule[] = [

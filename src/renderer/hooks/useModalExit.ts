@@ -1,28 +1,43 @@
 import { reduceMotion } from './motion';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 
-/**
- * 弹窗关闭动画:调用 requestClose() 后先给蒙版/面板挂收场类
- * (overlay-exit / pop-exit,见 index.css),动画结束(200ms)才真正执行 onClose。
- * 蒙版点击关闭、取消按钮、Esc 等路径统一走 requestClose 即可获得收场动画。
- * 动画期间二次触发会被忽略,不会重复执行 onClose。
- */
-export function useModalExit(onClose: () => void, durationMs = 200): {
-  exiting: boolean;
-  requestClose: () => void;
-} {
+// CSS shortens a reversed transition when the user closes during entry.
+// Follow that particular transition instead of leaving an invisible modal behind.
+export function useFinishExit<T extends HTMLElement = HTMLDivElement>(exiting: boolean, onClose: () => void) {
+  const ref = useRef<T>(null);
+  useLayoutEffect(() => {
+    if (!exiting) return;
+    const layer = ref.current;
+    const opacity = layer?.getAnimations?.().find(a => 'transitionProperty' in a && a.transitionProperty === 'opacity');
+    if (!opacity && (!layer || getComputedStyle(layer).opacity === '0' || reduceMotion())) {
+      onClose();
+      return;
+    }
+    let active = true;
+    const cancel = () => { active = false; window.clearTimeout(timer); };
+    const finish = () => {
+      if (!active) return;
+      cancel();
+      onClose();
+    };
+    const timer = window.setTimeout(finish, 220);
+    void opacity?.finished.then(finish, finish);
+    return cancel;
+  }, [exiting]);
+  return ref;
+}
+
+export function useModalExit<T extends HTMLElement = HTMLDivElement>(onClose: () => void) {
   const [exiting, setExiting] = useState(false);
   const closingRef = useRef(false);
-  const timeout = useRef<number>(undefined);
-  useEffect(() => () => window.clearTimeout(timeout.current), []);
+  const exitRef = useFinishExit<T>(exiting, onClose);
 
   const requestClose = useCallback(() => {
     if (closingRef.current) return;
     closingRef.current = true;
     if (reduceMotion()) { onClose(); return; }
     setExiting(true);
-    timeout.current = window.setTimeout(onClose, durationMs);
-  }, [onClose, durationMs]);
+  }, [onClose]);
 
-  return { exiting, requestClose };
+  return { exiting, requestClose, exitRef };
 }

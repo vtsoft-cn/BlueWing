@@ -1,4 +1,4 @@
-import { CircleAlert, CircleCheck, Clock3, Globe2, LoaderCircle, Route } from 'lucide-react';
+import { CircleAlert, CircleCheck, Clock3, Globe2, Route } from 'lucide-react';
 import { firstByte, finished, websiteModes, type WebsiteMode, type WebsiteRun } from '../../types/website';
 import { modeNames, phases, problem, stages } from '../../utils/websiteResult';
 import './website.css';
@@ -21,14 +21,14 @@ function Path({ run, mode, max }: { run?: WebsiteRun; mode: WebsiteMode; max: nu
       {s?.status && status(s.status)}
       <strong className="wt-value">{elapsed(total)}</strong>
     </div>
-    <div className="wt-track" aria-hidden="true" data-loading={pending && !s.status}>
+    <div className="wt-track" aria-hidden="true" data-loading={pending && !waiting}>
       {phases.map(({key}) => <i key={key} data-phase={key}
         style={{width: (s?.[key] ?? 0) / max * 100 + '%'}}/>)}
     </div>
     {s && (pending || error || s.reuseStatus) && <div className="wt-note" data-issue={!!error && s.failure !== 'cancelled'}>
       {error ? <><CircleAlert size={14}/>{error}</>
         : waiting ? <><Clock3 size={14}/>保持原连接，{s.remaining ?? run?.seconds} 秒后复测</>
-        : pending ? <><LoaderCircle className="wt-spin" size={14}/>{stages[s.stage]}中…</>
+        : pending ? stages[s.stage] + '中…'
         : <><CircleCheck size={14}/>原连接复用成功 · {elapsed(s.reuseMs)} {s.reuseStatus && status(s.reuseStatus)}</>}
     </div>}
   </div>;

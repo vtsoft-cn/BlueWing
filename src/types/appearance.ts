@@ -56,10 +56,12 @@ export interface SavedScene extends SceneOptions {
 
 export interface Appearance extends SceneOptions {
   reducedMotion: boolean;
+  /** Global preference. Choosing a different scene must not re-enable flights. */
+  flight: boolean;
   saved: SavedScene[];
 }
 
 export const DEFAULT_SCENE = 'letter';
 export function defaultAppearance(): Appearance {
-  return {scene:DEFAULT_SCENE, intensity:100, ambient:true, reducedMotion:false, saved:[]};
+  return {scene:DEFAULT_SCENE, intensity:100, ambient:true, reducedMotion:false, flight:true, saved:[]};
 }

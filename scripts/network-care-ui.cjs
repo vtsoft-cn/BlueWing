@@ -92,7 +92,8 @@ module.exports = async function testNetworkCare({ipcMain,values,page,win,capture
     await ready('!('+alert+')');
   };
   const shot = async name=>{
-    await js('document.querySelectorAll(".pointer-events-auto > div > button.shrink-0").forEach(button=>button.click())');
+    await js('document.querySelectorAll(".bw-toast-close").forEach(button=>button.click())');
+    await ready('!document.querySelector(".bw-toast")');
     await wait(250);
     assert.ok((await geometry()).over<2,name+' horizontal overflow');
     assert.ok(await js('[...document.querySelectorAll(".bw-care-dialog, .bw-care-dialog footer")].every(el=>el.getBoundingClientRect().bottom<=innerHeight && el.scrollWidth<=el.clientWidth+1)'), name+' clipped');
@@ -304,7 +305,7 @@ module.exports = async function testNetworkCare({ipcMain,values,page,win,capture
     if(confirmed)edits++;
     return confirmed?true:'confirm';
   });
-  await js('[...document.querySelectorAll("button")].find(b=>b.innerText.includes("选择直连")).click()');
+  await click('.bw-node-direct[aria-pressed=false]');
   await confirm(false);
   assert.equal(direct,0);
   await click('[title=编辑节点配置]');

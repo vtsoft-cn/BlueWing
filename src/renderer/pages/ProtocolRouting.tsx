@@ -5,16 +5,17 @@ import { canPairUdp, supportsTcpPrimary } from '../../utils/routingPools';
 import { Select } from '../components/Select';
 import { inputCls } from '../components/ui';
 
-export function useRouteHealth() {
+export function useRouteHealth(enabled = true) {
   const [health, setHealth] = useState<RuleHealth[]>([]);
   useEffect(() => {
+    if (!enabled) { setHealth(current => current.length ? [] : current); return; }
     const core = window.electronAPI?.core;
     if (!core?.onRuleHealth) return;
     let stale = false;
     const unsubscribe = core.onRuleHealth(value => { stale = true; setHealth(value); });
     core.getRuleHealth().then(value => { if (!stale) setHealth(value); }).catch(() => {});
     return () => { stale = true; unsubscribe(); };
-  }, []);
+  }, [enabled]);
   return health;
 }
 

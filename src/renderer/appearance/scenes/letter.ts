@@ -25,7 +25,7 @@ function mail(c:Pen,x:number,y:number,t:number,day:boolean) {
   c.restore();
 }
 
-export const letter: Illustration=(c,t,day,small,{drive,backgroundOnly})=>{
+export const letter: Illustration=(c,t,day,small,{drive,backgroundOnly,cue})=>{
   const open=drive.position;
   backdrop(c,...(day?['#3d93f3','#8ddaff','#fff1d7']:['#16235d','#6166c4','#ff9e9c']));
   light(c,-60,-47,107,day?'#fffcd5d9':'#f4beff91');
@@ -51,11 +51,15 @@ export const letter: Illustration=(c,t,day,small,{drive,backgroundOnly})=>{
   if(!small){
     // The plane glides in the open sky, to the left of the portrait.
     const u=1-(1-open)**2;
-    const x=-116+48*u+9*open*Math.sin(t*.64), y=60-67*u-21*Math.sin(u*Math.PI)+6*open*Math.cos(t*1.23);
+    // The leading fold catches the updraft first. As the bird banks for
+    // home the paper plane glides forward, then levels out below the sun.
+    const lift=cue ? 3*cue.gust + 12*cue.reply + 5*cue.follow : 0;
+    const x=-116+48*u+9*open*Math.sin(t*.64)+(cue ? 10*cue.follow : 0);
+    const y=60-67*u-21*Math.sin(u*Math.PI)+6*open*Math.cos(t*1.23)-lift;
     c.save();c.globalAlpha=u;c.setLineDash([2,4]);c.lineDashOffset=-t*7;
     line(c,`M-174 55 C-147 39 -114 37 ${x-15} ${y+8}`,day?'#467dcfa1':'#ffffffae',1.4);c.restore();
-    c.save();c.globalAlpha=.3+.7*open;
-    c.translate(x,y);c.rotate((1-open)*.63);mail(c,0,0,t,day);
+    c.save();c.globalAlpha=.3+.7*open+(cue?.reply ?? 0)*.3*(1-open);
+    c.translate(x,y);c.rotate((1-open)*.63+(cue ? .13*cue.follow-.21*cue.reply : 0));mail(c,0,0,t,day);
     c.restore();
   }
   for(let i=1;i<=(small?10:31);i++) {

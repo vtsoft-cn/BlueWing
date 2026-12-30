@@ -5,7 +5,7 @@ import { isIP } from 'net';
 import { domainToASCII } from 'url';
 import { VpnProfile, VpnResources, VpnTarget } from '../../types/corporateVpn';
 import { isValidDomain } from '../../utils/ip';
-import { parseVpnGatewayUrl } from '../../utils/vpnGateway';
+import { parseVpnGateway, vpnProfileName } from '../../utils/vpnGateway';
 
 export function domain(input: unknown): string {
   if (typeof input !== 'string') throw new Error('域名格式不正确');
@@ -99,15 +99,8 @@ export function validateProfile(input: unknown): VpnProfile {
       throw new Error('配置文本不正确');
     return v.trim();
   };
-  const address = text(p.gateway?.host, 272);
-  const gatewayUrl = parseVpnGatewayUrl(address, p.protocol);
-  let host = text(gatewayUrl?.host ?? address, 253).replace(/^\[|\]$/g, '');
-  if (!isIP(host)) host = domain(host);
-  const port = gatewayUrl?.port ?? p.gateway?.port;
-  if (!Number.isInteger(port) || port < 1 || port > 65535)
-    throw new Error('网关端口不正确');
-  const name = text(p.name, 100);
-  if (!name) throw new Error('请输入配置名称');
+  const { host, port } = parseVpnGateway(text(p.gateway?.host, 8192), p.gateway?.port);
+  const name = vpnProfileName(text(p.name ?? '', 100), { host, port });
   const tls = p.tls ?? {};
   if (
     tls.trustMode !== undefined &&

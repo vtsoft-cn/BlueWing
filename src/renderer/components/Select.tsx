@@ -3,6 +3,26 @@ import { createPortal } from 'react-dom';
 import { Check, ChevronDown } from 'lucide-react';
 import { reduceMotion } from '../hooks/motion';
 
+// A base-select's default face is an anonymous flex item. Give the value its
+// own shrinkable box so long names cannot push the arrow out of the field.
+// The browser still handles selection, type-ahead and form submission.
+const customFace = typeof window !== 'undefined' && 'HTMLSelectedContentElement' in window &&
+  CSS.supports('appearance', 'base-select');
+
+export function NativeSelect({ children, className = '', onKeyDown, ...props }:
+  Omit<React.ComponentPropsWithoutRef<'select'>, 'multiple' | 'size'>) {
+  return <select {...props} className={customFace ? 'bw-native-select ' + className : className} onKeyDown={e => {
+    // Escape should dismiss the picker first, even inside a modal editor.
+    if (customFace && e.key === 'Escape' && e.currentTarget.matches(':open')) e.stopPropagation();
+    onKeyDown?.(e);
+  }}>
+    {customFace && <button type="button" tabIndex={-1}>
+      {React.createElement('selectedcontent')}<ChevronDown size={15}/>
+    </button>}
+    {children}
+  </select>;
+}
+
 export interface SelectOption {
   value: string;
   label: string;
@@ -51,7 +71,9 @@ export function Select({ value, options, onChange, className = '', placeholder, 
     const place = () => {
       if (!button.current) return;
       const r = button.current.getBoundingClientRect();
-      const width = Math.min(Math.max(180, r.width), window.innerWidth - 20, 450);
+      // A full-width field should not open a narrower menu. Leave an inset
+      // at the viewport edge when a compact field needs a wider list.
+      const width = Math.min(Math.max(180, r.width), window.innerWidth - 20);
       const alignRight = r.left + width > window.innerWidth - 12;
       const left = Math.max(10, Math.min(window.innerWidth - width - 10, alignRight ? r.right - width : r.left));
       const below = window.innerHeight - r.bottom - 14;

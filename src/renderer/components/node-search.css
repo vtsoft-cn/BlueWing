@@ -1,0 +1,36 @@
+.bw-node-search {
+  display: flex; align-items: center; gap: 3px; min-width: 0; flex: 1;
+  padding-inline: 11px 4px; min-height: 36px; border-radius: 12px;
+  color: var(--bw-muted); background: var(--bw-base); font-size: 12px;
+  border: 1px solid var(--bw-line);
+  transition: border-color .16s, box-shadow .16s;
+}
+.bw-node-search:focus-within {
+  border-color: color-mix(in srgb, var(--bw-accent) 65%, var(--bw-line));
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--bw-accent) 10%, transparent);
+}
+.bw-node-search label { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; }
+.bw-node-search label svg { flex: none; }
+.bw-node-search input {
+  background: transparent; color: var(--bw-ink); min-width: 0; width: 100%; flex: 1;
+  outline: none; border: 0; box-shadow: none; height: 32px;
+}
+.bw-node-search button {
+  display: inline-flex; align-items: center; justify-content: center; gap: 4px; flex: none;
+  padding-inline: 6px; height: 26px; min-width: 26px; border-radius: 8px;
+  font-size: 11px; font-variant-numeric: tabular-nums;
+  transition: background-color .16s, color .16s;
+}
+.bw-node-search button:hover, .bw-node-search button[aria-pressed=true] { color: var(--bw-accent); background: var(--bw-tint); }
+.bw-only-stars[aria-pressed=true] svg, .bw-node-star[aria-pressed=true] svg { fill: currentColor; }
+.bw-node-star svg, .bw-only-stars svg { fill: transparent; transition: fill .16s ease, color .16s ease; }
+.bw-node-star[aria-pressed=true] { color: var(--bw-accent); }
+.bw-node-star[aria-busy=true] { cursor: progress; opacity: .82; }
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-reduce-motion]) .bw-copy-ok path { stroke-dasharray: 24; animation: bw-copy-written .28s ease-out; }
+}
+@keyframes bw-copy-written { from { stroke-dashoffset: 24; } to { stroke-dashoffset: 0; } }
+.bw-node-empty { display: flex; justify-content: center; align-items: center; gap: 14px; padding: 22px 6px; font-size: 13px; }
+.bw-node-empty > svg { color: var(--bw-muted); flex: none; }
+.bw-node-empty small { display:block; color: var(--bw-muted); font-size: 12px; margin-top: 4px; }
+.bw-node-empty button { flex: none; }

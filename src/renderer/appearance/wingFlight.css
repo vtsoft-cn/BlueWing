@@ -1,0 +1,56 @@
+/* Confined to the top left of the shell, outside the data cards. */
+.bw-flight {
+  position: fixed;
+  top: 0;
+  left: 0;
+  overflow: hidden;
+  pointer-events: none;
+  user-select: none;
+  z-index: 55;
+}
+.bw-flight > svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  color: var(--bw-icon);
+  fill: currentColor;
+  opacity: .35;
+}
+.bw-flight[data-flight=return] > svg { color: var(--bw-highlight); }
+.bw-flight > svg:is([data-art=letter],[data-art=matrix],[data-art=orbit],[data-art=abyss]) {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.55px;
+  stroke-linecap: round;
+  opacity: .56;
+}
+.bw-flight > svg[data-art=letter] { stroke-dasharray: .8 5; }
+.bw-flight > svg:is([data-art=matrix],[data-art=orbit]) { stroke-dasharray: 7 5 1 5; }
+.bw-flight > svg[data-art=abyss] { stroke-width: .95px; }
+.bw-flight > span {
+  position: absolute;
+  display: block;
+  translate: -50% -50%;
+}
+.bw-flight > span > svg {
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  filter: hue-rotate(var(--bw-logo-hue)) saturate(var(--bw-logo-color))
+    drop-shadow(0 2px 5px color-mix(in srgb,var(--bw-icon) 23%,transparent));
+}
+/* The status label always reflects the core. Only the mechanical parts wait
+   for contact. Suppress their CSS transitions during the hand-operated motion. */
+.bw-window [data-core-status][data-coupling] path {
+  transition:none;
+}
+.bw-window [data-core-status][data-coupling=connect] {
+  --joint:2px; --pin:0; --gap:1;
+}
+.bw-window [data-core-status][data-coupling=return] {
+  --joint:0px; --pin:1; --gap:0;
+}
+@media (prefers-reduced-motion: reduce), (forced-colors: active) {
+  .bw-flight {display:none}
+}

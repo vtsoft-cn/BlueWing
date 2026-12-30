@@ -1,15 +1,11 @@
 import { session } from 'electron';
+import type { Subscription } from '../../types';
 import { subscriptionUrl } from './Profiles';
-import { readSubscription, parseUsage } from './SubscriptionBody';
+import { readSubscription, parseUsage, subscriptionFailure } from './SubscriptionBody';
 
 export interface SubscriptionFetchResult {
   content: string;
-  userInfo?: {
-    upload?: number;
-    download?: number;
-    total?: number;
-    expire?: number;
-  };
+  userInfo?: Subscription['userInfo'];
 }
 
 export class SubscriptionFetcher {
@@ -47,13 +43,9 @@ export class SubscriptionFetcher {
         step?.('读取完成 · ' + Buffer.byteLength(content) + ' B');
         return { content, userInfo: parseUsage(response.headers.get('subscription-userinfo')) };
       } catch (e) {
-        const raw = e instanceof Error ? e.message : '';
-        const reason = controller.signal.aborted ? '下载超时' :
-          /^(HTTP \d{3}|订阅内容为空|订阅过大|订阅重定向到不安全的地址|返回了网页)$/.test(raw) ? raw :
-          /ERR_NAME_NOT_RESOLVED|ENOTFOUND/.test(raw) ? '域名解析失败' :
-          /ERR_CERT|SSL|TLS/.test(raw) ? '证书校验失败' : '网络连接失败';
+        const reason = subscriptionFailure(e, controller.signal.aborted);
         failures.push(name + ' · ' + reason);
-        step?.('本次下载失败 · ' + failures[failures.length-1] + ' · ' + raw);
+        step?.('本次下载失败 · ' + failures[failures.length-1]);
         if (/^(HTTP 4|订阅过大|订阅重定向)/.test(reason)) break;
       } finally { clearTimeout(timer); }
     }

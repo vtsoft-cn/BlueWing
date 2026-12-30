@@ -1,8 +1,9 @@
 import {useMemo, useState} from 'react';
-import { ArrowRight, ChevronDown } from 'lucide-react';
+import { ArrowRight, Bookmark, ChevronDown } from 'lucide-react';
 import type { PublicPolicy,RuleLookup } from '../../types/publicPolicy';
 import { useRuleLookup } from './useRuleLookup';
 import {parseDestination} from './diagnosis';
+import {readPins, targetChoices} from './targetPins';
 import { policyDelta, projectSite, type PolicyContext } from './routeProjection';
 import './route-preview.css';
 
@@ -17,10 +18,12 @@ export function RoutePreview({view,lookup,server=false}:{view:PreviewData;lookup
   const [query,setQuery] = useState('chatgpt.com');
   const [checked,check] = useState(query);
   const [opened,open]=useState(false);
+  const [choices]=useState(() => targetChoices(server ? [] : readPins()));
   const target=parseDestination(checked);
   const projection={...ctx,matches:useRuleLookup(opened?target?.host:undefined,lookup)};
   const [expanded,expand]=useState(false);
   const left=projectSite(before,checked,projection),right=projectSite(after,checked,projection);
+  const changed=left.label !== right.label;
   const kept=after.sites.filter(r => r.enabled && r.id!=='rule-lan' && r.id!=='rule-adblock' &&
     !r.id.startsWith('rule-cn-') && (r.outbound==='direct'||r.outbound==='block')).length;
   return <div className="bw-route-preview">
@@ -39,10 +42,13 @@ export function RoutePreview({view,lookup,server=false}:{view:PreviewData;lookup
           placeholder="输入域名、IP 或网址" maxLength={500}/>
         <button type="button" className="bw-button" onClick={()=>check(query)}>检查</button>
       </div>
-      <div className="bw-route-targets">{['chatgpt.com','github.com','figma.com','youtube.com','www.baidu.com'].map(item=>
-        <button type="button" key={item} aria-pressed={item===query} onClick={()=>{setQuery(item);check(item);}}>{item}</button>)}</div>
-      {checked===query&&<div aria-live="polite">
-        <strong>{left.label===right.label?left.label:left.label+' → '+right.label}</strong>
+      <div className="bw-route-targets">{choices.map(({host,origin,pinned})=>
+        <button type="button" key={origin} title={origin} aria-pressed={checked===query && target?.origin===origin}
+          onClick={()=>{setQuery(host);check(host);}}>
+          {pinned && <Bookmark size={12} fill="currentColor" aria-label="已固定"/>}<span>{host}</span>
+        </button>)}</div>
+      {checked===query&&<div className="bw-route-outcome" aria-live="polite" aria-busy={projection.matches===null}>
+        <strong>{left.label}{changed && <> → <span key={checked}>{right.label}</span></>}</strong>
         <p>{left.reason===right.reason?right.reason:left.reason+' → '+right.reason}</p>
         {pending&&live&&<p>正在使用 · {projectSite(live,checked,projection).label}</p>}
       </div>}

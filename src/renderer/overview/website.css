@@ -20,7 +20,7 @@
   background:transparent; box-shadow:none; color:var(--bw-ink); height:100%;
 }
 .wt-input button { min-height:42px; min-width:116px; }
-.wt-input .wt-stop { color:var(--bw-warn); }
+.bw-webtest .bw-probe.bw-button { color:var(--bw-warn); }
 .bw-webtest .wt-options { flex-wrap:wrap; }
 .bw-webtest .wt-targets { gap:5px; }
 .wt-targets button {
@@ -48,7 +48,6 @@
 .wt-track i { transition:width .38s cubic-bezier(.2,.7,.22,1); }
 .wt-track[data-loading=true]::after {
   content:""; position:absolute; inset:0; background:linear-gradient(95deg,transparent 18%,var(--bw-tint),transparent 82%);
-  animation:wt-sweep 1.4s infinite ease-in-out;
 }
 .bw-webtest [data-phase=dns] { background:color-mix(in srgb,var(--bw-accent) 18%,#478bf8); }
 .bw-webtest [data-phase=connect] { background:color-mix(in srgb,var(--bw-positive) 20%,#23bba0); }
@@ -79,8 +78,15 @@ html.dark .bw-webtest [data-phase=tls] { background:#c0a4ff; }
 .wt-details svg { transition:transform .2s; }
 .wt-details[open] svg { transform:rotate(180deg); }
 .wt-details p { margin:7px 0 0 23px; }
-.wt-spin { animation:wt-spin .9s linear infinite; }
-@keyframes wt-spin { to { rotate:360deg; } }
+.wt-request-paths [data-state=request] { stroke-dasharray:6 4; }
+.wt-request-paths [data-state=failed] { stroke:var(--bw-warn); }
+.wt-request-paths [data-state=done] { stroke:var(--bw-positive); }
+.wt-request-paths [data-state=idle] { opacity:.5; }
+@media (prefers-reduced-motion:no-preference) {
+  :root:not([data-effect=none]) .wt-request-paths [data-state=request] { animation:wt-request .7s linear infinite; }
+  :root:not([data-effect=none]) .wt-track[data-loading=true]::after { animation:wt-sweep 1.4s infinite ease-in-out; }
+}
+@keyframes wt-request { to { stroke-dashoffset:-10; } }
 @keyframes wt-enter { from { opacity:.5; translate:0 4px; } }
 @keyframes wt-sweep { from { translate:-100% 0; } to { translate:100% 0; } }
 @container (max-width:840px) {
@@ -116,6 +122,7 @@ html.dark .bw-webtest [data-phase=tls] { background:#c0a4ff; }
 
 .bw-connection-details .wt-shortcut {
   flex:none; min-height:28px; margin-block:-6px; margin-left:3px; font-size:inherit; gap:4px; padding:0;
+  font-variant-numeric:tabular-nums; white-space:nowrap;
 }
 @media (max-width:520px) {
   .bw-connection-details .wt-shortcut {
