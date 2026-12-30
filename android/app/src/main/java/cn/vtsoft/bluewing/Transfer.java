@@ -262,13 +262,24 @@ final class Transfer {
         return result;
     }
 
+    // Avoid storing full or redirected subscription URLs even if a transport
+    // exception contains one. Keep the original status, host and error text.
+    static String feedFailure(Throwable error,String url){
+        String msg=error.getMessage();
+        if(msg==null||msg.trim().isEmpty())msg=error.getClass().getSimpleName();
+        msg=msg.replace(url,Uri.parse(url).getHost());
+        msg=msg.replaceAll("(?i)https?://(?:[^\\s/@]+@)?([^/?#\\s]+)[^\\s]*","$1");
+        return Journal.describe(new IOException(msg));
+    }
+    static final String FEED_TRACE="订阅 #";
     static boolean updating(String id){return busy.contains(id);}
     static String refresh(Context context,JSONObject source)throws Exception {
         String id=str(source,"id"), url=address(str(source,"url"));
+        String trace=FEED_TRACE+Profiles.id().substring(0,8);
         if(!busy.add(id))throw new IOException("该订阅正在更新");
         try {
             long start=android.os.SystemClock.elapsedRealtime();
-            Journal.log(context,"订阅","开始更新 · "+new URL(url).getHost());
+            Journal.log(context,trace,"开始更新 · "+new URL(url).getHost());
             Feed feed=download(url);
             Batch batch=parse(feed.body(),true);
             int[] kept={0};
@@ -279,20 +290,20 @@ final class Transfer {
                 kept[0]=replaceGroup(root,id,batch.nodes);
                 retained[0]=target.has("retained");
                 target.put("updated",System.currentTimeMillis()).put("skipped",batch.skipped);
-                target.remove("failure");
+                target.remove("failure");target.remove("failureTrace");
                 target.put("usage",feed.usage());
             });
             String note="已更新 "+kept[0]+" 个节点"+(batch.skipped>0?" · 跳过 "+batch.skipped+" 项":"");
             if(retained[0])note+=" · 已保留订阅移除的当前节点";
-            Journal.log(context,"订阅",new URL(url).getHost()+" · "+note+" · "+(android.os.SystemClock.elapsedRealtime()-start)+" ms");
+            Journal.log(context,trace,new URL(url).getHost()+" · "+note+" · "+(android.os.SystemClock.elapsedRealtime()-start)+" ms");
             return note;
         }catch(Exception e){
-            String failure=Journal.describe(e).replace(url,new URL(url).getHost());
+            String failure=feedFailure(e,url);
             try{update(context,root->{
                 JSONObject target=find(root,SUBS,id);
-                if(target!=null&&url.equals(str(target,"url")))target.put("failure",failure);
+                if(target!=null&&url.equals(str(target,"url")))target.put("failure",failure).put("failureTrace",trace);
             });}catch(Exception ignored){}
-            Journal.error(context,"订阅",failure);
+            Journal.error(context,trace,failure);
             throw new IOException(failure);
         }finally{busy.remove(id);}
     }

@@ -136,7 +136,7 @@ final class SyncPanel extends Panel {
                 }else super.onMeasure(ws,MeasureSpec.makeMeasureSpec(Math.min(room,dp(198)),MeasureSpec.EXACTLY));
             }
         },M,198,0);
-        preview.setBackground(shape(mix(s.card,s.accent,.075f),s.radius,s.edge,.7f));preview.setClipToOutline(true);
+        preview.setBackground(shape(Skin.alpha(mix(s.card,s.accent,.075f),android.graphics.Color.alpha(s.cardFill)),s.radius,s.edge,s.weight*.65f));preview.setClipToOutline(true);
         hint=layer(preview,col(),M,W,CENTER,0,0);hint.setGravity(CENTER);
         add(hint,icon(R.drawable.ic_scan_line,s.accent,44),44,44,0);
         gap(hint,13);add(hint,mid(txt("扫描另一台设备的同步码",16,s.ink,true)));

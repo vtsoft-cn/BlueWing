@@ -46,7 +46,8 @@ public final class CompanyVpnService extends VpnService {
     private static final ExecutorService CLEANER=Executors.newSingleThreadExecutor(r->new Thread(r,"BlueWing-disconnect"));
     private static final ScheduledExecutorService COUNTERS=Executors.newSingleThreadScheduledExecutor();
     static volatile Runnable listener;
-    static volatile String phase="未连接", failure="", kind="", target="", title="", resources="";
+    static volatile String phase="未连接", failure="", failureTrace="", kind="", target="", title="";
+    static volatile CompanyResources resources;
     static volatile JSONObject lineHealth;
     static volatile long started;
     static volatile Challenge pending;
@@ -76,19 +77,30 @@ public final class CompanyVpnService extends VpnService {
 
     static final class Challenge {
         final String kind,caption;
+        // Only the service can create a one-time password prompt. Never
+        // interpret a gateway-supplied challenge name as a password field.
+        final boolean localPassword;
         final byte[] image;
         final long deadline=SystemClock.elapsedRealtime()+120000;
         private final CountDownLatch latch=new CountDownLatch(1);
         private volatile String value;
-        Challenge(String type,String prompt,byte[] data){kind=type;caption=prompt;image=data==null?null:data.clone();}
+        Challenge(String type,String prompt,byte[] data){this(type,prompt,data,false);}
+        private Challenge(String type,String prompt,byte[] data,boolean password){
+            kind=type;caption=prompt;image=data==null?null:data.clone();localPassword=password;
+        }
+        static Challenge password(JSONObject profile){
+            return new Challenge("login-password",str(profile,"user")+" · "+Enterprise.endpoint(profile),null,true);
+        }
         synchronized void answer(String input){
             if(latch.getCount()==0)return;
             value=input;latch.countDown();
         }
         String await()throws Exception {
             if(!latch.await(120,TimeUnit.SECONDS))throw new IOException("本轮验证已过期，请重新连接");
-            if(value==null)throw new IOException("已取消验证");
-            return value;
+            String answer=value;
+            if(localPassword)value=null;
+            if(answer==null)throw new IOException("已取消验证");
+            return answer;
         }
     }
 
@@ -130,7 +142,7 @@ public final class CompanyVpnService extends VpnService {
         active=run;
         kind=requested;target=id;
         title=str(find(kind,target),"name");
-        failure="";resources="";lineHealth=null;started=0;traffic=Traffic.EMPTY;pending=null;
+        failure="";failureTrace="";resources=null;lineHealth=null;started=0;traffic=Traffic.EMPTY;pending=null;
         render(run,"正在连接");
         WORKER.execute(run);
         return START_NOT_STICKY;
@@ -171,11 +183,12 @@ public final class CompanyVpnService extends VpnService {
     private void finish(Attempt run,String problem){
         if(active!=run||destroyed)return;
         detachPublic();
-        active=null;pending=null;lineHealth=null;runningRouting=null;
+        active=null;pending=null;lineHealth=null;runningRouting=null;resources=null;
         if(run.cancelled&&VPN.equals(run.list)&&started!=0){
             android.widget.Toast.makeText(this,"已断开「"+title+"」",android.widget.Toast.LENGTH_SHORT).show();
         }
         failure=run.cancelled?"":problem;
+        failureTrace=failure.isEmpty()?"":run.trace;
         phase=failure.isEmpty()?"未连接":"连接失败";
         started=0;changed();
         stopForeground(STOP_FOREGROUND_REMOVE);
@@ -242,7 +255,7 @@ public final class CompanyVpnService extends VpnService {
         long since;
         JSONObject config;
         ProxyRouting routing;
-        Attempt(String list,String key){this.list=list;this.key=key;this.trace=(list.equals(VPN)?"企业":"代理")+" · "+id().substring(0,6);}
+        Attempt(String list,String key){this.list=list;this.key=key;this.trace=(list.equals(VPN)?"企业":"代理")+" · "+id().replace("-","").substring(0,12);}
         void log(String text){Journal.log(CompanyVpnService.this,trace,text);}
         void status(String value){
             MAIN.post(()->{if(!cancelled)render(this,value);});
@@ -260,7 +273,7 @@ public final class CompanyVpnService extends VpnService {
         }
         void check()throws IOException{if(cancelled)throw new IOException("已取消连接");}
         @Override public void run(){
-            String problem="";
+            String problem="",secret="";
             since=SystemClock.elapsedRealtime();
             try{
                 load(CompanyVpnService.this);
@@ -268,7 +281,9 @@ public final class CompanyVpnService extends VpnService {
                 config=find(list,key);
                 if(config==null)throw new IOException("该配置已删除，请重新选择");
                 ConnectivityManager manager=getSystemService(ConnectivityManager.class);
-                log("开始 · "+str(config,"name")+" · "+str(config,list.equals(VPN)?"host":"server")+":"+config.getInt("port"));
+                String start="开始 · "+str(config,"name")+" · "+str(config,list.equals(VPN)?"host":"server")+":"+config.getInt("port");
+                if(list.equals(VPN))Journal.beginCompany(CompanyVpnService.this,trace,config,start);
+                else log(start);
                 if(list.equals(NODES)){
                     routing=ProxyRouting.read(current());
                     String dns=proxyResolvers(manager);
@@ -278,11 +293,15 @@ public final class CompanyVpnService extends VpnService {
                     proxy.start(Transfer.link(config,false),dns,routing.domestic(),this);check();
                     report("ready","公网代理已启动 · IPv4 / IPv6");
                     stop.await();
-                }else connectCompany(resolvers(manager.getLinkProperties(manager.getActiveNetwork())));
+                }else{
+                    secret=str(config,"password");
+                    if(secret.isEmpty())secret=askUser(Challenge.password(config));
+                    check();
+                    connectCompany(resolvers(manager.getLinkProperties(manager.getActiveNetwork())),secret);
+                }
             }catch(Exception|LinkageError e){
                 if(!cancelled){
                     problem=Journal.describe(e);
-                    String secret=str(config,"password");
                     if(!secret.isEmpty())problem=problem.replace(secret,"[密码]");
                     Journal.error(CompanyVpnService.this,trace,problem);
                 }
@@ -304,11 +323,11 @@ public final class CompanyVpnService extends VpnService {
             if(joined.trim().isEmpty())return "";
             return networks?Mobile.normalizeRoutes(joined):Mobile.normalizeSuffixes(joined);
         }
-        private void connectCompany(String dns)throws Exception{
+        private void connectCompany(String dns,String password)throws Exception{
             session=Mobile.newSession();check();
             status("正在认证");
             session.connect(config.getString("protocol"),config.getString("host"),config.getInt("port"),
-                str(config,"domain"),config.getString("user"),config.getString("password"),str(config,"ca"),
+                str(config,"domain"),config.getString("user"),password,str(config,"ca"),
                 config.optBoolean("radius"),current().optBoolean("http",true),this);
             check();
             boolean auto=config.optBoolean("auto",true);
@@ -329,7 +348,8 @@ public final class CompanyVpnService extends VpnService {
             }
             String details=routes+(suffixes.isEmpty()?"":"\n\n"+suffixes);
             log("生效网段与域名\n"+details);
-            MAIN.post(()->{if(active==this&&!cancelled)resources=details;});
+            CompanyResources snapshot=new CompanyResources(routes,suffixes);
+            MAIN.post(()->{if(active==this&&!cancelled)resources=snapshot;});
             check();
             try(ParcelFileDescriptor fd=builder.establish()){
                 if(fd==null)throw new IOException("未获得 Android VPN 授权");
@@ -371,7 +391,9 @@ public final class CompanyVpnService extends VpnService {
                 }catch(org.json.JSONException ignored){ /* Keep the previous sample until it expires. */ }
                 return;
             }
-            log(step+" · "+message);
+            if(list.equals(VPN)&&(step.equals("authenticated")||step.equals("ready")))
+                Journal.milestone(CompanyVpnService.this,trace,step,step+" · "+message);
+            else log(step+" · "+message);
             if(step.equals("authenticated"))status("建立隧道");
             if(step.equals("ready")){
                 Traffic samples=new Traffic(SystemClock.elapsedRealtime());
@@ -387,11 +409,13 @@ public final class CompanyVpnService extends VpnService {
             }
         }
         @Override public String challenge(String type,String prompt,byte[] data)throws Exception{
+            return askUser(new Challenge(type,prompt,data));
+        }
+        private String askUser(Challenge request)throws Exception{
             check();
-            Challenge request=new Challenge(type,prompt,data);
             challenge=request;
             check();
-            log("需要验证 · "+type);
+            log("需要验证 · "+request.kind);
             MAIN.post(()->{
                 if(active==this&&!cancelled&&challenge==request){pending=request;render(this,"等待验证");}
             });

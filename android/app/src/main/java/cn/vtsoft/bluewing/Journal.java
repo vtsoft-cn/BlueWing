@@ -34,6 +34,16 @@ final class Journal {
     static void error(Context context,String step,String text){append(context,step,text,"error",null);}
     static void http(Context context,String session,String raw){append(context,session,"","http",raw);}
 
+    // Only index the connection identity. No credentials, HTTP bodies or
+    // server messages are read to decide which attempts can be compared.
+    static void beginCompany(Context c,String trace,JSONObject p,String label){
+        JSONObject endpoint=obj("id",str(p,"id"),"protocol",str(p,"protocol"),"host",str(p,"host"),"port",p.optInt("port"));
+        append(c,trace,label,"info",null,"begin",endpoint);
+    }
+    static void milestone(Context c,String trace,String stage,String label){
+        append(c,trace,label,"info",null,stage,null);
+    }
+
     private static File dir(Context c){return new File(c.getNoBackupFilesDir(),"journal");}
     private static AtomicFile file(Context c){return new AtomicFile(new File(dir(c),"events.bw"));}
     private static JSONArray previous;
@@ -42,6 +52,14 @@ final class Journal {
         byte[] data=readIfPresent(file(c));
         previous=data!=null?new JSONArray(Vault.open(INDEX,data)):new JSONArray();
         return previous;
+    }
+    // Read only filenames on Profiles.IO. Events outlive the 40-body budget,
+    // so the comparison must not promise an already rotated response.
+    static java.util.Set<String> availableArchives(Context context) {
+        String[] names=dir(context).list((dir,name)->name.endsWith(".http"));
+        java.util.Set<String> keys=new java.util.HashSet<>();
+        if(names!=null)for(String name:names)keys.add(name.substring(0,name.length()-5));
+        return keys;
     }
     static JSONObject exchange(Context c,JSONObject record)throws Exception {
         String key=record.getString("archive");
@@ -54,11 +72,16 @@ final class Journal {
     }
 
     private static void append(Context c,String step,String message,String level,String raw){
+        append(c,step,message,level,raw,null,null);
+    }
+    private static void append(Context c,String step,String message,String level,String raw,String stage,JSONObject endpoint){
         final Context context=c.getApplicationContext();
         long time=System.currentTimeMillis();
         IO.execute(()->{
             try{
                 JSONObject item=obj("time",time,"step",step,"level",level,"message",event(message));
+                if(stage!=null)item.put("stage",stage);
+                if(endpoint!=null)item.put("endpoint",endpoint);
                 if(raw!=null){
                     JSONObject exchange=new JSONObject(raw);
                     String key=id();

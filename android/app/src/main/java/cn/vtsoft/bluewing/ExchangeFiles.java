@@ -93,21 +93,42 @@ final class ExchangeFiles extends Panel {
         }));
         flex(shortcuts,link("选择文件",()->sheet.finish(app::openDocument)));
         flex(shortcuts,link("扫码同步",()->sheet.finish(app::openSync)));
-        add(sheet.form,note("支持批量链接、Base64 列表和 BlueWing 配置。已添加的节点会自动跳过。"));
-        sheet.primary("导入",()->{
+        String formats="支持批量链接、Base64 列表和 BlueWing 配置。已添加的节点会自动跳过。";
+        TextView hint=add(sheet.form,note(formats));
+        java.util.function.Consumer<Boolean> apply=now->{
             String raw=value(text);
             if(raw.isEmpty()){sheet.fail("请粘贴链接或选择文件");return;}
             if(raw.startsWith("{")){
                 sheet.work(IO,"换机检查",()->Transfer.inspect(raw),result->sheet.finish(()->review(raw,result)));
                 return;
             }
-            boolean onlyFeed=raw.startsWith("https://")&&!raw.contains("\n");
+            var candidate=SubscriptionActions.inspect(raw);
+            if(candidate!=null){
+                if(candidate.existing()!=null){
+                    sheet.finish(()->SubscriptionActions.open(this,candidate.existing(),now));return;
+                }
+                sheet.work(IO,"保存订阅",()->SubscriptionActions.save(app,null,candidate.address(),"",false),
+                    source->sheet.finish(()->SubscriptionActions.open(this,source,now)));
+                return;
+            }
             int count=list(SUBS).size();
             sheet.work(IO,"导入配置",()->Transfer.merge(app,raw),summary->sheet.finish(()->{
                 app.message(summary);app.filter="";app.query="";
-                app.subscriptions=onlyFeed||list(SUBS).size()>count;
+                app.subscriptions=list(SUBS).size()>count;
                 app.go(NODE);app.redraw();
             }));
+        };
+        TextView submit=sheet.primary("导入",()->apply.accept(true));
+        TextView secondary=add(sheet.footer,link("仅保存",()->apply.accept(false)));
+        secondary.setVisibility(View.GONE);
+        watcher(text,input->{
+            sheet.error.setVisibility(View.GONE);
+            var candidate=input.length()>8192?null:SubscriptionActions.inspect(input.trim());
+            boolean feed=candidate!=null,exists=feed&&candidate.existing()!=null;
+            hint.setText(!feed?formats:exists?"已添加 · "+str(candidate.existing(),"name"):"订阅来源 · "+candidate.host());
+            submit.setText(!feed?"导入":exists?"更新已有订阅":"保存并获取节点");
+            secondary.setText(exists?"查看已有订阅":"仅保存");
+            secondary.setVisibility(feed?View.VISIBLE:View.GONE);
         });
         sheet.show();
     }

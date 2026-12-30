@@ -14,12 +14,20 @@ final class Backdrop extends Drawable {
     private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.FILTER_BITMAP_FLAG);
     private final RectF crop=new RectF();
     private final Path lines=new Path();
-    private Path tabTrack;
-    void tabTrack(Path shape){tabTrack=shape;}
+    boolean overlapping;
+    void glass(Canvas canvas,DockOptics optics){
+        canvas.save();
+        canvas.translate(-frame.getPaddingLeft(),getBounds().height()+frame.getPaddingBottom()-frame.getHeight());
+        backdrop(canvas,true);
+        canvas.restore();
+        // When the user turns blur down, leave less sharp text beneath
+        // the labels. Photographs retain their own chosen transparency.
+        if(optics!=null)optics.underlay(canvas,fog,s.photo==null?Math.min(53,21+fog):glassOpacity);
+    }
     private int width,height,fog,photoStrength,glassOpacity;
     void preview(String key,int n){
         switch(key){
-            case "photoStrength"->photoStrength=n;
+            case "photoStrength"->{photoStrength=n;foot=null;}
             case "fog"->fog=n;
             case "glassTransparency"->glassOpacity=n;
             default->{return;}
@@ -27,12 +35,14 @@ final class Backdrop extends Drawable {
         invalidateSelf();
     }
     private Shader upper,lower;
+    private Paint foot;
+    private int footY,footHeight;
     Backdrop(SystemFrame root,Skin skin,Region region){
         frame=root;s=skin;this.region=region;
         fog=s.fog;photoStrength=s.photoStrength;glassOpacity=s.glassOpacity;
     }
     private void prepare(int w,int h){
-        width=w;height=h;
+        width=w;height=h;foot=null;
         if(s.photo!=null){
             Bitmap image=s.photo.levels[0];
             float factor=Math.max(w/(float)image.getWidth(),h/(float)image.getHeight());
@@ -98,11 +108,38 @@ final class Backdrop extends Drawable {
             }
         }
     }
+    // Fade the exposed ends of the scroller into the window background.
+    // This draws behind the lens, leaving its sampled pixels untouched.
+    private void fadeEnds(Canvas c,Rect area,int offset){
+        int h=area.height();
+        if(foot==null||offset!=footY||footHeight!=h){
+            footY=offset;footHeight=h;
+            foot=new Paint(Paint.FILTER_BITMAP_FLAG);
+            Shader fade=new LinearGradient(0,h*.43f,0,h*.94f,
+                alpha(s.paper,0),s.paper,Shader.TileMode.CLAMP);
+            if(s.photo!=null){
+                Bitmap image=s.photo.levels[0];
+                BitmapShader photo=new BitmapShader(image,Shader.TileMode.CLAMP,Shader.TileMode.CLAMP);
+                Matrix placement=new Matrix();
+                placement.setScale(crop.width()/image.getWidth(),crop.height()/image.getHeight());
+                placement.postTranslate(crop.left-frame.getPaddingLeft(),crop.top-offset);
+                photo.setLocalMatrix(placement);
+                fade=new ComposeShader(photo,fade,PorterDuff.Mode.DST_IN);
+                foot.setColorFilter(new PorterDuffColorFilter(alpha(s.paper,255-Math.round(photoStrength*2.55f)),
+                    PorterDuff.Mode.SRC_ATOP));
+            }
+            foot.setShader(fade);
+        }
+        c.drawRect(area.left,h*.43f,area.right,area.bottom,foot);
+    }
     @Override public void draw(Canvas c){
         int w=frame.getWidth(),h=frame.getHeight();
         if(w<=0||h<=0)return;
         if(width!=w||height!=h)prepare(w,h);
         Rect area=getBounds();
+        if(region==Region.TABS&&overlapping){
+            fadeEnds(c,area,h-frame.getPaddingBottom()-area.height());return;
+        }
         c.save();c.clipRect(area);
         if(region==Region.FRAME){
             // A landscape cutout consumes a side inset, not the navigation
@@ -115,15 +152,8 @@ final class Backdrop extends Drawable {
             }
         }else{
             int offset=region==Region.TABS?h-frame.getPaddingBottom()-area.height():frame.getPaddingTop();
-            if(tabTrack!=null){
-                // Continue the page texture around the dock and sample the
-                // same region of the wallpaper under the moving glass.
-                c.save();c.translate(-frame.getPaddingLeft(),-offset);
-                backdrop(c,false);c.restore();
-                c.clipPath(tabTrack);
-            }
             c.translate(-frame.getPaddingLeft(),-offset);
-            backdrop(c,region==Region.TABS);
+            backdrop(c,false);
         }
         c.restore();
     }

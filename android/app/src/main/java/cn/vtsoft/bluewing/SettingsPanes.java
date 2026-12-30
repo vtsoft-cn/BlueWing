@@ -45,7 +45,9 @@ final class SettingsPanes extends Panel {
                 child.dispose();
             }
             if(child!=null)app.settingsDetail=true;
+            if(key!=LOGS)app.logTrace="";
             app.settingsSection=key;
+            app.refreshNavTasks();
             child=app.create(key);
             View view=child.renderIn(app.windowLayout().detailWidth);
             panes.detail.replace(view,direction,false);

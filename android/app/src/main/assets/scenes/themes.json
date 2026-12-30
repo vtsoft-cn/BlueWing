@@ -46,6 +46,7 @@
       "highlight": "#974742",
       "positive": "#076a5c",
       "warning": "#98410c",
+      "danger": "#bb3042",
       "onAccent": "#ffffff",
       "states": [
         {
@@ -82,6 +83,7 @@
       "highlight": "#e9b29d",
       "positive": "#63edc4",
       "warning": "#ffbb6b",
+      "danger": "#ff9da6",
       "onAccent": "#071322",
       "states": [
         {
@@ -149,6 +151,7 @@
       "highlight": "#634fcf",
       "positive": "#046b62",
       "warning": "#904223",
+      "danger": "#bb3042",
       "onAccent": "#ffffff",
       "states": [
         {
@@ -185,6 +188,7 @@
       "highlight": "#e7be8e",
       "positive": "#61edc4",
       "warning": "#ffbd69",
+      "danger": "#ff9da6",
       "onAccent": "#071322",
       "states": [
         {
@@ -252,6 +256,7 @@
       "highlight": "#94503a",
       "positive": "#046c5d",
       "warning": "#98430b",
+      "danger": "#bb3042",
       "onAccent": "#ffffff",
       "states": [
         {
@@ -288,6 +293,7 @@
       "highlight": "#e6bf92",
       "positive": "#60eec4",
       "warning": "#ffbd69",
+      "danger": "#ff9da6",
       "onAccent": "#071322",
       "states": [
         {
@@ -355,6 +361,7 @@
       "highlight": "#2d574d",
       "positive": "#1c6341",
       "warning": "#824513",
+      "danger": "#bb3042",
       "onAccent": "#ffffff",
       "states": [
         {
@@ -391,6 +398,7 @@
       "highlight": "#a6cfaf",
       "positive": "#77eab2",
       "warning": "#efc172",
+      "danger": "#ff9da6",
       "onAccent": "#071322",
       "states": [
         {
@@ -458,6 +466,7 @@
       "highlight": "#5e4dc7",
       "positive": "#016b5d",
       "warning": "#8f4223",
+      "danger": "#bb3042",
       "onAccent": "#ffffff",
       "states": [
         {
@@ -494,6 +503,7 @@
       "highlight": "#a1a8ff",
       "positive": "#57f2c4",
       "warning": "#f5b87c",
+      "danger": "#ff9da6",
       "onAccent": "#071322",
       "states": [
         {
@@ -561,6 +571,7 @@
       "highlight": "#605aba",
       "positive": "#016e50",
       "warning": "#904423",
+      "danger": "#bb3042",
       "onAccent": "#ffffff",
       "states": [
         {
@@ -597,6 +608,7 @@
       "highlight": "#98baf6",
       "positive": "#58f3bc",
       "warning": "#f3bb7c",
+      "danger": "#ff9da6",
       "onAccent": "#071322",
       "states": [
         {
@@ -664,6 +676,7 @@
       "highlight": "#13619a",
       "positive": "#116460",
       "warning": "#7f471b",
+      "danger": "#bb3042",
       "onAccent": "#ffffff",
       "states": [
         {
@@ -700,6 +713,7 @@
       "highlight": "#79d9ff",
       "positive": "#6be9c4",
       "warning": "#eac37c",
+      "danger": "#ff9da6",
       "onAccent": "#071322",
       "states": [
         {
@@ -767,6 +781,7 @@
       "highlight": "#464ba3",
       "positive": "#016c51",
       "warning": "#8b411f",
+      "danger": "#bb3042",
       "onAccent": "#ffffff",
       "states": [
         {
@@ -803,6 +818,7 @@
       "highlight": "#acb7fb",
       "positive": "#5bf2c0",
       "warning": "#f6bb7c",
+      "danger": "#ff9da6",
       "onAccent": "#071322",
       "states": [
         {
@@ -870,6 +886,7 @@
       "highlight": "#236181",
       "positive": "#206644",
       "warning": "#7f471c",
+      "danger": "#bb3042",
       "onAccent": "#ffffff",
       "states": [
         {
@@ -906,6 +923,7 @@
       "highlight": "#8dd0e8",
       "positive": "#77e7af",
       "warning": "#ebc17c",
+      "danger": "#ff9da6",
       "onAccent": "#071322",
       "states": [
         {
@@ -973,6 +991,7 @@
       "highlight": "#22665e",
       "positive": "#1e663c",
       "warning": "#7f4717",
+      "danger": "#bb3042",
       "onAccent": "#ffffff",
       "states": [
         {
@@ -1009,6 +1028,7 @@
       "highlight": "#a3d4bd",
       "positive": "#77eaa7",
       "warning": "#efc176",
+      "danger": "#ff9da6",
       "onAccent": "#071322",
       "states": [
         {
@@ -1076,6 +1096,7 @@
       "highlight": "#1d5d4a",
       "positive": "#18673e",
       "warning": "#804613",
+      "danger": "#bb3042",
       "onAccent": "#ffffff",
       "states": [
         {
@@ -1112,6 +1133,7 @@
       "highlight": "#92d5af",
       "positive": "#73ecab",
       "warning": "#edc173",
+      "danger": "#ff9da6",
       "onAccent": "#071322",
       "states": [
         {
@@ -1179,6 +1201,7 @@
       "highlight": "#047287",
       "positive": "#046b62",
       "warning": "#7f4917",
+      "danger": "#bb3042",
       "onAccent": "#ffffff",
       "states": [
         {
@@ -1215,6 +1238,7 @@
       "highlight": "#4edad0",
       "positive": "#5febc4",
       "warning": "#e5c274",
+      "danger": "#ff9da6",
       "onAccent": "#071322",
       "states": [
         {

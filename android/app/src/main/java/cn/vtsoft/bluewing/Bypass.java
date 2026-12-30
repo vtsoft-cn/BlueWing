@@ -38,6 +38,7 @@ final class Bypass extends Panel {
         ProxyRouting saved=ProxyRouting.read(current());
         restore(current());
         LinearLayout frame=frame("应用分流",true);
+        frame.setPadding(0,0,0,app.dockInset());
         apply=add(top(frame),link("分流预览",this::preview));
         boolean shortWide=!embedded()&&app.windowLayout().shortLandscape&&width()>=580;
         LinearLayout content=add(frame,shortWide?row():col(),M,0,1);

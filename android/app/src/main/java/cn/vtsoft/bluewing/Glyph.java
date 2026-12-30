@@ -88,9 +88,19 @@ final class Glyph {
             }
             p.setStrokeWidth(stroke);fill(second);c.drawCircle(5,19,1.72f+a,p);
         }else if(id==ic_app_window){
-            box(c,tint,2,4,22,20);
-            ink(second);c.drawLine(2,9,22,9,p);
-            c.drawLine(7+5*a,4,7+5*a,9,p);c.drawLine(11+5*a,4,11+5*a,9,p);
+            // Keep the same four app tiles and routed corner as the desktop.
+            for(int i=0;i<4;i++){
+                int dx=i%2==0?-1:1,dy=i<2?-1:1;
+                float turn=wave((t-.05f*i)/.85f);
+                float spread=5.5f-1.6f*wave(t*1.8f)+wave((t-.4f)*1.7f);
+                float r=i==3?3.25f:3.5f;
+                c.save();
+                c.translate(12+dx*spread,12+dy*spread);
+                c.scale(1-.18f*turn,1-.18f*turn);
+                if(i==3)c.rotate(45-45*turn+19*wave((t-.57f)*2.4f));
+                box(c,i%2==0?tint:second,-r,-r,r,r);
+                c.restore();
+            }
         }else if(id==ic_folder_open){
             path.moveTo(2,18);path.lineTo(2,4);path.lineTo(9,4);path.lineTo(12,7);
             path.lineTo(20,7);path.lineTo(20,10);c.drawPath(path,p);path.rewind();
@@ -113,7 +123,11 @@ final class Glyph {
             }
         }else if(id==ic_gauge){
             c.drawArc(2,4,22,24,150,240,false,p);ink(second);
-            c.save();c.rotate(-110*a,12,14);c.drawLine(12,14,16,10,p);c.restore();
+            c.drawLine(5,13,6.5f,13,p);c.drawLine(7,8,8,9,p);
+            c.drawLine(12,6,12,7.5f,p);c.drawLine(19,13,17.5f,13,p);
+            float dial=-98*wave(t*2)+33*wave((t-.46f)*2.8f)-6*wave((t-.79f)*4.8f);
+            ink(tint);c.save();c.rotate(dial,12,14);c.drawLine(12,14,17,8,p);c.restore();
+            fill(second);c.drawCircle(12,14,1.7f,p);
         }else if(id==ic_route){
             c.drawCircle(6,19,3,p);c.drawCircle(18,5,3,p);
             path.moveTo(9,19);path.lineTo(17,19);path.cubicTo(22,19,22,12,17,12);

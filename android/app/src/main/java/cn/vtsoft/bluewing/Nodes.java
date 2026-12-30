@@ -6,6 +6,8 @@ import static cn.vtsoft.bluewing.CompanyVpnService.*;
 
 import android.net.Uri;
 import android.os.SystemClock;
+import android.text.SpannableString;
+import android.text.style.ForegroundColorSpan;
 import android.view.*;
 import android.widget.*;
 import org.json.JSONObject;
@@ -19,15 +21,23 @@ final class Nodes extends Panel {
     private LinkedPanes pane;
     private LinkedPanes.Choices choices;
     private Motion.Slot results;
+    private Motion.Strip sections;
+    private LinearLayout sourceInfo;
+    private TextView sourceStatus,manageSource;
+    private final Map<String,TextView> updates=new HashMap<>();
+    private NodeSearch searchIndex;
+    private EditText query;
+    private Motion.Filters chips;
     private final Map<String,TextView> filters=new LinkedHashMap<>();
     private int sectionDirection;
     private TextView detailLatency;
-    private String selectedId;
+    private String selectedId,displayedId;
     private TextView count;
     private TextView probe;
     private final Runnable searchNodes=()->{if(app.active(this))renderList();};
     static final int BATCH=32;
-    private final Map<String,TextView> reading=new HashMap<>();
+    private record Cell(View row,TextView name,TextView speed){}
+    private final Map<String,Cell> cells=new HashMap<>();
     private final Map<String,String> groups=new LinkedHashMap<>();
 
     Nodes(MainActivity a){super(a);}
@@ -65,7 +75,7 @@ final class Nodes extends Panel {
         add(top(frame),add);
         if(compact)gap(frame,8);
         Motion.Slot body=add(frame,new Motion.Slot(this),M,0,1);
-        add(tabs,segment(new String[]{"节点列表","订阅管理"},app.subscriptions?1:0,k->{
+        sections=add(tabs,new Motion.Strip(this,new String[]{"节点列表","订阅管理"},app.subscriptions?1:0,k->{
             if((k==1)==app.subscriptions)return;
             MAIN.removeCallbacks(searchNodes);
             app.switchNodeSection((ScrollView)content.getParent(),k==1);
@@ -75,8 +85,11 @@ final class Nodes extends Panel {
         section(body,inset,0);
         return pane==null?frame:pane.root;
     }
+    void openSection(boolean feeds){sections.choose(feeds?1:0);}
     private void section(Motion.Slot body,int inset,int direction){
-        reading.clear();groups.clear();filters.clear();choices=null;rows=null;results=null;count=null;probe=null;detailLatency=null;
+        updates.clear();sourceInfo=null;
+        cells.clear();groups.clear();filters.clear();choices=null;rows=null;results=null;count=null;probe=null;detailLatency=null;
+        searchIndex=null;query=null;chips=null;displayedId=null;
         content=col();pad(content,inset,0,inset,18);
         ScrollView list=scroll(content);
         body.replace(list,direction,true);
@@ -92,6 +105,13 @@ final class Nodes extends Panel {
     private void nodes(){
         List<JSONObject> nodes=list(NODES);
         if(nodes.isEmpty()){
+            if(!list(SUBS).isEmpty()){
+                String guide="到订阅管理获取节点，更新失败时可以查看原因并重试。";
+                empty(content,R.drawable.ic_rss,"已添加订阅，还没有节点",guide,"管理订阅",()->app.openNodes(true));
+                if(pane!=null)details("节点详情",0,d->empty(d,R.drawable.ic_server,"导入其他节点",
+                    "也可以添加单独的节点链接或配置文件。","导入链接或文件",()->new ExchangeFiles(app).importSheet()));
+                return;
+            }
             if(pane!=null)details("节点详情",0,d->empty(d,R.drawable.ic_server,"从订阅导入节点",
                 "添加订阅后即可在左侧浏览线路，查看地址和延迟。","添加订阅",()->subscription(null)));
             if(pane==null)gap(content,18);
@@ -109,31 +129,29 @@ final class Nodes extends Panel {
         boolean inline=app.windowLayout().shortLandscape&&app.windowLayout().wideHome;
         LinearLayout tools=inline?add(content,row()):content;
         LinearLayout searchBox=inline?flex(tools,col()):content;
-        EditText query=search(searchBox,app.query,"搜索节点名称或地址");query.setContentDescription("搜索节点");
+        searchIndex=new NodeSearch(app,nodes);
+        query=search(searchBox,app.query,NodeSearch.HINT);query.setContentDescription("搜索节点");
         gap(tools,12);
         HorizontalScrollView categories=new HorizontalScrollView(app);
         if(inline)flex(tools,categories);else add(tools,categories);
-        categories.setHorizontalScrollBarEnabled(false);
-        LinearLayout chips=row();categories.addView(chips);
+        categories.setHorizontalScrollBarEnabled(false);categories.setFillViewport(true);
+        categories.setBackground(tile(android.graphics.Color.TRANSPARENT,s.control));categories.setClipToOutline(true);
+        categories.setHorizontalFadingEdgeEnabled(true);categories.setFadingEdgeLength(dp(10));
+        chips=new Motion.Filters(this,categories);categories.addView(chips);
         for(Map.Entry<String,String> group:groups.entrySet()){
             String key=group.getKey();boolean selected=key.equals(app.filter);
             TextView chip=one(mid(txt(group.getValue(),12,s.muted,true)));
-            chip.setMaxWidth(dp(170));pad(chip,14,8,14,8);
-            filters.put(key,chip);filterStyle(chip,selected);
-            action(chip,20,()->{
-                if(app.filter.equals(key))return;
-                MAIN.removeCallbacks(searchNodes);
-                TextView old=filters.get(app.filter);
-                sectionDirection=chip.getLeft()>old.getLeft()?1:-1;
-                app.filter=key;app.nodeLimit=BATCH;
-                filterStyle(old,false);filterStyle(chip,true);
-                categories.smoothScrollTo(Math.max(0,chip.getLeft()-dp(45)),0);
-                renderList();
-                sectionDirection=0;
-            });
-            add(chips,chip);gap(chips,7);
-            if(selected)categories.post(()->categories.scrollTo(Math.max(0,chip.getLeft()-dp(45)),0));
+            chip.setMaxWidth(dp(170));chip.setMinWidth(dp(44));chip.setMinHeight(dp(42));pad(chip,8,6,8,6);
+            filters.put(key,chip);chip.setContentDescription("筛选分组 "+group.getValue());
+            action(chip,s.control,()->selectFilter(key,false));
+            add(chips,chip,W,W,1);
+            if(selected)chips.select(chip);
         }
+        sourceInfo=add(content,row());sourceInfo.setVisibility(View.GONE);
+        add(sourceInfo,icon(R.drawable.ic_rss,s.icon,16),16,16,0);gap(sourceInfo,8);
+        sourceStatus=flex(sourceInfo,one(note("")));
+        manageSource=add(sourceInfo,link("管理订阅",()->app.showFeed(app.filter)));
+        showSource();
         LinearLayout summary=add(content,row(),M,51,0);count=flex(summary,heading(""));
         add(summary,link("按用途选线",()->new LineQuality(this).open()));
         probe=add(summary,link("延迟测试",()->test(filtered())));
@@ -144,16 +162,37 @@ final class Nodes extends Panel {
         });
         renderList();
     }
-    private void filterStyle(TextView chip,boolean selected){
-        chip.setSelected(selected);chip.setTextColor(selected?s.accent:s.muted);
-        if(chip.getBackground() instanceof android.graphics.drawable.RippleDrawable ripple){
-            android.graphics.drawable.GradientDrawable shape=(android.graphics.drawable.GradientDrawable)ripple.getDrawable(0);
-            shape.setColor(selected?s.tint:s.card);
-            shape.setStroke(max1(dp(.8f)),selected?s.accent:s.edge);
-        }else chip.setBackground(shape(selected?s.tint:s.card,20,selected?s.accent:s.edge,.8f));
+    private void selectFilter(String key,boolean reset){
+        if(!reset&&app.filter.equals(key))return;
+        if(reset)query.setText("");
+        MAIN.removeCallbacks(searchNodes);
+        TextView old=filters.get(app.filter),next=filters.get(key);
+        int direction=Integer.compare(next.getLeft(),old.getLeft());
+        if(chips.getLayoutDirection()==View.LAYOUT_DIRECTION_RTL)direction=-direction;
+        app.filter=key;app.nodeLimit=BATCH;
+        chips.select(next);
+        showSource();
+        renderList(direction);
+    }
+    private void showSource(){
+        JSONObject source=find(SUBS,app.filter);
+        manageSource.setEnabled(source!=null);
+        Motion.expand(sourceInfo,s,source!=null);
+        if(source==null)return;
+        boolean failed=!str(source,"failure").isEmpty();
+        sourceStatus.setText(failed?"更新失败":when(source.optLong("updated")));
+        sourceStatus.setTextColor(failed?s.bad:s.muted);
+    }
+    // A filtered result is a preview. Only a deliberate tap replaces the last
+    // inspected node. Reusing the detail view keeps scroll and text selection.
+    private void inspect(JSONObject node,int direction){
+        selectedId=str(node,"id");
+        if(direction!=0)app.inspectedNode=selectedId;
+        if(selectedId.equals(displayedId))return;
+        displayedId=selectedId;
+        details("节点详情",direction,d->{showSelected(d,node);readings();});
     }
     private void showSelected(LinearLayout body,JSONObject node){
-        selectedId=app.inspectedNode=str(node,"id");
         boolean active=is(NODES,selectedId);
         boolean chosen=selectedId.equals(str(selected(NODES),"id"));
         LinearLayout panel=add(body,card());
@@ -167,7 +206,7 @@ final class Nodes extends Panel {
         gap(panel,20);
         add(panel,note("服务器"));
         gap(panel,5);
-        TextView server=add(panel,txt(str(node,"server")+":"+node.optInt("port"),14,s.ink,true));
+        TextView server=add(panel,txt(NodeSearch.endpoint(node),14,s.ink,true));
         server.setTextIsSelectable(true);
         gap(panel,14);
         add(panel,note("节点来源"));gap(panel,5);
@@ -194,7 +233,7 @@ final class Nodes extends Panel {
     }
     @Override void dispose(){MAIN.removeCallbacks(searchNodes);}
     private List<JSONObject> filtered(){
-        String q=app.query.trim().toLowerCase(Locale.ROOT);
+        var match=searchIndex.matching(app.query);
         ArrayList<JSONObject> result=new ArrayList<>();
         for(JSONObject n:list(NODES)){
             String source=str(n,"groupId");
@@ -204,19 +243,18 @@ final class Nodes extends Panel {
                 case "-"->source.isEmpty();
                 default->source.equals(app.filter);
             };
-            if(!accepted)continue;
-            String text=str(n,"name")+" "+str(n,"server");
-            if(q.isEmpty()||text.toLowerCase(Locale.ROOT).contains(q))result.add(n);
+            if(accepted&&match.test(n))result.add(n);
         }
         result.sort(Comparator.comparing((JSONObject n)->!n.optBoolean("starred")));
         return result;
     }
-    private void renderList(){
+    private void renderList(){renderList(0);}
+    private void renderList(int filterDirection){
         if(results==null)return;
-        rows=col();reading.clear();
+        rows=col();cells.clear();
         List<JSONObject> filtered=filtered();
         if(pane!=null){
-            choices=filtered.isEmpty()?null:add(rows,new LinkedPanes.Choices(this));detailLatency=null;
+            choices=filtered.isEmpty()?null:add(rows,new LinkedPanes.Choices(this));
             String preferred=str(selected(NODES),"id");
             selectedId="";
             for(int i=0;i<Math.min(filtered.size(),app.nodeLimit);i++){
@@ -224,11 +262,35 @@ final class Nodes extends Panel {
                 if(id.equals(app.inspectedNode)){selectedId=id;break;}
                 if(i==0||id.equals(preferred))selectedId=id;
             }
-            if(filtered.isEmpty())details("节点详情",0,d->add(d,mid(note("没有匹配的节点"))));
+            if(filtered.isEmpty()&&!"".equals(displayedId)){
+                displayedId="";detailLatency=null;
+                details("节点详情",0,d->add(d,mid(note("没有匹配的节点"))));
+            }
         }
         count.setText(app.getString(R.string.node_count,filtered.size()));
         appendRows(filtered,0);
-        results.replace(rows,sectionDirection,true);
+        results.filter(rows,filterDirection);
+    }
+    private void bindName(TextView label,JSONObject node){
+        String name=str(node,"name");
+        if(!node.optBoolean("starred")){label.setText(name);return;}
+        SpannableString text=new SpannableString("★ "+name);
+        text.setSpan(new ForegroundColorSpan(s.warn),0,1,SpannableString.SPAN_EXCLUSIVE_EXCLUSIVE);
+        label.setText(text);
+    }
+    // The profile was saved. Keep the search field, filter rail, scroll position
+    // and detail panel alive. Rebind only if a row crossed a filter/page boundary.
+    void favoriteChanged(String id){
+        if(results==null){changed();return;}
+        searchIndex=new NodeSearch(app,list(NODES));
+        List<JSONObject> matches=filtered();
+        int target=0,limit=Math.min(matches.size(),app.nodeLimit);
+        while(target<limit&&!str(matches.get(target),"id").equals(id))target++;
+        Cell cell=cells.get(id);
+        if(cell==null||target==limit||cells.size()!=limit){renderList();return;}
+        bindName(cell.name,matches.get(target));
+        LinearLayout container=choices==null?rows:choices;
+        Motion.reorder(this,container,cell.row,target);
     }
     private void appendRows(List<JSONObject> filtered,int start){
         String activeId=str(selected(NODES),"id");
@@ -243,8 +305,10 @@ final class Nodes extends Panel {
                 String subtitle=tight?(picked?status+" · VLESS":"VLESS · "+("ws".equals(str(node,"transport"))?"WS":"TCP")):description(node);
                 if(tight&&Transfer.retained(node))subtitle="本机保留";
                 LinkedPanes.Choices.Entry entry=choices.new Entry(R.drawable.ic_server,color,
-                    (node.optBoolean("starred")?"★ ":"")+str(node,"name"),subtitle,"查看节点 "+str(node,"name"),
-                    direction->details("节点详情",direction,d->{showSelected(d,node);readings();}));
+                    str(node,"name"),searchIndex.subtitle(node,subtitle),"查看节点 "+str(node,"name"),
+                    direction->inspect(node,direction));
+                bindName(entry.label,node);
+                entry.summary.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
                 if(picked){
                     int ink=is(NODES,id)?s.good:s.accent;
                     if(tight)entry.summary.setTextColor(ink);
@@ -252,20 +316,22 @@ final class Nodes extends Panel {
                 }
                 TextView ms=one(txt("",12,s.good,true));
                 pad(ms,7,0,3,0);
-                entry.accessory(ms);reading.put(id,ms);
+                entry.accessory(ms);cells.put(id,new Cell(entry.row,entry.label,ms));
                 if(id.equals(selectedId))entry.select(false);
                 continue;
             }
             LinearLayout card=add(rows,card());
-            if(picked)card.setBackground(shape(s.card,s.radius,s.accent,1.4f));
+            if(picked)card.setBackground(shape(s.cardFill,s.radius,s.accent,Math.max(1.4f,s.weight*.65f)));
             LinearLayout line=add(card,row());pad(line,12,9,4,9);
             add(line,badge(R.drawable.ic_server,color),40,40,0);gap(line,10);
             LinearLayout words=flex(line,col());
-            LinearLayout head=add(words,row());flex(head,one(txt((node.optBoolean("starred")?"★ ":"")+str(node,"name"),15,s.ink,true)));
+            LinearLayout head=add(words,row());
+            TextView title=flex(head,one(txt("",15,s.ink,true)));bindName(title,node);
             if(picked)add(head,pill(is(NODES,id)?"使用中":"已选",is(NODES,id)?s.good:s.accent));
-            gap(words,5);add(words,one(note(description(node))));
+            gap(words,5);add(words,one(note(searchIndex.subtitle(node,description(node)))))
+                .setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
             gap(line,6);
-            TextView ms=add(line,one(txt("",12,s.good,true)));reading.put(id,ms);
+            TextView ms=add(line,one(txt("",12,s.good,true)));cells.put(id,new Cell(card,title,ms));
             add(line,iconButton(R.drawable.ic_ellipsis,"管理 "+str(node,"name"),()->manage(node),false),48,48,0);
             action(line,s.radius,()->{
                 if(is(NODES,id)){manage(node);return;}
@@ -273,14 +339,19 @@ final class Nodes extends Panel {
                 if(picked){app.go(MainActivity.HOME);return;}
                 chooseNode(node);
             });
-            gap(rows,10);
+            ((LinearLayout.LayoutParams)card.getLayoutParams()).bottomMargin=dp(10);
         }
         if(end<filtered.size())add(rows,link("加载更多",()->{
             rows.removeViewAt(rows.getChildCount()-1);
-            app.nodeLimit+=BATCH;appendRows(filtered,end);
+            app.nodeLimit+=BATCH;appendRows(filtered(),end);
         }));
-        else if(filtered.isEmpty()){gap(rows,32);add(rows,mid(note(app.filter.equals("*")?"在节点菜单中添加收藏":"没有匹配的节点")));}
-        else if(pane==null)add(rows,mid(note("轻点选择节点，点右侧菜单可连接、收藏或复制。")));
+        else if(filtered.isEmpty()){
+            gap(rows,24);
+            boolean emptyStarred=app.filter.equals("*")&&app.query.trim().isEmpty();
+            boolean pending=find(SUBS,app.filter)!=null&&app.query.trim().isEmpty();
+            add(rows,mid(note(emptyStarred?"还没有收藏，在节点菜单中添加收藏":pending?"此订阅还没有节点，点「管理订阅」获取":"没有匹配的节点")));
+            add(rows,mid(link("清空筛选",()->selectFilter("",true))));
+        }
         readings();
     }
     void readings(){
@@ -288,13 +359,14 @@ final class Nodes extends Panel {
             Long ms=app.timings.get(selectedId);
             detailLatency.setText(app.testing.contains(selectedId)?"测试中…":ms==null?"尚未测速":"TCP · "+latency(ms));
         }
-        for(Map.Entry<String,TextView> row:reading.entrySet()){
+        for(Map.Entry<String,Cell> row:cells.entrySet()){
             Long value=app.timings.get(row.getKey());
-            row.getValue().setText(app.testing.contains(row.getKey())?"…":value==null?"":latency(value));
-            row.getValue().setTextColor(value==null?s.muted:value<0||value>260?s.warn:s.good);
+            TextView speed=row.getValue().speed;
+            speed.setText(app.testing.contains(row.getKey())?"…":value==null?"":latency(value));
+            speed.setTextColor(value==null?s.muted:value<0||value>260?s.warn:s.good);
         }
         if(probe!=null){
-            probe.setEnabled(!reading.isEmpty()&&app.testing.isEmpty());
+            probe.setEnabled(!cells.isEmpty()&&app.testing.isEmpty());
             probe.setText(app.testing.isEmpty()?app.getString(R.string.probe_latency):app.getString(R.string.probing,app.testing.size()));
         }
     }
@@ -322,16 +394,23 @@ final class Nodes extends Panel {
                 });
             });
         }
+        app.probeCount=app.testing.size();
+        app.refreshNavTasks();
         readings();
     }
-    private void manage(JSONObject node){
+    private void manage(JSONObject selected){
+        JSONObject node=find(NODES,str(selected,"id"));
+        if(node==null){app.message("节点已被移除，请重新选择");return;}
         Sheet sheet=new Sheet(str(node,"name"));
         String id=str(node,"id"),groupId=str(node,"groupId");
-        add(sheet.form,note(description(node)+"\n"+str(node,"server")+":"+node.optInt("port")));
+        JSONObject source=find(SUBS,groupId);
+        if(source!=null)item(sheet.form,R.drawable.ic_rss,s.icon,"查看来源订阅",str(source,"name"),
+            ()->sheet.finish(()->app.showFeed(groupId)));
+        add(sheet.form,note(description(node)+"\n"+NodeSearch.endpoint(node)));
         gap(sheet.form,10);
-        item(sheet.form,R.drawable.ic_star,s.warn,node.optBoolean("starred")?"取消收藏":"添加收藏","",()->sheet.finish(()->change(root->{
-            JSONObject target=find(root,NODES,id);if(target!=null)target.put("starred",!target.optBoolean("starred"));
-        })));
+        boolean starred=node.optBoolean("starred");
+        item(sheet.form,R.drawable.ic_star,s.warn,starred?"取消收藏":"添加收藏","",
+            ()->sheet.finish(()->change(new Profiles.Favorite(id,!starred))));
         item(sheet.form,R.drawable.ic_gauge,s.icon,"测试此节点","TCP 握手延迟",()->sheet.finish(()->test(Collections.singletonList(node))));
         item(sheet.form,R.drawable.ic_copy,s.aux,"复制节点链接","含连接凭据，请妥善保管",()->{
             try{copyText("节点链接",Transfer.link(node,true),true);sheet.close();}catch(Exception e){sheet.fail(Journal.describe(e));}
@@ -375,55 +454,79 @@ final class Nodes extends Panel {
             if(pane==null){gap(content,12);add(content,button("选择配置文件",false,app::openDocument));}
             return;
         }
-        group(content,"订阅来源 · "+all.size(),"全部更新",()->refresh(all));
+        List<JSONObject> failures=new ArrayList<>();
+        for(JSONObject sub:all)if(!str(sub,"failure").isEmpty())failures.add(sub);
+        group(content,"订阅来源 · "+all.size(),all.size()>1?"全部更新":null,()->SubscriptionActions.refresh(this,all));
+        if(failures.size()>1){
+            LinearLayout retry=add(content,row());
+            flex(retry,note(failures.size()+" 个更新失败"));
+            add(retry,link("重试失败项",()->SubscriptionActions.refresh(this,failures)));
+        }
         Map<String,Integer> totals=new HashMap<>();
         for(JSONObject n:list(NODES))totals.merge(str(n,"groupId"),1,Integer::sum);
         if(pane!=null)choices=add(content,new LinkedPanes.Choices(this));
         String inspected=find(SUBS,app.inspectedFeed)==null?str(all.get(0),"id"):app.inspectedFeed;
+        JSONObject chosen=selected(NODES);
         for(JSONObject sub:all){
             String id=str(sub,"id"),name=str(sub,"name");
             int count=totals.getOrDefault(id,0);
-            if(pane==null){feedCard(content,sub,count);continue;}
+            if(pane==null){reveal(id,feedCard(content,sub,count,chosen));continue;}
             LinkedPanes.Choices.Entry entry=choices.new Entry(R.drawable.ic_rss,s.icon,name,
-                count+" 个节点 · "+when(sub.optLong("updated")),"查看订阅 "+name,direction->{
+                count+" 个节点 · "+(str(sub,"failure").isEmpty()?when(sub.optLong("updated")):"更新失败"),"查看订阅 "+name,direction->{
                     app.inspectedFeed=id;
-                    details("订阅详情",direction,d->{
-                        feedCard(d,sub,count);
-                        add(d,button("查看订阅节点",true,()->app.showGroup(id)));
-                    });
+                    updates.clear();
+                    details("订阅详情",direction,d->feedCard(d,sub,count,chosen));
                 });
             if(id.equals(inspected))entry.select(false);
+            reveal(id,entry.row);
         }
         if(pane!=null)gap(content,12);
         add(content,button("＋ 添加订阅",false,()->subscription(null)));
         gap(content,12);add(content,mid(note("用量和到期时间由订阅服务商提供。")));
     }
-    private void feedCard(LinearLayout parent,JSONObject sub,int count){
+    private void reveal(String id,View card){
+        if(!id.equals(app.revealFeed))return;
+        LinearLayout list=content;
+        card.post(()->{
+            if(!app.active(this)||!id.equals(app.revealFeed)||list!=content||!card.isAttachedToWindow())return;
+            app.revealFeed="";
+            if(!(list.getParent() instanceof ScrollView scroll))return;
+            android.graphics.Rect bounds=new android.graphics.Rect();
+            card.getDrawingRect(bounds);list.offsetDescendantRectToMyCoords(card,bounds);
+            if(bounds.top<scroll.getScrollY()||bounds.bottom>scroll.getScrollY()+scroll.getHeight()-scroll.getPaddingBottom()){
+                int y=Math.max(0,bounds.top-dp(8));
+                if(Motion.enabled(s))scroll.smoothScrollTo(0,y);else scroll.scrollTo(0,y);
+            }
+        });
+    }
+    private LinearLayout feedCard(LinearLayout parent,JSONObject sub,int count,JSONObject chosen){
         String id=str(sub,"id"),name=str(sub,"name");
         LinearLayout entry=add(parent,card());pad(entry,15,12,15,9);
         LinearLayout line=add(entry,row());
         add(line,badge(R.drawable.ic_rss,s.icon),40,40,0);gap(line,11);
-        LinearLayout label=flex(line,lines(name,count+" 个节点 · "+when(sub.optLong("updated"))));
-        action(label,s.control,()->{app.showGroup(id);});
+        String failure=str(sub,"failure"),trace=str(sub,"failureTrace");
+        long updated=sub.optLong("updated");
+        String status=when(updated);
+        if(!failure.isEmpty())status=updated>0?"上次成功于 "+new SimpleDateFormat("MM-dd HH:mm",Locale.ROOT).format(new Date(updated)):"尚未更新成功";
+        String interval=sub.optBoolean("auto")?"约每 12 小时更新":"手动更新";
+        LinearLayout label=flex(line,lines(name,count+" 个节点 · "+status+" · "+interval,2));
+        if(count>0)action(label,s.control,()->app.showGroup(id));
         add(line,iconButton(R.drawable.ic_ellipsis,"管理 "+name,()->subscription(sub),false),48,48,0);
-        JSONObject usage=sub.optJSONObject("usage");
-        if(usage!=null){
-            long used=usage.optLong("download")+usage.optLong("upload"),total=usage.optLong("total");
-            long expiry=usage.optLong("expire")*1000;
-            if(usage.has("download")||usage.has("upload")){
-                gap(entry,17);LinearLayout consumed=add(entry,row());
-                flex(consumed,note("已用流量"));
-                add(consumed,txt(Traffic.bytes(used)+(total>0?" / "+Traffic.bytes(total):""),13,s.ink,true));
-                if(total>0){
-                    gap(entry,8);FrameLayout bar=add(entry,box(),M,6,0);bar.setBackground(tile(s.tint,4));
-                    View progress=new View(app);progress.setBackground(tile(used>=total?s.warn:s.accent,4));progress.setPivotX(0);
-                    progress.setScaleX(Math.min((float)used/total,1));bar.addView(progress);
-                }
+        SubscriptionUsage usage=SubscriptionUsage.read(sub.optJSONObject("usage"),System.currentTimeMillis());
+        if(usage!=null && !usage.traffic().isEmpty()){
+            gap(entry,13);LinearLayout consumed=add(entry,row());
+            flex(consumed,note(usage.traffic()));
+            if(usage.fraction()>=0){
+                gap(consumed,7);add(consumed,txt(usage.balance(),12,usage.low()?s.warn:s.ink,true));
+                gap(entry,8);FrameLayout bar=add(entry,box(),M,5,0);bar.setBackground(tile(s.tint,4));
+                View progress=new View(app);progress.setBackground(tile(usage.low()?s.warn:s.accent,4));progress.setPivotX(0);
+                progress.setScaleX(usage.fraction());bar.addView(progress);
             }
-            if(expiry>0){
-                gap(entry,7);boolean expired=expiry<System.currentTimeMillis();
-                add(entry,txt(new SimpleDateFormat("yyyy-MM-dd",Locale.ROOT).format(new Date(expiry))+(expired?" 已到期":" 到期"),12,expired?s.warn:s.muted,false));
-            }
+        }
+        if(usage!=null && usage.expiresAt()>0){
+            gap(entry,9);LinearLayout expiry=add(entry,row());
+            flex(expiry,note("到期时间 "+new SimpleDateFormat("yyyy-MM-dd",Locale.ROOT).format(new Date(usage.expiresAt()))));
+            gap(expiry,7);add(expiry,txt(usage.time(),12,usage.soon()?s.warn:s.ink,true));
         }
         JSONObject retained=sub.optJSONObject("retained");
         if(retained!=null){
@@ -431,45 +534,56 @@ final class Nodes extends Panel {
                 if(!id.equals(str(n,"groupId"))||!retained.has(str(n,"id")))continue;
                 gap(entry,8);
                 add(entry,txt("订阅已移除「"+str(n,"name")+"」，本机暂时保留。换线后下次更新会清理。",12,s.warn,false));
-                if(pane==null)add(entry,link("查看订阅节点",()->app.showGroup(id)));
                 break;
             }
         }
-        if(!str(sub,"failure").isEmpty()){gap(entry,9);add(entry,txt(str(sub,"failure"),12,s.bad,false));}
-        gap(entry,12);rule(entry);LinearLayout footer=add(entry,row());gap(entry,1);
-        add(footer,icon(R.drawable.ic_clock_3,s.muted,14),14,14,0);gap(footer,6);
-        flex(footer,note(sub.optBoolean("auto")?"约每 12 小时更新":"手动更新"));
-        boolean busy=Transfer.updating(id);
-        TextView update=add(footer,link(busy?"更新中…":"更新",()->refresh(Collections.singletonList(sub))));
-        update.setEnabled(!busy);gap(parent,12);
+        if(count>0&&id.equals(str(chosen,"groupId"))){
+            gap(entry,8);
+            add(entry,one(txt((is(NODES,str(chosen,"id"))?"使用中 · ":"已选 · ")+str(chosen,"name"),12,s.accent,true)));
+        }
+        if(!failure.isEmpty()){
+            gap(entry,8);
+            LinearLayout issue=add(entry,col());pad(issue,10,0,6,10);
+            issue.setBackground(tile(alpha(s.bad,s.dark?23:16),s.control));
+            LinearLayout row=add(issue,row());
+            String title=count>0?"更新失败，保留 "+count+" 个节点":"更新失败";
+            flex(row,txt(title,13,s.bad,true));
+            if(!trace.isEmpty())add(row,link("本次更新日志",()->app.openLogsFor(trace)));
+            else pad(row,0,10,0,6);
+            add(issue,txt(failure,12,s.ink,false)).setTextIsSelectable(true);
+        }
+        if(failure.isEmpty()&&sub.optInt("skipped")>0){
+            gap(entry,8);
+            add(entry,note("上次更新跳过了 "+sub.optInt("skipped")+" 项不支持的配置。"));
+        }
+        gap(entry,11);rule(entry);LinearLayout footer=add(entry,row());
+        if(count>0)add(footer,link("查看订阅节点",()->app.showGroup(id)));
+        flex(footer,new Space(app));
+        TextView update=add(footer,link("",()->SubscriptionActions.refresh(this,Collections.singletonList(sub))));
+        update.setTag(!failure.isEmpty()?"重试":count==0?"获取节点":"更新");
+        updates.put(id,update);updateButton(id,update);
+        gap(parent,12);return entry;
     }
-    private void refresh(List<JSONObject> requested){
-        List<JSONObject> active=new ArrayList<>();
-        for(JSONObject sub:requested)if(!Transfer.updating(str(sub,"id")))active.add(sub);
-        if(active.isEmpty()){app.message("正在更新");return;}
-        app.message("正在更新 "+active.size()+" 个订阅");
-        run(NETWORK,"更新订阅",()->{
-            int count=0;String result="";
-            for(JSONObject g:active){
-                try{result=Transfer.refresh(app,g);count++;}
-                catch(Exception e){result=Journal.describe(e);}
-            }
-            return active.size()==1?result:"已更新 "+count+" / "+active.size()+" 个订阅";
-        },msg->{app.message(msg);if(app.active(this)&&(app.subscriptions||embedded()))app.redraw();});
-        MAIN.postDelayed(()->{if(app.active(this)&&(app.subscriptions||embedded()))app.redraw();},180);
+    private void updateButton(String id,TextView button){
+        boolean busy=app.refreshingFeeds.contains(id)||Transfer.updating(id);
+        String label=busy?"更新中…":(String)button.getTag();
+        if(!label.contentEquals(button.getText()))button.setText(label);
+        button.setEnabled(!busy);
     }
+    void refreshFeedButtons(){updates.forEach(this::updateButton);}
+    @Override void tick(){if(!updates.isEmpty())refreshFeedButtons();}
     void subscription(JSONObject old){
         Sheet sheet=new Sheet(old==null?"添加订阅":"管理订阅").secure();
-        EditText name=field(sheet.form,"名称",str(old,"name"),"默认使用服务商域名",TEXT);
         EditText url=field(sheet.form,"订阅地址",str(old,"url"),"https://…",TEXT);
+        EditText name=field(sheet.form,"名称",str(old,"name"),"可选，默认使用服务商域名",TEXT);
         boolean[] auto={old!=null&&old.optBoolean("auto")};
-        choice(sheet.form,"自动更新","约每 12 小时一次，实际时间由系统安排。",auto[0],value->auto[0]=value);
-        String id=old==null?Profiles.id():str(old,"id");
+        LinearLayout reminder=add(sheet.form,col());
+        choice(reminder,"自动更新","约每 12 小时一次，实际时间由系统安排。",auto[0],value->auto[0]=value);
         if(old!=null){
+            String id=str(old,"id");
             rule(sheet.form);
-            item(sheet.form,R.drawable.ic_server,s.icon,"查看节点","",()->sheet.finish(()->{
-                app.showGroup(id);
-            }));
+            if(list(NODES).stream().anyMatch(n->id.equals(str(n,"groupId"))))
+                item(sheet.form,R.drawable.ic_server,s.icon,"查看节点","",()->sheet.finish(()->app.showGroup(id)));
             item(sheet.form,R.drawable.ic_trash_2,s.bad,"移除订阅","同时移除这份订阅下的节点",()->{
                 JSONObject current=find(NODES,CompanyVpnService.target);
                 if(CompanyVpnService.busy()&&id.equals(str(current,"groupId"))){
@@ -482,24 +596,28 @@ final class Nodes extends Panel {
         }
         java.util.function.Consumer<Boolean> commit=now->{
             String custom=value(name),address=value(url);
-            sheet.work(IO,"保存订阅",()->{
-                String link=Transfer.address(address);
-                update(app,data->{
-                    for(JSONObject row:list(data,SUBS))if(!id.equals(str(row,"id"))&&link.equals(str(row,"url")))throw new IOException("这条订阅已存在");
-                    JSONObject entry=find(data,SUBS,id);
-                    if(entry==null)entry=obj("id",id);
-                    if(!link.equals(str(entry,"url"))){entry.remove("usage");entry.remove("updated");entry.remove("failure");}
-                    entry.put("name",Transfer.label(custom,new URL(link).getHost())).put("url",link).put("auto",auto[0]);
-                    put(data,SUBS,entry);
-                });
-                SubscriptionJob.schedule(app);
-                return find(SUBS,id);
-            },source->sheet.finish(()->{
-                if(app.subscriptions||embedded())app.redraw();else app.openNodes(true);
-                if(now)refresh(Collections.singletonList(source));
-            }));
+            if(old==null){
+                var candidate=SubscriptionActions.inspect(address);
+                if(candidate!=null&&candidate.existing()!=null){
+                    sheet.finish(()->app.showFeed(str(candidate.existing(),"id")));return;
+                }
+            }
+            sheet.work(IO,"保存订阅",()->SubscriptionActions.save(app,old,address,custom,auto[0]),
+                source->sheet.finish(()->SubscriptionActions.open(this,source,now)));
         };
-        sheet.primary("保存并更新",()->commit.accept(true));
-        add(sheet.footer,link("仅保存",()->commit.accept(false)));sheet.show();
+        TextView submit=sheet.primary(old==null?"保存并获取节点":"保存并更新",()->commit.accept(true));
+        TextView save=add(sheet.footer,link("仅保存",()->commit.accept(false)));
+        if(old==null){
+            watcher(url,text->{
+                var candidate=SubscriptionActions.inspect(text.trim());
+                boolean exists=candidate!=null&&candidate.existing()!=null;
+                name.setHint(candidate==null?"可选，默认使用服务商域名":candidate.host());
+                name.setEnabled(!exists);
+                Motion.expand(reminder,s,!exists);
+                save.setVisibility(exists?View.GONE:View.VISIBLE);
+                submit.setText(exists?"查看已有订阅":"保存并获取节点");
+            });
+        }
+        sheet.show();
     }
 }

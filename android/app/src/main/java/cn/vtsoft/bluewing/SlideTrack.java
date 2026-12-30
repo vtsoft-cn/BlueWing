@@ -1,21 +1,60 @@
 package cn.vtsoft.bluewing;
 
+import android.animation.ValueAnimator;
 import android.view.*;
 import android.widget.LinearLayout;
 
 /** Horizontal single-choice tracks share pointer ownership, cancellation and
  * commit. Individual child buttons keep keyboard and accessibility actions. */
 abstract class SlideTrack extends LinearLayout {
+    final Skin s;
     int active;
+    float lift;
+    private float liftSpeed;
+    private boolean lifting;
+    private ValueAnimator pressure;
     private final int slop;
     private int pointer=MotionEvent.INVALID_POINTER_ID,preview=-1;
     private float downX,downY;
     private boolean dragging;
     private long lastTick;
 
-    SlideTrack(MainActivity host){
-        super(host);
+    SlideTrack(MainActivity host,Skin skin){
+        super(host);s=skin;
         slop=ViewConfiguration.get(host).getScaledTouchSlop();
+    }
+
+    // A shared scale clock for the dock and small segmented controls.
+    // Position updates during a drag must not restart it or skip to the end.
+    void onLiftChanged(){invalidate();}
+    final boolean liftInMotion(){return pressure!=null;}
+    final void press(boolean held,boolean snap){
+        if(!snap&&held==lifting)return;
+        lifting=held;
+        if(pressure!=null){pressure.cancel();pressure=null;}
+        float goal=held&&!s.still?1:0;
+        if(snap||s.still||!isAttachedToWindow()||lift==goal&&liftSpeed==0){
+            lift=goal;liftSpeed=0;
+            onLiftChanged();return;
+        }
+        // Critically damped response in milliseconds. Keep velocity on
+        // reversals, including a release followed immediately by a new press.
+        long time=Motion.duration(s,held?215:285);
+        float rate=7.5f/time,delta=lift-goal,k=liftSpeed+rate*delta;
+        ValueAnimator motion=ValueAnimator.ofFloat(0,1);
+        pressure=motion;
+        motion.setInterpolator(null);
+        motion.setDuration(time);
+        motion.addUpdateListener(a->{
+            float t=a.getAnimatedFraction(),ms=t*time;
+            float decay=(float)Math.exp(-rate*ms);
+            float offset=(delta+k*ms)*decay;
+            lift=Math.max(0,Math.min(1,goal+offset));
+            liftSpeed=k*decay-rate*offset;
+            if(t>=1){lift=goal;liftSpeed=0;pressure=null;}
+            onLiftChanged();
+        });
+        motion.start();
     }
 
     /** Only direct manipulation follows the finger without easing. */
@@ -113,7 +152,7 @@ abstract class SlideTrack extends LinearLayout {
         if(!focus&&touching()){clearTouch();moveMarker(centre(active),false,true);}
     }
     @Override protected void onDetachedFromWindow(){
-        clearTouch();
+        clearTouch();press(false,true);
         super.onDetachedFromWindow();
     }
 }

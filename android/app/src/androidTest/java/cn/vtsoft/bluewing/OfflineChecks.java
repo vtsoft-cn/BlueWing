@@ -87,11 +87,16 @@ public final class OfflineChecks extends Instrumentation {
         }
         return find(activity.getWindow().getDecorView(),text);
     }
+    private String accessibleLabel(String text){
+        // An offer may be cached from an earlier offline run.
+        return "设置".equals(text)&&activity.updates.latest!=null?"设置，新版本 "+activity.updates.latest.tag:text;
+    }
     private void tap(String text){
         ui(()->{
-            View view=locate(text);
+            String label=accessibleLabel(text);
+            View view=locate(label);
             while(view!=null&&!view.isClickable())view=view.getParent() instanceof View v?v:null;
-            check(view!=null&&view.isEnabled(),"locate "+text);
+            check(view!=null&&view.isEnabled(),"locate "+label);
             if(view instanceof CompoundButton toggle){
                 boolean prior=toggle.isChecked();
                 toggle.performClick();
@@ -183,11 +188,17 @@ public final class OfflineChecks extends Instrumentation {
     private void repository()throws Exception{
         check("192.168.0.0/16\n10.0.0.8/32".equals(Mobile.normalizeRoutes("192.168.*\n10.0.0.8")),"private wildcards");
         check("example.invalid".equals(Mobile.normalizeSuffixes("*.example.invalid")),"domain wildcard");
-        JSONObject sample=Enterprise.gateway("https://edge.example.invalid:9443/login?from=app",443);
+        JSONObject sample=Enterprise.gateway("https://edge.example.invalid:9443/login?from=app");
         check("edge.example.invalid".equals(str(sample,"host"))&&sample.optInt("port")==9443,"gateway URL");
-        check(Enterprise.gateway("vpn.example.invalid",5555).optInt("port")==5555,"fallback port");
-        for(String bad:new String[]{"http://example.invalid","https://bad name","guest@corp.invalid:443","example.invalid:99999"}){
-            boolean refused=false;try{Enterprise.gateway(bad,443);}catch(IOException expected){refused=true;}
+        check(Enterprise.gateway("vpn.example.invalid").optInt("port")==443,"server-only default");
+        check(Enterprise.gateway("192.168.10.2").optInt("port")==443,"IP-only default");
+        check(Enterprise.gateway("vpn.example.invalid：5555").optInt("port")==5555,"custom port");
+        check(str(Enterprise.gateway("[2001:db8::1]:8443"),"host").equals("2001:db8::1"),"IPv6 with port");
+        check(Enterprise.gateway("2001:db8::1").optInt("port")==443,"plain IPv6");
+        for(String bad:new String[]{"http://example.invalid","https://bad name","guest@corp.invalid:443",
+            "example.invalid:99999","vpn:","vpn:zero","vpn:0","vpn:-1","::bad::b","[127.0.0.1]","127.1","010.0.0.1",
+            "https://vpn.invalid:65536","https://@vpn.invalid","https://vpn.invalid\\@other","*.invalid","vpn.invalid/path"}){
+            boolean refused=false;try{Enterprise.gateway(bad);}catch(IOException expected){refused=true;}
             check(refused,"invalid gateway "+bad);
         }
         update(c,root->root.put(MARKER,true).put(NODES,new JSONArray()).put(SUBS,new JSONArray()).put(VPN,new JSONArray()));
@@ -245,7 +256,7 @@ public final class OfflineChecks extends Instrumentation {
             int i=0;
             for(String kind:new String[]{"easyconnect","atrust","softether"}){
                 String label=new String[]{"总部办公","研发中心","测试网络"}[i++];
-                JSONObject p=Enterprise.gateway("vpn"+i+".example.invalid:443",443);
+                JSONObject p=Enterprise.gateway("vpn"+i+".example.invalid:443");
                 put(root,VPN,p.put("protocol",kind).put("name",label).put("user","offline").put("password","test-only-password")
                     .put("auto",true).put("routes","192.168.*").put("suffixes","*.example.invalid").put("id",id()));
             }
@@ -279,6 +290,336 @@ public final class OfflineChecks extends Instrumentation {
             return true;
         }).get(10,TimeUnit.SECONDS);
         message("Storage, profiles, subscription refresh, company routes and HTTP inspector passed");
+    }
+    private void subscriptionUsageChecks()throws Exception{
+        long fixed=1_800_000_000_000L;
+        check(SubscriptionUsage.read(null,fixed)==null&&SubscriptionUsage.read(
+            Transfer.usage("expire=0;total=0;download=-1;upload=bad"),fixed)==null,"missing fields have no fake usage or epoch");
+        SubscriptionUsage partial=SubscriptionUsage.read(Transfer.usage("download=1024;total=1024"),fixed);
+        check(partial.traffic().equals("已下载 1.00 KB")&&partial.fraction()<0&&partial.balance().isEmpty()
+            &&partial.warning().isEmpty(),"partial counters do not infer full usage");
+        check(SubscriptionUsage.read(Transfer.usage("upload=0"),fixed).traffic().equals("已上传 0 B"),"zero is reported");
+        check(SubscriptionUsage.read(Transfer.usage("total=1024"),fixed).traffic().equals("总流量 1.00 KB"),"known limit only");
+        SubscriptionUsage boundary=SubscriptionUsage.read(Transfer.usage("upload=0;download=90;total=100;expire=1800259201"),fixed);
+        check(boundary.low()&&!boundary.soon()&&boundary.warning().equals("剩 10 B"),"ten percent inclusive, three days plus a second");
+        SubscriptionUsage just=SubscriptionUsage.read(Transfer.usage("upload=1;download=88;total=100;expire=1800259200"),fixed);
+        check(!just.low()&&just.soon()&&just.warning().equals("剩 3 天"),"three days inclusive");
+        SubscriptionUsage exhausted=SubscriptionUsage.read(Transfer.usage("upload=2;download=99;total=100;expire=1800000045"),fixed);
+        check(exhausted.fraction()==1&&exhausted.time().equals("不足 1 小时")&&exhausted.warning().equals("流量已用完"),"clamp overage");
+        check(SubscriptionUsage.read(Transfer.usage("upload=2;download=99;total=100;expire=1800000000"),fixed)
+            .warning().equals("已到期"),"expiry takes precedence");
+        Skin.save(c,"current",obj("mode",args.getString("theme","dark")));
+        repository();
+        JSONObject before=copy(current());
+        try{
+            update(c,root->root.getJSONArray(SUBS).put(obj("id","extra","name","备用线路","url","https://feed.example.invalid/more",
+                "usage",Transfer.usage("upload=0;download=100;total=100"))));
+            startApp();
+            ui(()->check(locate("订阅管理").getForeground()==null,"unrelated subscription stays quiet"));
+            update(c,root->{
+                list(root,SUBS).get(0).put("usage",Transfer.usage("upload=1073741824;download=51539607552;total=53687091200;expire="+
+                    (System.currentTimeMillis()/1000+35*3600)));
+                list(root,SUBS).get(1).put("usage",Transfer.usage("download=1024;total=1024"));
+            });
+            demo(true);
+            ui(()->{
+                View button=locate("订阅管理");
+                check(button.getForeground()!=null&&"日常线路 · 剩 2 天".contentEquals(button.getTooltipText()),"route-specific passive notice");
+            });
+            screenshot("usage-home");tap("订阅管理");
+            awaitPageFrame();
+            ui(()->{
+                check(locate("剩 1.00 GB")!=null&&locate("剩 2 天")!=null,"full usage and deadline on subscription");
+                if(!activity.windowLayout().columns)check(locate("已下载 1.00 KB")!=null&&locate("流量已用完")==null,"partial usage has no false warning");
+            });
+            screenshot("usage");
+            tap("首页");
+            ui(()->{
+                CompanyVpnService.kind=VPN;CompanyVpnService.target=str(selected(VPN),"id");
+                activity.redraw();
+            });
+            awaitPageFrame();
+            ui(()->check(locate("订阅管理").getForeground()==null,"company tunnel hides the unrelated notice"));
+        }finally{
+            if(activity!=null)demo(false);
+            update(c,root->root.put(SUBS,before.getJSONArray(SUBS)));
+        }
+    }
+    private void gatewayChecks()throws Exception{
+        Skin.save(c,"current",obj("mode",args.getString("theme","dark")));
+        repository();
+        update(c,root->root.put(VPN,new JSONArray()).put(NODES,new JSONArray()).put(SUBS,new JSONArray()));
+        startApp();go(COMPANY);tap("添加 VPN 接入");
+        fill("服务器地址","vpn.example.invalid:0");tap("添加并连接");
+        ui(()->check(locate("端口应为 1 至 65535 的整数。使用 443 时可以省略冒号和端口。")!=null,"inline port validation"));
+        check(list(VPN).isEmpty(),"invalid port not saved");
+        fill("服务器地址","vpn.example.invalid");tap("添加并连接");
+        ui(()->check(locate("请填写公司账号")!=null,"account missing"));
+        fill("账号","tester");
+        ui(()->check(locate("请填写公司账号")==null&&locate("使用网关下发的资源")==null,"account fixed and advanced options collapsed"));
+        ui(()->activity.getSystemService(android.view.inputmethod.InputMethodManager.class)
+            .hideSoftInputFromWindow(locate("账号").getWindowToken(),0));
+        ui(()->check(locate("密码")==null&&!((ThemeSwitch)locate("加密记住密码")).isChecked(),"no password required or stored by default"));
+        secureFixtureShot("gateway");
+        tap("加密记住密码");
+        tap("仅保存配置");
+        ui(()->check(locate("请填写密码")!=null,"ask for a password only if remembering"));
+        fill("密码","local-form-test");
+        tap("仅保存配置");
+        waitFor(()->list(VPN).size()==1,"easyconnect no port or name");
+        JSONObject p=list(VPN).get(0);
+        check(str(p,"password").equals("local-form-test"),"explicitly remembered credential");
+        check(str(p,"name").equals("vpn.example.invalid")&&p.optInt("port")==443,"use host as name and 443 as port");
+        rest(600);go(HOME);
+        ui(()->{
+            View selector=locate("查看企业 VPN vpn.example.invalid");
+            check(selector!=null,"home identifies the selected gateway");
+            if(activity.windowLayout().width>=355&&activity.getResources().getConfiguration().fontScale<=1.1f){
+                TextView heading=(TextView)find(selector,"EasyConnect");
+                TextView address=(TextView)find((View)selector.getParent(),"vpn.example.invalid");
+                check(heading!=null&&heading.getLayout().getEllipsisCount(0)==0,"provider fits in title");
+                check(address!=null&&address.getLayout().getEllipsisCount(0)==0,"default gateway name fits under title");
+            }
+        });
+        screenshot("gateway-home");go(COMPANY);tap("编辑 vpn.example.invalid");
+        ui(()->check("vpn.example.invalid".equals(((EditText)locate("服务器地址")).getText().toString()),"hide standard port on edit"));
+        fill("服务器地址","https://gateway.example.invalid:10443/login?secret=fixture#auth");
+        tap("保存修改");
+        ui(()->check(locate("接入信息已更改，请重新输入密码")!=null,"new endpoint never reuses saved credentials"));
+        fill("密码","local-form-test");tap("保存修改");
+        waitFor(()->list(VPN).get(0).optInt("port")==10443,"custom port saved");
+        p=list(VPN).get(0);
+        check("gateway.example.invalid".equals(str(p,"host"))&&!p.toString().contains("secret=fixture"),"only save gateway origin");
+        check("gateway.example.invalid:10443".equals(str(p,"name")),"default alias follows changed address");
+        rest(550);go(HOME);
+        ui(()->{
+            String label="gateway.example.invalid:10443";
+            View selector=locate("查看企业 VPN "+label);
+            check(selector!=null,"home exposes the full name including the custom port");
+            TextView address=(TextView)find((View)selector.getParent(),label);
+            if(address!=null){
+                android.text.Layout layout=address.getLayout();
+                int hidden=layout.getEllipsisCount(0),start=layout.getEllipsisStart(0);
+                check(hidden==0||start>0&&start+hidden<=label.indexOf(':'),"truncation keeps gateway prefix and port");
+            }
+        });
+        screenshot("gateway-port");go(COMPANY);tap("编辑 gateway.example.invalid:10443");
+        ui(()->check("gateway.example.invalid:10443".equals(((EditText)locate("服务器地址")).getText().toString()),"show nonstandard port"));
+        fill("服务器地址","vpn.example.invalid");fill("名称","我的办公");fill("密码","local-form-test");tap("保存修改");
+        waitFor(()->list(VPN).get(0).optInt("port")==443,"removing port restores 443");
+        rest(550);go(HOME);
+        ui(()->check(find(locate("查看企业 VPN 我的办公"),"我的办公")!=null,"explicit name stays in the header"));
+        go(COMPANY);tap("编辑 我的办公");fill("名称","总部网络");tap("保存修改");
+        waitFor(()->"总部网络".equals(str(list(VPN).get(0),"name")),"rename without entering password again");
+        rest(550);tap("编辑 总部网络");tap("加密记住密码");tap("保存修改");
+        waitFor(()->!list(VPN).get(0).has("password"),"switching remember off removes password");
+        rest(550);tap("＋ 新增");tap("SoftEther");
+        ui(()->check(locate("虚拟 HUB")==null,"SoftEther starts with defaults"));
+        tap("更多设置");
+        ui(()->check(locate("虚拟 HUB")!=null&&locate("登录域")==null,"custom HUB available"));
+        tap("更多设置");
+        fill("服务器地址","192.168.0.10");fill("账号","tester");tap("仅保存配置");
+        waitFor(()->list(VPN).size()==2,"softether without manual port");
+        p=list(VPN).get(1);
+        check("VPN".equals(str(p,"domain"))&&p.optInt("port")==443,"softether defaults");
+        rest(550);tap("＋ 新增");tap("aTrust");
+        ui(()->check(locate("登录域")==null,"aTrust uses automatic discovery"));
+        fill("服务器地址","https://account.example.invalid/login?token=fake");
+        fill("账号","tester");tap("仅保存配置");
+        waitFor(()->list(VPN).size()==3,"aTrust paste login link");
+        p=list(VPN).get(2);
+        check("account.example.invalid".equals(str(p,"host"))&&p.optInt("port")==443&&!p.toString().contains("fake"),"aTrust uses origin");
+        rest(550);
+        check(list(VPN).stream().noneMatch(row->row.has("password")),"save-only keeps no credential");
+        check(!CompanyVpnService.busy(),"save-only never starts a tunnel");
+        CompanyVpnService.Challenge local=CompanyVpnService.Challenge.password(p);
+        check(!new CompanyVpnService.Challenge("login-password","test",null).localPassword,"only local login may request a password");
+        ui(()->{CompanyVpnService.pending=local;activity.verify();});rest(450);
+        ui(()->{
+            EditText password=(EditText)locate("登录密码");
+            check(password!=null&&password.getTransformationMethod() instanceof android.text.method.PasswordTransformationMethod
+                &&!password.isSaveEnabled()&&locate("验证码")==null,"secure local password prompt");
+        });
+        secureFixtureShot("password");
+        fill("登录密码","forget-this");tap("稍后填写");
+        check(CompanyVpnService.pending==local,"return to password prompt");
+        ui(()->activity.verify());rest(450);
+        ui(()->check(((EditText)locate("登录密码")).getText().length()==0,"deferred prompt forgets a partial password"));
+        tap("连接 VPN");ui(()->check(locate("请输入登录密码")!=null,"empty one-time password is rejected"));
+        fill("登录密码","  fixture-only  ");tap("连接 VPN");
+        check("  fixture-only  ".equals(local.await()),"preserve password spaces");
+        ui(()->{CompanyVpnService.pending=null;activity.redraw();});
+        check(!current().toString().contains("fixture-only"),"never write one-time password to the profile");
+        rest(450);
+        CompanyVpnService.Challenge cancel=CompanyVpnService.Challenge.password(p);
+        ui(()->{CompanyVpnService.pending=cancel;activity.verify();});rest(450);
+        fill("登录密码","cancel-this");tap("取消连接");
+        try{cancel.await();throw new AssertionError("cancel must discard password");}
+        catch(java.io.IOException expected){check("已取消验证".equals(expected.getMessage()),"cancel credential prompt");}
+        ui(()->{CompanyVpnService.pending=null;activity.redraw();});
+        rest(450);
+        byte[] methods=new JSONArray().put(new JSONArray().put("总部办公").put("hq"))
+            .put(new JSONArray().put("分公司账号").put("branch")).toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        CompanyVpnService.Challenge choose=new CompanyVpnService.Challenge("login-domain","选择登录方式",methods);
+        ui(()->{CompanyVpnService.pending=choose;activity.verify();});
+        rest(500);
+        ui(()->check(locate("验证码")==null&&locate("提交验证")==null,"login choice only, no verification field"));
+        secureFixtureShot("login-choices");
+        tap("稍后选择");
+        check(CompanyVpnService.pending==choose,"defer login entry");
+        ui(()->activity.verify());rest(450);tap("分公司账号");
+        check("1".equals(choose.await()),"explicit login choice");
+        ui(()->{CompanyVpnService.pending=null;activity.redraw();});
+    }
+    private void resourceChecks()throws Exception{
+        Skin.save(c,"current",obj("mode",args.getString("theme","dark")));
+        repository();
+        String key=str(list(VPN).get(0),"id");
+        update(c,root->{
+            JSONObject p=list(root,VPN).get(0);
+            p.put("routes","192.168.*\n10.1.*\n10.1.9.*\n172.16.0.4");
+            p.put("suffixes","*.corp.invalid\n*.hq.corp.invalid\ncloud.invalid\nexample.invalid\nlab.invalid\noffice.invalid\nlast.invalid");
+            root.put(VPN,new JSONArray().put(p));
+        });
+        CompanyResources data=CompanyResources.saved(Profiles.find(VPN,key));
+        check(data.routeCount()==4&&data.suffixCount()==7,"use normalized resources");
+        check("10.1.9.0/24".equals(data.find("10.1.9.1:8080").match),"most specific CIDR");
+        check("172.16.0.4/32".equals(data.find("172.16.0.4").match),"single IP");
+        check(data.find("https://docs.hq.corp.invalid:9443/signin?t=fixture").match.equals("*.hq.corp.invalid"),"matching domain suffix");
+        check(data.find("corp.invalid").match.equals("*.corp.invalid"),"also root domain");
+        check(data.find("notcorp.invalid").match.isEmpty(),"domain boundary");
+        check(data.find("http://new.office.test:8080/help?q=a#fragment").suggestion.equals("new.office.test"),"discard path and query");
+        check(data.find("172.31.255.254").suggestion.equals("172.31.255.254"),"private IP");
+        for(String forbidden:new String[]{"172.32.0.1","8.8.8.8","010.0.1.2","10.0","10.1.1.0/24","10.1.1.0/24/","[fd00::10]","*.office.invalid","https://a:b@test.invalid/"})
+            check(data.find(forbidden).suggestion.isEmpty(),"no invalid or public additions");
+        startApp();go(COMPANY);
+        boolean columns=activity.windowLayout().columns;
+        if("yes".equals(args.getString("expectColumns")))check(columns,"tested the two-column resource viewer");
+        if(!columns)tap("查看资源");
+        rest(500);
+        ui(()->check(locate("查公司地址")!=null&&locate("1 / 2")!=null,"resource pages"));
+        tap("下一页");
+        ui(()->check(locate("2 / 2")!=null,"second page"));
+        fill("查公司地址","https://docs.hq.corp.invalid:8443/path?x=one");
+        ui(()->check(locate("匹配企业 DNS  *.hq.corp.invalid")!=null&&locate("补充此域名")==null,"nested suffix lookup"));
+        if(columns)screenshot("resources-domain");else secureFixtureShot("resources-domain");
+        fill("查公司地址","10.1.9.7:8443");
+        ui(()->check(locate("匹配网段  10.1.9.0/24")!=null,"CIDR lookup"));
+        fill("查公司地址","8.8.8.8");
+        ui(()->check(locate("补充此 IP")==null,"cannot add public IP"));
+        fill("查公司地址","https://wiki.office.test/login?token=fixture");
+        if(columns)screenshot("resources-propose");else secureFixtureShot("resources-propose");
+        tap("补充此域名");
+        ui(()->{
+            EditText domains=(EditText)locate("由企业 DNS 解析的域名");
+            check(domains.getText().toString().endsWith("\n*.wiki.office.test"),"no token forwarded to editor");
+            check(!str(Profiles.find(VPN,key),"suffixes").contains("wiki.office.test"),"no implicit save");
+        });
+        tap("关闭");rest(300);
+        check(!str(Profiles.find(VPN,key),"suffixes").contains("wiki.office.test"),"dismiss proposal");
+        if(!columns)tap("查看资源");
+        rest(400);fill("查公司地址","10.58.9.2:445");tap("补充此 IP");
+        ui(()->check(((EditText)locate("私网网段")).getText().toString().endsWith("\n10.58.9.2"),"narrow address"));
+        tap("保存修改");
+        waitFor(()->str(Profiles.find(VPN,key),"routes").endsWith("\n10.58.9.2"),"save only on explicit confirmation");
+        check(!CompanyVpnService.busy()&&str(Profiles.find(VPN,key),"password").equals("test-only-password"),"do not start or modify login");
+        rest(500);
+        ui(()->{
+            CompanyVpnService.resources=new CompanyResources("10.75.0.0/16","hr.company.test");
+            CompanyVpnService.phase="已连接";CompanyVpnService.kind=VPN;CompanyVpnService.target=key;
+            activity.redraw();
+        });
+        try{
+            rest(400);
+            if(!columns)tap("查看资源");
+            rest(300);fill("查公司地址","10.75.12.4");
+            ui(()->check(locate("匹配网段  10.75.0.0/16")!=null,"consult connected snapshot"));
+            fill("查公司地址","10.58.9.2");
+            ui(()->check(locate("已保存，下次连接生效")!=null&&locate("补充此 IP")==null,"pending manual route not double-added"));
+        }finally{
+            ui(()->{CompanyVpnService.phase="未连接";CompanyVpnService.target="";CompanyVpnService.resources=null;});
+        }
+    }
+
+    private void enterpriseLogChecks()throws Exception{
+        Skin.save(c,"current",obj("mode",args.getString("theme","dark")));
+        repository();
+        String trace="企业 · "+id().replace("-","").substring(0,12);
+        String original="Post \"https://edge.example.invalid/auth\": EOF\n  read tcp: connection reset by peer";
+        String uri="https://edge.example.invalid/login?realm=office";
+        String response="{\"code\":1001,\n  \"reason\":\"session expired\"}";
+        String old="企业 · "+id().replace("-","").substring(0,12);
+        String other=old+"-different-port";
+        JSONObject office=list(VPN).get(0);
+        Journal.beginCompany(c,old,office,"开始 · 总部办公");
+        Journal.http(c,old,obj("method","POST","url","https://edge.example.invalid/send?realm=office","status",200,"durationMs",14,
+            "responseBody","extra call").toString());
+        Journal.http(c,old,obj("method","POST","url",uri,"status",200,"durationMs",82,"responseBody","previous-login-ok").toString());
+        Journal.milestone(c,old,"authenticated","认证通过");
+        Journal.milestone(c,old,"ready","隧道就绪");
+        Journal.beginCompany(c,other,Profiles.copy(office).put("port",10443),"开始 · 其他端口");
+        Journal.milestone(c,other,"ready","隧道就绪");
+        Journal.beginCompany(c,trace,office,"开始 · 总部办公");
+        Journal.http(c,trace,obj("method","POST","url",uri,"status",200,"statusText","200 OK","durationMs",112,
+            "responseBody",response,"responseBytes",response.length(),"requestBody","realm=office","requestBytes",12).toString());
+        Journal.error(c,trace,original);
+        Journal.log(c,trace,"会话结束 · 321 ms");
+        Journal.log(c,trace+"0","其他连接的记录");
+        JSONArray history=IO.submit(()->Journal.read(c)).get(10,TimeUnit.SECONDS);
+        CompanyComparison comparison=CompanyComparison.find(history,trace);
+        check(comparison!=null&&comparison.previous.trace.equals(old),"only previous success on same gateway and port");
+        check(comparison.compare().get(0).current==null&&comparison.compare().get(1).current.item.optInt("status")==200,
+            "extra call does not shift status");
+        check(CompanyComparison.find(history,old)==null&&CompanyComparison.find(new JSONArray(),trace)==null,
+            "cleared attempts never fall back to a different session");
+        // Simulate an older record with its own archived HTTP body rotated out.
+        String expired=str(comparison.previous.steps.get(0).item,"archive");
+        File exchange=new File(new File(c.getNoBackupFilesDir(),"journal"),UUID.fromString(expired)+".http");
+        check(exchange.delete()&&!Journal.availableArchives(c).contains(expired),"only expire the fixture response");
+        startApp();
+        try{
+            ui(()->{
+                CompanyVpnService.phase="连接失败";CompanyVpnService.kind=VPN;
+                CompanyVpnService.target=str(list(VPN).get(0),"id");
+                CompanyVpnService.failureTrace=trace;CompanyVpnService.failure=original;
+                activity.redraw();
+            });
+            go(COMPANY);
+            ui(()->check(locate(original)!=null,"enterprise failure shows exact text"));
+            screenshot("enterprise-failure");
+            tap("本次日志");awaitPageFrame();
+            ui(()->{
+                check(locate(original)!=null&&locate("其他连接的记录")==null,"only current attempt");
+                check(locate("清空")==null&&locate("会话结束 · 321 ms")!=null,"no global delete in scope");
+            });
+            screenshot("enterprise-log");
+            tap("对比上次成功");
+            ui(()->check(locate("上次成功")!=null&&locate("网关认证通过")!=null&&locate("隧道就绪")!=null,"ready and authenticated stages"));
+            ui(()->check(locate("查看上次成功收发 POST https://edge.example.invalid/send")==null&&
+                locate("查看上次成功收发 POST https://edge.example.invalid/login")!=null,"no action on a rotated response"));
+            secureFixtureShot("enterprise-comparison");
+            tap("查看上次成功收发 POST https://edge.example.invalid/login");
+            ui(()->check(locate("previous-login-ok")!=null&&locate(response)==null,"inspect earlier body only on demand"));
+            tap("关闭");tap("查看本次收发 POST https://edge.example.invalid/login");
+            ui(()->check(locate(response)!=null&&locate("previous-login-ok")==null,"back to current response"));
+            tap("关闭");tap("关闭");
+            tap(original);
+            ui(()->check(locate("复制原文")!=null&&locate(original)!=null,"raw multiline message"));
+            tap("关闭");tap("HTTP 报文");
+            ui(()->check(locate("POST "+uri)!=null&&locate("GET https://test.example.invalid/resource")==null,"only current exchange"));
+            tap("POST "+uri);rest(250);
+            ui(()->check(locate(response)!=null,"original business error response"));
+            tap("请求");ui(()->check(locate("realm=office")!=null,"request body for same exchange"));
+            tap("关闭");tap("全部记录");awaitPageFrame();
+            ui(()->check(locate("GET https://test.example.invalid/resource")!=null,"restore all exchanges"));
+            tap("连接事件");
+            ui(()->check(locate("其他连接的记录")!=null&&locate("清空")!=null,"restore all events"));
+            go(HOME);tap("连接失败");
+            ui(()->check(locate(original)!=null&&locate("其他连接的记录")==null,"home links to exact attempt"));
+        }finally{
+            ui(()->{CompanyVpnService.failure="";CompanyVpnService.failureTrace="";});
+            demo(false);
+        }
     }
     private void routingChecks()throws Exception{
         Skin.save(c,"current",obj("mode",args.getString("theme","light")));
@@ -451,23 +792,24 @@ public final class OfflineChecks extends Instrumentation {
             reports.get(reports.size()-1).contains("节点 TCP 可达");
     }
     // Render only our own synthetic fixtures. Keep FLAG_SECURE enabled.
-    private void syncShot(String name)throws Exception{
+    private void syncShot(String name)throws Exception{secureFixtureShot("qr-"+name);}
+    private void secureFixtureShot(String name)throws Exception{
         if(!capture)return;
         rest(360);
         AtomicReference<Bitmap> bitmap=new AtomicReference<>();
         ui(()->{
             android.app.Dialog dialog=activity.dialogs.get(activity.dialogs.size()-1);
-            check((dialog.getWindow().getAttributes().flags&WindowManager.LayoutParams.FLAG_SECURE)!=0,"secure QR window");
+            check((dialog.getWindow().getAttributes().flags&WindowManager.LayoutParams.FLAG_SECURE)!=0,"secure fixture window");
             View v=dialog.findViewById(android.R.id.content);
             check(v.getWidth()<=activity.getWindow().getDecorView().getWidth(),"dialog width");
             Bitmap capture=Bitmap.createBitmap(v.getWidth(),v.getHeight(),Bitmap.Config.ARGB_8888);
             v.draw(new Canvas(capture));bitmap.set(capture);
-            if("camera".equals(name)&&locate("扫码取景") instanceof TextureView preview){
+            if("qr-camera".equals(name)&&locate("扫码取景") instanceof TextureView preview){
                 Bitmap texture=preview.getBitmap();
                 if(texture!=null){capture.recycle();bitmap.set(texture);}
             }
         });
-        try(FileOutputStream out=new FileOutputStream(new File(c.getCacheDir(),"qa-qr-"+name+".png"))){
+        try(FileOutputStream out=new FileOutputStream(new File(c.getCacheDir(),"qa-"+name+".png"))){
             bitmap.get().compress(Bitmap.CompressFormat.PNG,100,out);
         }finally{bitmap.get().recycle();}
     }
@@ -833,12 +1175,43 @@ public final class OfflineChecks extends Instrumentation {
                 "home link visible");
         });
     }
+    private void checkCardPreview(SeekBar seek,String name){
+        if(!name.equals("卡片圆角")&&!name.equals("阴影强度"))return;
+        ViewGroup card=(ViewGroup)seek.getParent().getParent();
+        ViewGroup page=(ViewGroup)card.getParent();
+        int seen=0;
+        for(int i=0;i<page.getChildCount();i++){
+            View view=page.getChildAt(i);
+            if(!(view instanceof LinearLayout)||!(view.getBackground() instanceof android.graphics.drawable.GradientDrawable surface))continue;
+            if(name.equals("卡片圆角"))check(Math.abs(surface.getCornerRadius()-activity.dp(seek.getProgress()))<1,"shared radius preview");
+            else{
+                check(view.getElevation()==card.getElevation(),"shared shadow preview");
+                check((view.getElevation()>0)==(seek.getProgress()>0),"zero shadow preview");
+            }
+            seen++;
+        }
+        check(seen>=3,"multiple cards follow "+name);
+    }
     private void slider(String name,float fraction){
         ui(()->{
             SeekBar seek=(SeekBar)locate(name);
             check(seek!=null&&seek.isEnabled()&&seek.getWidth()>0,"available slider "+name);
             float start=seek.getPaddingLeft(),span=seek.getWidth()-start-seek.getPaddingRight();
             int value=seek.getProgress();long at=SystemClock.uptimeMillis();
+            if(name.equals("着色强度")||name.equals("卡片圆角")||name.equals("阴影强度")){
+                for(boolean blur:new boolean[]{false,true}){
+                    dragEvent(seek,at,MotionEvent.ACTION_DOWN,start+span*.12f,seek.getHeight()/2f);
+                    dragEvent(seek,at,MotionEvent.ACTION_MOVE,start+span*.92f,seek.getHeight()/2f);
+                    check(seek.getProgress()!=value,"preview before interruption");
+                    checkCardPreview(seek,name);
+                    if(blur){
+                        seek.onWindowFocusChanged(false);seek.onWindowFocusChanged(true);
+                        dragEvent(seek,at,MotionEvent.ACTION_UP,start+span*.8f,seek.getHeight()/2f);
+                    }else dragEvent(seek,at,MotionEvent.ACTION_CANCEL,start+span*.92f,seek.getHeight()/2f);
+                    check(seek.getProgress()==value&&seek.isAttachedToWindow(),"cancel restores "+name);
+                    checkCardPreview(seek,name);
+                }
+            }
             int[] actions={MotionEvent.ACTION_DOWN,MotionEvent.ACTION_MOVE,MotionEvent.ACTION_UP};
             int i=0;
             for(int action:actions){
@@ -847,6 +1220,7 @@ public final class OfflineChecks extends Instrumentation {
                 seek.dispatchTouchEvent(e);e.recycle();
                 if(action==MotionEvent.ACTION_MOVE){
                     check(seek.getProgress()!=value&&seek.isAttachedToWindow(),"drag keeps slider "+name);
+                    checkCardPreview(seek,name);
                 }
             }
         });
@@ -880,6 +1254,8 @@ public final class OfflineChecks extends Instrumentation {
         ui(()->check(locate("背景浓度")==null&&locate("动态背景")==null,"no inactive background controls"));
         slider("卡片圆角",.8f);
         check(activity.skin.radius>=21&&Skin.read(c,"current").optInt("radius")>=21,"radius persisted on release");
+        slider("阴影强度",1);slider("阴影强度",0);
+        check(activity.skin.shadow==0,"zero shadow persisted on release");
         tap("主题库");tap("星际轨道");
         rest(370);screenshot("preview-night");checkPreview();checkTiles();
         tap("自定义");
@@ -1157,10 +1533,17 @@ public final class OfflineChecks extends Instrumentation {
             ViewGroup root=(ViewGroup)nav.getParent();
             ViewGroup stage=(ViewGroup)root.getChildAt(0);
             Rect menu=new Rect(),page=new Rect();
-            check(nav.getGlobalVisibleRect(menu)&&stage.getGlobalVisibleRect(page)&&!Rect.intersects(menu,page),"navigation outside content");
-            check(menu.width()==page.width()&&menu.top==page.bottom&&menu.height()==activity.dp(48),"dock below content");
+            check(nav.getGlobalVisibleRect(menu)&&stage.getGlobalVisibleRect(page),"visible dock and dashboard");
+            ScrollView dashboard=activity.findScroll(stage);
+            int inset=activity.dockInset();
+            check(dashboard!=null&&dashboard.getPaddingBottom()==inset,"dashboard reserves the dock once");
+            check(inset==(Build.VERSION.SDK_INT>=31&&stage.isHardwareAccelerated()?menu.height():0),
+                "only hardware glass extends the page behind navigation");
+            page.bottom-=inset;
+            check(menu.width()==page.width()&&menu.top==page.bottom&&menu.height()==activity.dp(48),
+                "dock below usable content");
             for(String tab:new String[]{"首页","节点","企业 VPN","设置"}){
-                View button=find(nav,tab);
+                View button=find(nav,accessibleLabel(tab));
                 while(button!=null&&!button.isClickable())button=button.getParent() instanceof View v?v:null;
                 Rect hit=new Rect();
                 check(button!=null&&button.getGlobalVisibleRect(hit)&&hit.height()>=activity.dp(48)-1&&hit.width()>=activity.dp(48)-1,tab+" target");
@@ -1172,7 +1555,8 @@ public final class OfflineChecks extends Instrumentation {
                     for(String action:new String[]{"断开连接","查看 总部办公 详情","切换节点"}){
                         View view=locate(action);
                         Rect hit=new Rect();
-                        check(view!=null&&view.getGlobalVisibleRect(hit)&&hit.height()==view.getHeight(),"visible "+action);
+                        check(view!=null&&view.getGlobalVisibleRect(hit)&&hit.height()==view.getHeight()
+                            &&hit.bottom<=menu.top,"visible above navigation "+action);
                     }
                 }
             }
@@ -1340,6 +1724,17 @@ public final class OfflineChecks extends Instrumentation {
             View chart=locate("流量曲线，左右拖动查看采样值");
             check(chart instanceof TrafficChart&&chart.performClick(),"chart keyboard operation");
             long t=SystemClock.uptimeMillis();
+            float y=chart.getHeight()/2f;
+            dragEvent(chart,t,MotionEvent.ACTION_DOWN,chart.getWidth()*.45f,y);
+            dragEvent(chart,t,MotionEvent.ACTION_MOVE,chart.getWidth()*.6f,y);
+            check(chart.isActivated(),"chart holds a sample");
+            chart.onWindowFocusChanged(false);chart.onWindowFocusChanged(true);
+            dragEvent(chart,t,MotionEvent.ACTION_UP,chart.getWidth()*.7f,y);
+            check(!chart.isActivated(),"chart blur ignores a stale release");
+            dragEvent(chart,t,MotionEvent.ACTION_DOWN,40,y);
+            dragEvent(chart,t,MotionEvent.ACTION_MOVE,41,y+activity.dp(44));
+            dragEvent(chart,t,MotionEvent.ACTION_UP,41,y+activity.dp(48));
+            check(!chart.isActivated(),"vertical scroll releases the chart");
             for(int i=0;i<3;i++){
                 MotionEvent event=MotionEvent.obtain(t,t+i*35,i==0?MotionEvent.ACTION_DOWN:i==1?MotionEvent.ACTION_MOVE:MotionEvent.ACTION_UP,
                     chart.getWidth()*(.45f+i*.12f),chart.getHeight()/2f,0);
@@ -1497,7 +1892,10 @@ public final class OfflineChecks extends Instrumentation {
             }
             MotionEvent event=MotionEvent.obtain(downAt,now,action,x,y,0);
             event.setSource(InputDevice.SOURCE_TOUCHSCREEN);
+            float liftBeforeMove=bar.lift;
             try{check(activity.dispatchTouchEvent(event),"touch accepted");}finally{event.recycle();}
+            if(action==MotionEvent.ACTION_MOVE&&!activity.skin.still)
+                check(bar.lift==liftBeforeMove,"drag keeps the current lift and its timebase");
         });
     }
     private void previewAt(float slot,int selected){
@@ -1519,13 +1917,100 @@ public final class OfflineChecks extends Instrumentation {
             if(t<1)SystemClock.sleep(16);
         }while(t<1);
     }
-    private void dragTour()throws Exception{
-        check(current().optBoolean(MARKER)&&args.containsKey("captureKey"),"recording fixture only");
-        Skin.save(c,"current",obj("mode","dark"));startApp();demo(true);
+    // A scrolling page provides real colour and detail underneath the lens.
+    // Never use personal configuration to film or to assert geometry.
+    private void glassChecks()throws Exception{
+        check(current().optBoolean(MARKER),"offline fixtures only");
+        Skin.save(c,"current",obj("scene","letter","mode",args.getString("theme","dark"),
+            "decoration",!"no".equals(args.getString("decoration"))));
+        startApp();demo(true);go(SETTINGS);go(THEMES);awaitPageFrame();
+        final boolean filming=args.containsKey("captureKey");
+        AtomicReference<ViewGroup> stage=new AtomicReference<>();
+        AtomicReference<ScrollView> scroll=new AtomicReference<>();
+        ui(()->{
+            stage.set((ViewGroup)((ViewGroup)bottomBar().getParent()).getChildAt(0));
+            scroll.set(activity.findScroll(stage.get()));
+        });
+        ScrollView sc=scroll.get();
+        RectF normal=new RectF();
+        check(sc!=null,"gallery scroll");
+        ui(()->{
+            checkTab(bottomBar(),SETTINGS);
+            check(sc.getPaddingBottom()==activity.dockInset(),"one navigation inset");
+            bottomBar().indicatorBounds(normal);
+            check(normal.height()<=activity.dp(41),"resting glass is inset inside the track");
+            if(Build.VERSION.SDK_INT>=31&&sc.isHardwareAccelerated()){
+                check(activity.dockInset()==bottomBar().getHeight(),"glass covers page's trailing strip");
+            }
+        });
+        screenshot("glass-gallery");
+        if(filming){
+            if("yes".equals(args.getString("finger")))annotateTouch();
+            waitRecording();
+        }
+        ui(()->sc.smoothScrollBy(0,activity.dp(104)));
+        rest(650);
+        screenshot("glass-scrolled");
+        touch(MotionEvent.ACTION_DOWN,SETTINGS,false);rest(270);
+        ui(()->{
+            RectF raised=new RectF();
+            bottomBar().indicatorBounds(raised);
+            if(!activity.skin.still){
+                check(raised.height()>=normal.height()+activity.dp(6)&&raised.width()>normal.width()+activity.dp(3),
+                    "a stationary press expands both axes before the drag");
+                check(raised.top>=0&&raised.bottom<=bottomBar().getHeight()
+                    &&Math.abs(normal.centerX()-raised.centerX())<1,"press remains centred and unclipped");
+            }
+            check(bottomBar().current()==SETTINGS,"holding alone cannot switch pages");
+        });
+        if(!filming)screenshot("glass-press");
+        glide(SETTINGS,1.49f,850);
+        previewAt(1.49f,SETTINGS);
+        screenshot("glass-overlap");
+        glide(1.49f,HOME,660);rest(145);
+        glide(HOME,2.15f,970,0,86);
+        glide(2.15f,1.02f,680,86,114);
+        previewAt(1.02f,SETTINGS);rest(180);
+        screenshot("glass-held");
+        touch(MotionEvent.ACTION_UP,1.02f,true);rest(780);
+        ui(()->{
+            checkTab(bottomBar(),NODE);
+            RectF lens=new RectF();
+            bottomBar().indicatorBounds(lens);
+            check(Math.abs(lens.height()-normal.height())<1&&Math.abs(lens.width()-normal.width())<1,
+                "release settles to the resting footprint on the chosen tab");
+        });
+        if(!filming)screenshot("glass-landed");
+        touch(MotionEvent.ACTION_DOWN,NODE,false);
+        glide(NODE,2.92f,900);
+        glide(2.92f,.02f,1250);
+        touch(MotionEvent.ACTION_UP,HOME,false);rest(860);
+        ui(()->checkTab(bottomBar(),HOME));
+        if(filming){mark("done");rest(1300);}
+        go(SETTINGS);go(THEMES);awaitPageFrame();
+        ui(()->{
+            ScrollView gallery=activity.findScroll(stage.get());
+            gallery.scrollTo(0,Integer.MAX_VALUE);
+            View content=gallery.getChildAt(0);
+            int[] bottom=new int[2],nav=new int[2];
+            bottomBar().getLocationInWindow(nav);content.getLocationInWindow(bottom);
+            check(bottom[1]+content.getHeight()-content.getPaddingBottom()<=nav[1]+1,
+                "last gallery control clears bottom bar");
+        });
+        screenshot("glass-end");
+        demo(false);look(obj());
+    }
+
+    private void annotateTouch(){
         // This small dot only annotates the contact point in test recordings.
         contact=new android.graphics.drawable.GradientDrawable();
         contact.setShape(android.graphics.drawable.GradientDrawable.OVAL);
         contact.setColor(0xe8ffffff);contact.setStroke(activity.dp(1),0x883e526c);
+    }
+    private void dragTour()throws Exception{
+        check(current().optBoolean(MARKER)&&args.containsKey("captureKey"),"recording fixture only");
+        Skin.save(c,"current",obj("mode","dark"));startApp();demo(true);
+        annotateTouch();
         waitRecording();
         final int DOWN=MotionEvent.ACTION_DOWN,UP=MotionEvent.ACTION_UP;
         touch(DOWN,NODE,false);rest(460);
@@ -1566,7 +2051,11 @@ public final class OfflineChecks extends Instrumentation {
             }
             MotionEvent event=MotionEvent.obtain(downAt,now,action,x,y,0);
             event.setSource(InputDevice.SOURCE_TOUCHSCREEN);
+            float lift=strip.lift;
             try{check(strip.dispatchTouchEvent(event),"segment press "+option);}finally{event.recycle();}
+            if(action==MotionEvent.ACTION_MOVE&&!outside){
+                check(strip.lift==lift,"finger movement must not skip the press or release curve");
+            }
         });
     }
     private void checkSlide(String option,float slot,int selected){
@@ -1610,6 +2099,10 @@ public final class OfflineChecks extends Instrumentation {
         slide(nodes,UP,.69f,false);checkSlide(nodes,1,1);tap(nodes);
         demo(false);look(obj());
     }
+    private void dragEvent(View view,long down,int action,float x,float y){
+        MotionEvent event=MotionEvent.obtain(down,SystemClock.uptimeMillis(),action,x,y,0);
+        try{view.dispatchTouchEvent(event);}finally{event.recycle();}
+    }
     private void sheetChecks(){
         AtomicReference<Panel.Sheet> currentSheet=new AtomicReference<>();
         ui(()->{
@@ -1630,6 +2123,14 @@ public final class OfflineChecks extends Instrumentation {
         rest(390);
         ui(()->{
             check(sheet.dialog.isShowing()&&sheet.container.getTranslationY()<1&&sheet.container.getAlpha()>.99f,"cancel restores sheet");
+            dragHeading(sheet,down,0);dragHeading(sheet,move,101);
+            sheet.dialog.onWindowFocusChanged(false);
+            sheet.dialog.onWindowFocusChanged(true);
+            dragHeading(sheet,up,101);
+        });
+        rest(390);
+        ui(()->{
+            check(sheet.dialog.isShowing()&&sheet.container.getTranslationY()<1,"focus loss cancels dismissal");
             dragHeading(sheet,down,0);dragHeading(sheet,move,121);dragHeading(sheet,up,121);
             check(sheet.container.getTranslationY()>=activity.dp(120),"no reverse jump on close");
         });
@@ -1708,6 +2209,56 @@ public final class OfflineChecks extends Instrumentation {
         touch(UP,.35f,false);ui(()->checkTab(bottomBar(),HOME));screenshot("drag-light");
         demo(false);look(obj());
     }
+    // Feed the same progress state the workers publish. No network or timer
+    // mocks: exercise the real tab, gesture owner, page transitions and insets.
+    private void tabActivity()throws Exception{
+        Skin.save(c,"current",obj("mode","dark"));startApp();demo(true);
+        ui(()->{
+            activity.probeCount=1;activity.testing.add("short");
+            activity.refreshNodeTimings();activity.testing.clear();activity.refreshNodeTimings();
+        });
+        rest(510);
+        ui(()->{
+            check("节点".contentEquals(bottomBar().getChildAt(NODE).getContentDescription()),"brief probe stays silent");
+            activity.probeCount=12;
+            for(int i=0;i<7;i++)activity.testing.add("sample"+i);
+            activity.refreshNodeTimings();
+        });
+        rest(760);
+        ui(()->{
+            checkTab(bottomBar(),HOME);
+            check(locate("节点，测试延迟，已完成 5 项，共 12 项")!=null,"real probe count");
+        });
+        screenshot("nav-activity");
+        touch(MotionEvent.ACTION_DOWN,HOME,false);
+        touch(MotionEvent.ACTION_MOVE,1.74f,true);
+        ui(()->{activity.testing.remove("sample2");activity.refreshNodeTimings();});
+        previewAt(1.74f,HOME);
+        screenshot("nav-activity-drag");
+        touch(MotionEvent.ACTION_UP,NODE,true);rest(650);
+        ui(()->{
+            checkTab(bottomBar(),NODE);
+            check(!activity.subscriptions&&locate("节点")!=null,"tap returns to the actual list");
+            activity.testing.clear();activity.refreshNodeTimings();
+        });
+        go(SETTINGS);
+        look(obj("mode","light","still",true));
+        ui(()->{
+            activity.feedCount=3;activity.refreshingFeeds.add("f1");activity.refreshFeedButtons();
+        });
+        rest(610);
+        ui(()->check(locate("节点，更新订阅，已完成 2 项，共 3 项")!=null,"subscription progress"));
+        screenshot("nav-activity-feed");
+        ui(()->bottomBar().getChildAt(NODE).performClick());rest(150);
+        ui(()->{
+            checkTab(bottomBar(),NODE);
+            check(activity.subscriptions,"feed task opens the right subpage");
+            activity.refreshingFeeds.clear();activity.refreshFeedButtons();
+        });
+        go(HOME);rest(490);
+        ui(()->check("节点".contentEquals(bottomBar().getChildAt(NODE).getContentDescription()),"no stale activity"));
+        demo(false);look(obj());
+    }
     private void navigation()throws Exception{
         Skin.save(c,"current",obj("mode","dark"));startApp();
         ui(()->{
@@ -1783,7 +2334,7 @@ public final class OfflineChecks extends Instrumentation {
         tap("首页");demo(false);
     }
     private void forms()throws Exception{
-        go(COMPANY);tap("＋ 新增");tap("aTrust");
+        go(COMPANY);tap("＋ 新增");tap("aTrust");tap("更多设置");
         ui(()->{
             ThemeSwitch switcher=(ThemeSwitch)locate("使用网关下发的资源");
             check(switcher!=null&&switcher.isChecked(),"initial gateway switch");
@@ -1799,11 +2350,11 @@ public final class OfflineChecks extends Instrumentation {
                 check(switcher.isChecked()==(n==1),"horizontal switch drag");
             }
         });
-        fill("名称","测试编辑");fill("网关地址","https://blank.example.invalid:8443/path");
-        fill("账号","tester");fill("登录域","offline");fill("密码","local-form-test");
-        tap("显示密码");tap("隐藏密码");tap("补充资源与证书");
+        fill("名称","测试编辑");fill("服务器地址","https://blank.example.invalid:8443/path");
+        fill("账号","tester");fill("登录域","offline");tap("加密记住密码");fill("密码","local-form-test");
+        tap("显示密码");tap("隐藏密码");
         fill("私网网段","192.168.*");fill("由企业 DNS 解析的域名","*.example.invalid");
-        tap("添加接入");
+        tap("仅保存配置");
         waitFor(()->list(VPN).size()==4,"save aTrust without connection");
         JSONObject saved=list(VPN).get(3);
         check(str(saved,"protocol").equals("atrust")&&str(saved,"host").equals("blank.example.invalid")
@@ -1924,6 +2475,272 @@ public final class OfflineChecks extends Instrumentation {
         }
         check(find(panel.render(),"立即复测")==null,"disconnected profile has no probe");
     }
+    private void groupMotion(){
+        int[] counts=new int[3];
+        AtomicReference<ViewTreeObserver.OnPreDrawListener> observer=new AtomicReference<>();
+        ui(()->{
+            View last=locate("筛选分组 其他分组 7");
+            Motion.Filters strip=(Motion.Filters)last.getParent();
+            HorizontalScrollView rail=(HorizontalScrollView)strip.getParent();
+            RectF marker=new RectF();strip.indicatorBounds(marker);
+            float from=marker.left,travel=last.getLeft()-from;
+            int span=strip.getWidth()-rail.getWidth();
+            observer.set(()->{
+                strip.indicatorBounds(marker);
+                counts[0]++;
+                float t=(marker.left-from)/travel;
+                if(Math.abs(t*Math.max(0,span)-rail.getScrollX())>2)counts[1]++;
+                return true;
+            });
+            strip.getViewTreeObserver().addOnPreDrawListener(observer.get());
+        });
+        tap("筛选分组 其他分组 7");
+        ui(()->{
+            View group=locate("筛选分组 其他分组 7");
+            Motion.Filters strip=(Motion.Filters)group.getParent();
+            strip.getViewTreeObserver().removeOnPreDrawListener(observer.get());
+            check(counts[0]>0&&counts[1]==0,"filter and scroll use the same frame");
+            Rect rect=new Rect();
+            check(group.isSelected()&&group.getLocalVisibleRect(rect)&&rect.width()==group.getWidth(),
+                "reveal the full selected group");
+            HorizontalScrollView rail=(HorizontalScrollView)strip.getParent();
+            if(Motion.enabled(activity.skin)&&rail.getScrollX()>8){
+                counts[2]=rail.getScrollX()/2;
+                locate("筛选分组 全部").performClick();
+                rail.scrollTo(counts[2],0);
+            }
+        });
+        if(counts[2]>0){
+            rest(370);
+            ui(()->{
+                View group=locate("筛选分组 全部");
+                Motion.Filters strip=(Motion.Filters)group.getParent();
+                HorizontalScrollView rail=(HorizontalScrollView)strip.getParent();
+                check(Math.abs(rail.getScrollX()-counts[2])<=1,"manual scroll wins over the filter animation");
+            });
+        }
+    }
+    private void favoriteMotion(String id,String name){
+        boolean tablet=activity.windowLayout().columns;
+        fill("搜索节点","VLESS");rest(240);
+        if(tablet)tap("查看节点 "+name);
+        String open=tablet?"管理节点":"管理 "+name;
+        AtomicReference<View> row=new AtomicReference<>(),query=new AtomicReference<>(),detail=new AtomicReference<>();
+        AtomicReference<ViewTreeObserver.OnPreDrawListener> observer=new AtomicReference<>();
+        int[] samples=new int[3];
+        ui(()->{
+            View card=tablet?locate("查看节点 "+name):(View)locate(open).getParent().getParent();
+            row.set(card);query.set(locate("搜索节点"));detail.set(locate("服务器"));
+            samples[0]=card.getTop();
+            observer.set(()->{
+                if(Math.abs(card.getTranslationY())>1)samples[card.getTranslationY()>0?1:2]++;
+                return true;
+            });
+            query.get().getViewTreeObserver().addOnPreDrawListener(observer.get());
+        });
+        for(boolean add:new boolean[]{true,false}){
+            tap(open);tap(add?"添加收藏":"取消收藏");
+            waitFor(()->Profiles.find(NODES,id).optBoolean("starred")==add,"favorite persisted");
+            rest(470);
+            ui(()->{
+                View card=row.get();
+                check(card.isAttachedToWindow()&&query.get()==locate("搜索节点")&&
+                    activity.filter.equals("everyday")&&activity.query.equals("VLESS"),"keep node list and filters");
+                check((add?card.getTop()<samples[0]:card.getTop()==samples[0])&&
+                    card.getTranslationY()==0&&card.getTranslationZ()==0&&find(card,(add?"★ ":"")+name)!=null,
+                    "favorite settles in the correct slot");
+                if(tablet)check(card.isSelected()&&detail.get()==locate("服务器"),"keep selected detail while moving");
+            });
+        }
+        ui(()->{
+            query.get().getViewTreeObserver().removeOnPreDrawListener(observer.get());
+            check(Motion.enabled(activity.skin)?samples[1]>0&&samples[2]>0:samples[1]+samples[2]==0,
+                "favorite animates both ways only with motion enabled");
+        });
+    }
+    private void dragCompany(String name,int rows,boolean commit){
+        ui(()->{
+            View grip=locate("拖动排序 "+name);
+            check(grip!=null,"drag handle "+name);
+            float x=grip.getWidth()/2f,y=grip.getHeight()/2f;
+            View row=(View)grip.getParent();
+            int height=row.getHeight();
+            boolean animate=Motion.enabled(activity.skin);
+            long down=SystemClock.uptimeMillis();
+            int[] events={MotionEvent.ACTION_DOWN,MotionEvent.ACTION_MOVE,MotionEvent.ACTION_MOVE,
+                commit?MotionEvent.ACTION_UP:MotionEvent.ACTION_CANCEL};
+            for(int i=0;i<events.length;i++){
+                // Drop just short of the next row so we can detect a snap back.
+                float fraction=Math.min(.82f,i*.46f);
+                MotionEvent e=MotionEvent.obtain(down,down+i*32,events[i],x,y+height*rows*fraction,0);
+                try{check(grip.dispatchTouchEvent(e),"handle gesture "+i);}finally{e.recycle();}
+                if(i==2){
+                    check(row.isActivated()&&row.getTranslationZ()>0,"dragged title above other rows");
+                    check(Math.abs(row.getTranslationY()-height*rows*fraction)<2,"row follows pointer before release");
+                }
+            }
+            View after=(View)locate("拖动排序 "+name).getParent();
+            if(animate){
+                check(Math.abs(after.getY()-(row.getTop()+height*rows*.82f))<2,"settle from release coordinates");
+                check(after.getTranslationZ()>0,"moving card stays visible while settling");
+            }else check(after.getTranslationY()==0,"reduced motion commits immediately");
+        });
+        rest(460);
+        ui(()->{
+            View row=(View)locate("拖动排序 "+name).getParent();
+            check(row.getTranslationY()==0&&row.getTranslationZ()==0&&!row.isActivated(),"resting position after reorder");
+        });
+    }
+    private void nodeSources()throws Exception{
+        repository();
+        Skin.save(c,"current",obj("mode",args.getString("theme","dark"),"still","yes".equals(args.getString("still"))));
+        String trace=Transfer.FEED_TRACE+Profiles.id().substring(0,8),reason="HTTP 503 · Service Unavailable";
+        String url="https://feed.example.invalid/private?token=test-only";
+        String clean=Transfer.feedFailure(new IOException("HTTP 401 "+url+" https://redirect.example.invalid/private?access_token=test-only"),url);
+        check(clean.contains("HTTP 401")&&!clean.contains("private")&&!clean.contains("test-only"),"feed errors keep cause but omit subscription URLs");
+        String id=str(list(SUBS).get(0),"id");
+        update(c,data->{
+            list(data,SUBS).get(0).put("failure",reason).put("failureTrace",trace);
+            put(data,NODES,Transfer.node(NODE_URL.replace("tokyo","manual")).put("name","手动备用"));
+        });
+        Journal.log(c,trace,"开始更新 · feed.example.invalid");
+        Journal.error(c,trace,reason);Journal.error(c,"其他记录","unrelated-events");
+        IO.submit(()->true).get(10,TimeUnit.SECONDS);
+        String original=list(VPN).toString(),active=str(selected(VPN),"id");
+        startApp();demo(true);String live=CompanyVpnService.target;
+        go(COMPANY);tap("排序");secureFixtureShot("access-order");
+        ui(()->{
+            if(activity.overviewWidth()>320)return;
+            JSONObject first=EnterpriseOrder.ordered(c).get(0);
+            String endpoint=Enterprise.endpoint(first);
+            View address=locate(endpoint);
+            check(address instanceof TextView row&&endpoint.contentEquals(row.getText()),"show the gateway before the protocol in a narrow list");
+        });
+        dragCompany("总部办公",1,false);
+        check(str(EnterpriseOrder.ordered(c).get(0),"name").equals("总部办公"),"cancelled drag");
+        ui(()->{
+            View grip=locate("拖动排序 研发中心"),row=(View)grip.getParent();
+            long at=SystemClock.uptimeMillis();
+            float x=grip.getWidth()/2f,y=grip.getHeight()/2f;
+            dragEvent(grip,at,MotionEvent.ACTION_DOWN,x,y);
+            dragEvent(grip,at,MotionEvent.ACTION_MOVE,x,y-row.getHeight());
+            check(row.isActivated(),"first drag on another profile");
+            grip.onWindowFocusChanged(false);grip.onWindowFocusChanged(true);
+            dragEvent(grip,at,MotionEvent.ACTION_UP,x,y-row.getHeight());
+            check(!row.isActivated()&&str(EnterpriseOrder.ordered(c).get(0),"name").equals("总部办公"),
+                "interrupted reorder cannot save");
+        });
+        rest(420);
+        ui(()->activity.redraw()); // A status update while the sheet remains open.
+        dragCompany("研发中心",-1,true);
+        check(str(EnterpriseOrder.ordered(c).get(0),"name").equals("研发中心"),"manual order saved");
+        check(original.equals(list(VPN).toString())&&active.equals(str(selected(VPN),"id")),"display-only order");
+        tap("关闭");go(HOME);go(COMPANY);screenshot("access-sorted");
+        tap("排序");
+        ui(()->check(!locate("上移 研发中心").isEnabled(),"persisted across visits"));
+        tap("上移 测试网络");
+        check(str(EnterpriseOrder.ordered(c).get(1),"name").equals("测试网络"),"arrow reorder");
+        tap("恢复顺序");tap("关闭");
+        check(original.equals(EnterpriseOrder.ordered(c).toString()),"restore displayed order");
+        go(NODE);
+        tap("订阅管理");screenshot("feed-failure");
+        ui(()->check(locate(reason)!=null&&locate("重试")!=null&&locate("查看订阅节点")!=null,"failure without hiding retained nodes"));
+        tap("本次更新日志");
+        waitFor(()->{
+            AtomicReference<Boolean> visible=new AtomicReference<>(false);
+            ui(()->visible.set(locate(reason)!=null&&locate("本次更新")!=null));
+            return visible.get();
+        },"original update error in journal");
+        ui(()->check(locate("unrelated-events")==null&&locate("HTTP 报文")==null,"only this update in the log"));
+        screenshot("feed-log");ui(()->activity.goBack());rest(600);
+        tap("查看订阅节点");
+        ui(()->check(id.equals(activity.filter)&&locate("管理订阅")!=null&&locate("手动备用")==null,"open group in nodes"));
+        screenshot("source-nodes");
+        tap("管理订阅");
+        ui(()->check(activity.subscriptions&&id.equals(activity.inspectedFeed)&&locate("本次更新日志")!=null,"return to original feed"));
+        tap("节点列表");tap("＋ 导入");fill("导入内容",url);
+        ui(()->check(locate("保存并获取节点")!=null&&locate("订阅来源 · feed.example.invalid")!=null,"identify a single URL offline"));
+        fill("导入内容",url+"\n"+NODE_URL);
+        ui(()->check(locate("导入")!=null&&locate("仅保存")==null,"mixed text requires full import"));
+        fill("导入内容",url);tap("仅保存");
+        waitFor(()->list(SUBS).size()==2,"save without fetching");rest(560);
+        check(!list(SUBS).get(1).has("updated")&&!list(SUBS).get(1).has("failure"),"saving alone never fetches");
+        ui(()->check(activity.subscriptions&&locate("获取节点")!=null,"next action for a saved URL"));
+        tap("节点列表");tap("＋ 导入");fill("导入内容",url);tap("查看已有订阅");
+        check(list(SUBS).size()==2&&str(list(SUBS).get(1),"id").equals(activity.inspectedFeed),"duplicate opens existing source");
+        ui(()->check(live.equals(CompanyVpnService.target)&&activity.dialogs.isEmpty(),"neither navigating nor sorting switches the VPN"));
+        demo(false);
+        message("VPN display order, subscription shortcuts, duplicate detection and failure history passed");
+    }
+    private void nodeSearch()throws Exception{
+        Skin.save(c,"current",obj("mode",args.getString("theme","dark"),"still","yes".equals(args.getString("still"))));
+        String[] names={"东京 · 01","新加坡 · 02","香港 · 03","洛杉矶 · 04","大阪 · 05","伦敦 · 06","香港 · 03","台北 · 08"};
+        JSONArray entries=new JSONArray();
+        for(int i=0;i<names.length;i++){
+            entries.put(Transfer.node(NODE_URL.replace("tokyo","edge"+i))
+                .put("name",names[i]).put("starred",i==0).put("groupId",i<4?"everyday":i<7?"travel":""));
+        }
+        String first=str(entries.getJSONObject(0),"id");
+        update(c,data->data.put(MARKER,true).put(NODES,entries).put("active-"+NODES,first)
+            .put(VPN,new JSONArray()).put(SUBS,new JSONArray()
+                .put(obj("id","everyday","name","日常线路","url","https://feed.invalid/private-feed-token"))
+                .put(obj("id","travel","name","出差专线","url","https://feed.invalid/other"))));
+        boolean overflow="yes".equals(args.getString("overflow"));
+        if(overflow)update(c,data->{
+            for(int i=1;i<=7;i++)data.getJSONArray(SUBS).put(obj("id","extra"+i,"name","其他分组 "+i));
+        });
+        NodeSearch index=new NodeSearch(c,list(NODES));
+        JSONObject firstNode=list(NODES).get(0);
+        check(index.matching("日本  ＶＬＥＳＳ  ４４３ 日常").test(firstNode),"region and full-width words");
+        check(!index.matching("private-feed-token").test(firstNode)&&!index.matching(str(firstNode,"uuid")).test(firstNode),
+            "credentials and subscription links are not indexed");
+        startApp();
+        String term="日常　ｈｋ TLS ４４３";
+        tap("切换节点");
+        ui(()->check(locate("日常线路 · edge2.example.invalid:443")!=null&&
+            locate("出差专线 · edge6.example.invalid:443")!=null,"same name, distinct sources"));
+        fill("搜索出口节点",term);rest(260);
+        ui(()->check(locate(names[2])!=null&&locate(names[1])==null,"same search on home"));
+        tap("清空搜索");ui(()->check(locate(names[1])!=null,"restore destinations"));
+        tap("关闭");go(NODE);
+        if(overflow)groupMotion();
+        tap("筛选分组 出差专线");
+        ui(()->check(locate("节点 · 3")!=null&&locate("筛选分组 出差专线").isSelected(),"long group strip"));
+        tap("收藏");fill("搜索节点",term);rest(260);
+        ui(()->check(locate("节点 · 0")!=null&&locate("清空筛选")!=null,"empty combination can reset"));
+        tap("清空筛选");
+        ui(()->check(activity.query.isEmpty()&&activity.filter.isEmpty()&&locate("节点 · 8")!=null&&
+            locate("清空搜索")==null&&locate("全部").isSelected()&&locate("全部").getLocalVisibleRect(new android.graphics.Rect()),
+            "reset query, chip and result count together"));
+        fill("搜索节点","不存在");fill("搜索节点",term);rest(260);
+        ui(()->check(locate("节点 · 1")!=null&&locate(names[2])!=null,"latest query wins"));
+        tap("清空搜索");tap("筛选分组 日常线路");rest(160);screenshot("node-filters");
+        ui(()->{
+            TextView source=(TextView)locate("日常线路 · edge2.example.invalid:443");
+            android.text.Layout text=source.getLayout();
+            int hidden=text.getEllipsisCount(0),start=text.getEllipsisStart(0);
+            check(hidden==0||start>=4&&start+hidden<=source.length()-4,"keep source and port on a narrow screen");
+        });
+        if(activity.windowLayout().columns){
+            tap("查看节点 "+names[1]);
+            AtomicReference<View> detail=new AtomicReference<>();
+            ui(()->detail.set(locate("服务器")));
+            fill("搜索节点","新加坡");rest(260);
+            ui(()->check(detail.get()!=null&&locate("服务器")==detail.get(),"matching detail view is kept intact"));
+            fill("搜索节点","香港");rest(260);
+            ui(()->check(locate("查看节点 "+names[2]).isSelected(),"preview another filter result"));
+            tap("清空搜索");
+            ui(()->check(locate("查看节点 "+names[1]).isSelected(),"clearing search restores inspected node"));
+        }
+        favoriteMotion(str(entries.getJSONObject(3),"id"),names[3]);
+        fill("搜索节点","日本 VLESS");rest(260);screenshot("node-match");
+        tap("按用途选线");fill("搜索候选节点",term);rest(260);
+        ui(()->check(locate("取消选择 "+names[2])!=null&&locate("取消选择 "+names[1])==null,"same search for candidates"));
+        tap("清空搜索");ui(()->check(locate("取消选择 "+names[1])!=null,"restore candidates with selection"));
+        tap("关闭");
+        ui(()->check(activity.query.equals("日本 VLESS")&&activity.filter.equals("everyday"),"picker has its own query"));
+        check(first.equals(str(selected(NODES),"id"))&&!CompanyVpnService.busy(),"search never switches routes");
+    }
     private void interactions()throws Exception{
         Skin.save(c,"current",obj());Skin.save(c,"named",obj());
         repository();startApp();ui(()->checkLineHealth(activity));rapidNavigation();confirmDisconnect();forms();appearance();
@@ -2029,6 +2846,10 @@ public final class OfflineChecks extends Instrumentation {
             String action=args.getString("mode","full");
             switch(action){
                 case "full"->{Skin.save(c,"current",obj());repository();renderChecks();}
+                case "usage"->subscriptionUsageChecks();
+                case "enterpriseLogs"->enterpriseLogChecks();
+                case "enterpriseResources"->resourceChecks();
+                case "gateway"->gatewayChecks();
                 case "routing"->routingChecks();
                 case "publicTools"->publicTools();
                 case "qrSync","qrCamera"->syncChecks(action.equals("qrCamera"));
@@ -2050,11 +2871,15 @@ public final class OfflineChecks extends Instrumentation {
                 case "panes"->panes();
                 case "navigation"->navigation();
                 case "drag"->dragChecks();
+                case "activities"->tabActivity();
                 case "slides"->stripChecks();
+                case "glass"->glassChecks();
                 case "dragTour"->dragTour();
                 case "systemNight"->systemMode(true);
                 case "systemDay"->systemMode(false);
                 case "interactions"->interactions();
+                case "nodeSources"->nodeSources();
+                case "nodeSearch"->nodeSearch();
                 case "film"->film();
                 case "tour"->tour();
                 case "frames"->frameTimes();

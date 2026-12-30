@@ -103,7 +103,10 @@ abstract class Panel {
     void styleCard(LinearLayout v,int radius,int weight,int shadow){
         v.setBackground(shape(s.cardFill,radius,s.edge,weight*.65f));
         v.setClipToOutline(true);
-        v.setElevation(dp(shadow*(s.dark?.044f:.061f)));
+        cardDepth(v,shadow);
+    }
+    void cardDepth(LinearLayout v,int shadow){
+        v.setElevation(shadow*(s.dark?.035f:.046f)*v.getResources().getDisplayMetrics().density);
         if(shadow>0){
             if(Build.VERSION.SDK_INT>=28){
                 v.setOutlineAmbientShadowColor(mix(s.ink,s.accent,.26f));
@@ -116,6 +119,16 @@ abstract class Panel {
     }
     LinearLayout page(){LinearLayout page=col();page.setClipToPadding(false);pad(page,space(),0,space(),18);return page;}
     ScrollView scroll(View child){
+        ScrollView sc=scrollContainer(child);
+        // Continue scrolling under the glass. Keep the original usable
+        // viewport and let the last control scroll fully above the rail.
+        if(app.dockInset()>0){
+            sc.setClipToPadding(false);
+            sc.setPadding(0,0,0,app.dockInset());
+        }
+        return sc;
+    }
+    private ScrollView scrollContainer(View child){
         ScrollView sc=new ScrollView(app);sc.setFillViewport(true);sc.setVerticalScrollBarEnabled(false);
         sc.setOverScrollMode(View.OVER_SCROLL_IF_CONTENT_SCROLLS);
         sc.addView(child,new ScrollView.LayoutParams(M,W));return sc;
@@ -224,10 +237,17 @@ abstract class Panel {
     }
     LinearLayout lines(String title,String description){return lines(title,description,1);}
     LinearLayout lines(String title,String description,int maxLines){
+        return lines(title,description,maxLines,TextUtils.TruncateAt.END);
+    }
+    // Preserve the subscription name at the start and the port at the end.
+    LinearLayout nodeLines(String title,String description){
+        return lines(title,description,1,TextUtils.TruncateAt.MIDDLE);
+    }
+    private LinearLayout lines(String title,String description,int maxLines,TextUtils.TruncateAt trim){
         LinearLayout v=col();add(v,one(txt(title,15,s.ink,true)));
         if(description!=null&&!description.isEmpty()){
             TextView label=add(v,note(description));pad(label,0,4,0,0);
-            label.setMaxLines(maxLines);label.setEllipsize(TextUtils.TruncateAt.END);
+            label.setMaxLines(maxLines);label.setEllipsize(trim);
         }
         return v;
     }
@@ -276,11 +296,34 @@ abstract class Panel {
     static final int MULTI=TEXT|InputType.TYPE_TEXT_FLAG_MULTI_LINE;
     static final int NUMBER=InputType.TYPE_CLASS_NUMBER;
     EditText search(LinearLayout form,String value,String hint){
-        EditText input=field(form,"",value,hint,TEXT);
+        FrameLayout area=add(form,box());
+        LinearLayout inside=layer(area,col(),M,W,CENTER,0,0);
+        EditText input=field(inside,"",value,hint,TEXT);
+        input.setPaddingRelative(dp(12),dp(11),dp(48),dp(11));
         Drawable glass=app.getDrawable(R.drawable.ic_search).mutate();
         glass.setTint(s.muted);glass.setBounds(0,0,dp(19),dp(19));
         input.setCompoundDrawablesRelative(glass,null,null,null);
-        input.setCompoundDrawablePadding(dp(9));return input;
+        input.setCompoundDrawablePadding(dp(9));
+        ImageView clear=layer(area,iconButton(R.drawable.ic_x,"清空搜索",()->{
+            input.setText("");input.requestFocus();
+        },false),48,48,Gravity.END|Gravity.CENTER_VERTICAL,0,0);
+        clear.setEnabled(!value.isEmpty());
+        clear.setVisibility(value.isEmpty()?View.INVISIBLE:View.VISIBLE);
+        clear.setAlpha(value.isEmpty()?0:1f);
+        watcher(input,text->{
+            boolean show=!text.isEmpty();
+            if(clear.isEnabled()==show)return;
+            clear.animate().cancel();
+            clear.setEnabled(show);
+            if(show)clear.setVisibility(View.VISIBLE);
+            if(!Motion.enabled(s)){
+                clear.setAlpha(show?1:0f);clear.setVisibility(show?View.VISIBLE:View.INVISIBLE);return;
+            }
+            clear.animate().alpha(show?1:0f).setDuration(Motion.duration(s,130)).withEndAction(()->{
+                if(!clear.isEnabled())clear.setVisibility(View.INVISIBLE);
+            }).start();
+        });
+        return input;
     }
     EditText secret(LinearLayout form,String title,String value,String hint){
         gap(form,13);add(form,txt(title,13,s.ink,true));gap(form,6);
@@ -371,14 +414,20 @@ abstract class Panel {
         sheet.show();
     }
     class Sheet {
-        final Dialog dialog=new Dialog(app,android.R.style.Theme_Material_Light_Dialog_NoActionBar);
+        final Dialog dialog=new Dialog(app,android.R.style.Theme_Material_Light_Dialog_NoActionBar){
+            @Override public void onWindowFocusChanged(boolean focus){
+                super.onWindowFocusChanged(focus);
+                if(!focus&&interruptDrag!=null)interruptDrag.run();
+            }
+        };
         final LinearLayout container=col(),form=col();
         final TextView error=txt("",13,s.bad,false);
         final TextView message=txt("",12,s.muted,false);
         final LinearLayout footer=col();
-        final ScrollView area=scroll(form);
+        final ScrollView area=scrollContainer(form);
         final TextView heading;
         private Runnable dismissed;
+        private Runnable interruptDrag;
         private boolean closing=false;
         private boolean working=false;
         Sheet(String title){
@@ -441,18 +490,25 @@ abstract class Panel {
                 int pointer=MotionEvent.INVALID_POINTER_ID;
                 float start,origin;
                 boolean moving;
+                private void cancel(){
+                    interruptDrag=null;
+                    pointer=MotionEvent.INVALID_POINTER_ID;
+                    if(moving&&!closing)restore();
+                    moving=false;
+                }
                 @Override public boolean onTouch(View grip,MotionEvent e){
                     if(closing)return true;
                     int action=e.getActionMasked();
                     if(action==MotionEvent.ACTION_DOWN){
+                        if(interruptDrag!=null){interruptDrag.run();return true;}
+                        interruptDrag=this::cancel;
                         pointer=e.getPointerId(0);
                         start=e.getRawY();moving=false;
                         return true;
                     }
                     if(pointer==MotionEvent.INVALID_POINTER_ID)return true;
                     if(action==MotionEvent.ACTION_CANCEL||e.getPointerCount()!=1||e.getPointerId(0)!=pointer){
-                        pointer=MotionEvent.INVALID_POINTER_ID;
-                        if(moving)restore();
+                        cancel();
                         return true;
                     }
                     float distance=e.getRawY()-start;
@@ -467,6 +523,7 @@ abstract class Panel {
                         container.setAlpha(1-Math.min(.35f,y/Math.max(1,container.getHeight())*.4f));
                     }
                     if(action==MotionEvent.ACTION_UP){
+                        interruptDrag=null;
                         pointer=MotionEvent.INVALID_POINTER_ID;
                         if(!moving)grip.performClick();
                         else if(container.getTranslationY()>dp(73))close();

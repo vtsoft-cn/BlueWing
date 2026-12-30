@@ -17,13 +17,16 @@ final class BottomBar extends SlideTrack {
     private static final String[] NAMES={"首页","节点","企业 VPN","设置"};
     private static final int[] ICONS={R.drawable.ic_house,R.drawable.ic_server,R.drawable.ic_building_2,R.drawable.ic_settings};
     private final MainActivity app;
-    private final Skin s;
     private final Tab[] tabs=new Tab[NAMES.length];
     private final Paint label=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.SUBPIXEL_TEXT_FLAG);
     private final Paint edge=new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint badge=new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Glass glass;
+    private int dockInk;
+    private final DockOptics optics;
+    private final Backdrop backdrop;
     private final Glyph glyph;
+    private final NodeTabStatus job;
     private final Path clip=new Path(),track=new Path();
     private final RectF rail=new RectF();
     private int inset;
@@ -33,11 +36,11 @@ final class BottomBar extends SlideTrack {
     // The page, the finger and the release animation take turns owning the
     // same rectangle. A move never changes the selected page or its history.
     private boolean pageDriven;
-    private float depth,fromDepth;
+    private float baseLeft,baseRight;
     private ValueAnimator settling;
 
-    BottomBar(MainActivity host){
-        super(host);app=host;s=host.skin;
+    BottomBar(MainActivity host,DockOptics optics){
+        super(host,host.skin);app=host;this.optics=optics;
         glyph=new Glyph(s,s.icons);
         setOrientation(HORIZONTAL);
         density=getResources().getDisplayMetrics().density;
@@ -46,17 +49,22 @@ final class BottomBar extends SlideTrack {
         setWillNotDraw(false);
         label.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));
         glass=new Glass(s,density);
-        Backdrop background=app.backdrop(Backdrop.Region.TABS);
-        background.tabTrack(track);
-        setBackground(background);
+        dockInk=glass.dockInk(s,optics!=null);
+        job=new NodeTabStatus(this,s,density);
+        backdrop=app.backdrop(Backdrop.Region.TABS);
+        backdrop.overlapping=optics!=null;
+        setBackground(backdrop);
         edge.setStyle(Paint.Style.STROKE);
         edge.setStrokeWidth(Math.max(1,density*.65f));
-        edge.setColor(Skin.alpha(s.edge,155));
+        edge.setColor(Skin.alpha(s.edge,s.dark?136:107));
         for(int i=0;i<tabs.length;i++){
             tabs[i]=new Tab(i);
             addView(tabs[i],new LinearLayout.LayoutParams(0,LayoutParams.MATCH_PARENT,1));
         }
         updateBadge();
+    }
+    void task(boolean feeds,int total,int pending){
+        job.update(feeds,total,pending);
     }
     void updateBadge(){
         int i=MainActivity.SETTINGS;
@@ -73,7 +81,10 @@ final class BottomBar extends SlideTrack {
             super(app);this.index=index;name=NAMES[index];
             setContentDescription(name);
             setFocusable(true);
-            setOnClickListener(v->app.go(index));
+            setOnClickListener(v->{
+                if(index==MainActivity.NODE&&job.visible())app.openNodes(job.feeds);
+                else app.go(index);
+            });
             tint=Skin.mix(s.muted,index==MainActivity.COMPANY?s.aux:s.icon,.39f);
             GradientDrawable mask=new GradientDrawable();
             mask.setCornerRadius(app.dp(s.control+3));mask.setColor(Color.WHITE);
@@ -88,12 +99,15 @@ final class BottomBar extends SlideTrack {
         @Override public CharSequence getAccessibilityClassName(){return Button.class.getName();}
         float centre(){return (getLeft()+getRight())*.5f;}
         void paint(Canvas c,boolean lit){
-            float mid=centre(),left=mid-(width+gap+iconSize)/2;
+            float mid=centre();
+            if(index==MainActivity.NODE&&job.draw(c,mid,span,lit?dockInk:tint,lit?dockInk:s.muted,
+                label,name,width,iconSize,gap,textY,glyph))return;
+            float left=mid-(width+gap+iconSize)/2;
             float t=active==index&&!"none".equals(s.effect)?phase:1;
             c.save();
             c.translate(left+iconSize/2,getHeight()/2f);
             c.translate(-iconSize/2,-iconSize/2);c.scale(iconSize/24,iconSize/24);
-            glyph.draw(c,ICONS[index],lit?glass.ink:tint,t);
+            glyph.draw(c,ICONS[index],lit?dockInk:tint,t);
             c.restore();
             c.drawText(name,left+iconSize+gap,textY,label);
             if(index==MainActivity.SETTINGS&&app.updates.latest!=null){
@@ -121,12 +135,13 @@ final class BottomBar extends SlideTrack {
         super.onLayout(changed,l,t,r,b);
         // A relayout of the page above us (including an inset change) may
         // move the rail on screen without changing any of its local geometry.
-        if(span>0&&rail.right==r-l-inset&&rail.bottom==b-t-density&&targetX==tabs[active].centre())return;
+        if(span>0&&rail.right==r-l-inset&&rail.bottom==b-t-density*2&&targetX==tabs[active].centre())return;
         float slot=(r-l-inset*2)/(float)tabs.length;
         span=Math.min(app.dp(206),slot-2*Math.min(app.dp(4),slot*.05f));
         radius=Math.min(app.dp(s.control+8),(b-t-app.dp(8))/2f);
-        rail.set(inset,density,r-l-inset,b-t-density);
-        float outer=radius+3*density;
+        rail.set(inset,density*2,r-l-inset,b-t-density*2);
+        float outer=radius+2*density;
+        glass.sizeDock(s);
         track.rewind();track.addRoundRect(rail,outer,outer,Path.Direction.CW);
         getBackground().invalidateSelf();
         gap=app.dp(slot<app.dp(105)?4:7);
@@ -148,7 +163,11 @@ final class BottomBar extends SlideTrack {
         resetPosition();
     }
 
-    void previewStrength(int strength){glass.strength(strength);invalidate();}
+    void previewStrength(int strength){
+        glass.strength(s,strength);
+        dockInk=glass.dockInk(s,optics!=null);
+        invalidate();
+    }
     @Override public boolean dispatchTouchEvent(MotionEvent event){
         if(event.getActionMasked()==MotionEvent.ACTION_DOWN
             &&(event.getX()<inset||event.getX()>getWidth()-inset))return false;
@@ -159,14 +178,14 @@ final class BottomBar extends SlideTrack {
     void select(int page,boolean moving){
         if(page<0||page>=tabs.length)return;
         // A background status refresh can redraw a page while the finger is down.
-        if(page==active&&!moving&&(touching()||settling!=null))return;
+        if(page==active&&!moving&&(touching()||settling!=null||liftInMotion()))return;
         stopSettling();
         clearTouch();
         active=page;
         for(int i=0;i<tabs.length;i++)tabs[i].setSelected(i==page);
-        startLeft=bounds.left;
-        startRight=bounds.right;
-        fromDepth=depth;
+        startLeft=baseLeft;
+        startRight=baseRight;
+        press(false,false);
         targetX=tabs[page].centre();
         pageDriven=moving&&!s.still;
         if(!pageDriven)resetPosition();
@@ -181,14 +200,20 @@ final class BottomBar extends SlideTrack {
         float left=startLeft+(targetX-span/2-startLeft)*t-stretch;
         float right=startRight+(targetX+span/2-startRight)*t+stretch;
         phase=t;
-        position(left,right,fromDepth*(1-t));
+        position(left,right);
         if(t>=1)pageDriven=false;
     }
 
-    private void position(float left,float right,float lift){
-        depth=lift;
-        float top=(4-lift)*density;
-        bounds.set(left,top,right,getHeight()-top);
+    // Navigation and finger movement drive only the horizontal footprint.
+    // A fast first move must not jump the outline straight to its full size.
+    private void position(float left,float right){
+        baseLeft=left;baseRight=right;
+        onLiftChanged();
+    }
+    @Override void onLiftChanged(){
+        float extra=lift*Math.min(3.2f*density,span*.041f);
+        float top=(4.25f-lift*3.9f)*density;
+        bounds.set(baseLeft-extra,top,baseRight+extra,getHeight()-top);
         invalidate();
     }
     private void stopSettling(){
@@ -198,52 +223,71 @@ final class BottomBar extends SlideTrack {
         clearTouch();stopSettling();
         pageDriven=false;phase=1;
         targetX=tabs[active].centre();
-        position(targetX-span/2,targetX+span/2,0);
+        press(false,true);
+        position(targetX-span/2,targetX+span/2);
     }
     // Only touchdown, cancel and return-to-current need a local animator.
     // Finger movement is 1:1 and commits use the existing page clock.
     @Override void moveMarker(float x,boolean held,boolean direct){
         stopSettling();
         pageDriven=false;phase=1;
-        float endLift=held?1:0;
-        float half=span/2+endLift*density*1.5f;
-        if(s.still||direct){position(x-half,x+half,endLift);return;}
-        float l=bounds.left,r=bounds.right,lift=depth;
+        press(held,direct&&!held);
+        float half=span/2;
+        if(s.still||direct||Math.abs(baseLeft-(x-half))+Math.abs(baseRight-(x+half))<.5f){
+            position(x-half,x+half);return;
+        }
+        float l=baseLeft,r=baseRight;
         ValueAnimator motion=ValueAnimator.ofFloat(0,1);
         settling=motion;
         motion.setInterpolator(Panel.EASE);
         motion.setDuration(Motion.duration(s,held?125:210));
         motion.addUpdateListener(a->{
             float t=(float)a.getAnimatedValue();
-            position(l+(x-half-l)*t,r+(x+half-r)*t,lift+(endLift-lift)*t);
+            position(l+(x-half-l)*t,r+(x+half-r)*t);
             if(t>=1&&settling==motion)settling=null;
         });
         motion.start();
     }
     @Override protected void onDetachedFromWindow(){
-        stopSettling();pageDriven=false;
+        stopSettling();job.detach();pageDriven=false;
+        if(optics!=null)optics.holdPage(false);
         super.onDetachedFromWindow();
     }
 
     void indicatorBounds(RectF out){out.set(bounds);}
 
-    @Override protected void onDraw(Canvas c){
-        super.onDraw(c);
+    @Override protected void onDraw(Canvas canvas){
+        super.onDraw(canvas);
         if(span<=0)return;
-        float corner=radius+depth*density;
-        c.save();c.clipPath(track);
-        glass.drawTab(c,bounds,corner,depth);
-        c.restore();
-        c.drawPath(track,edge);
-        clip.rewind();clip.addRoundRect(bounds,corner,corner,Path.Direction.CW);
-        c.save();c.clipOutPath(clip);
+        // Let very short taps pass without allocating an intermediate layer.
+        if(optics!=null)optics.holdPage(touching()&&lift>.45f);
+        float corner=Math.min(bounds.height()*.5f,radius+lift*3.9f*density);
+        // Keep the track and the raised lens as two simple rounded clips.
+        // The lens replays the original backdrop at the same page coordinates
+        // so it covers the tinted rail and can extend past both of its edges.
+        canvas.save();
+        canvas.clipPath(track);
+        backdrop.glass(canvas,optics);
+        glass.shadeOutside(canvas,bounds,corner,lift);
+        canvas.drawPath(track,edge);
         label.setColor(s.muted);
-        for(Tab tab:tabs)tab.paint(c,false);
-        c.restore();
+        for(Tab tab:tabs)tab.paint(canvas,false);
+        canvas.restore();
+
+        Canvas c=optics==null?canvas:optics.beginFace(canvas,bounds,corner,lift,getHeight());
+        clip.rewind();clip.addRoundRect(bounds,corner,corner,Path.Direction.CW);
         c.save();
         c.clipPath(clip);
-        label.setColor(glass.ink);
+        backdrop.glass(c,optics);
+        glass.fillDock(c,bounds,corner,lift);
+        if(canvas==c&&lift>0){
+            float scale=1+.055f*lift;
+            c.scale(scale,scale,bounds.centerX(),bounds.centerY());
+        }
+        label.setColor(dockInk);
         for(Tab tab:tabs)if(tab.getRight()>bounds.left&&tab.getLeft()<bounds.right)tab.paint(c,true);
         c.restore();
+        if(canvas!=c)optics.endFace(canvas);
+        glass.edge(canvas,bounds,corner,lift);
     }
 }

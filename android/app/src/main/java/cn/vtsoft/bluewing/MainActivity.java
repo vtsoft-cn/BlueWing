@@ -35,6 +35,8 @@ public final class MainActivity extends Activity {
     private SystemFrame root;
     private FrameLayout stage;
     private BottomBar nav;
+    private DockOptics optics;
+    int dockInset(){return optics==null?0:dp(BottomBar.HEIGHT_DP);}
     private WindowLayout layout;
     String inspectedCompany="",inspectedNode="",inspectedFeed="";
     int settingsSection=THEMES;
@@ -64,18 +66,26 @@ public final class MainActivity extends Activity {
     Skin skin;
     final Motion.Playhead playhead=new Motion.Playhead();
     boolean subscriptions=false,showHttp=false;
+    String logTrace="";
     int themeTab;
     final int[] themeOffsets=new int[3];
     String filter="",query="",appSearch="";
     final Map<String,Long> timings=new HashMap<>();
+    int probeCount,feedCount;
     final Set<String> testing=new HashSet<>();
+    final Set<String> refreshingFeeds=new HashSet<>();
     private String requestedList="",requestedId="";
     private boolean savingLocal,savingWeb,foreground;
     private String savingRevision;
     private boolean confirmingStop;
     private CompanyVpnService.Challenge shown;
     private Verification auth;
-    private final Runnable dataChanged=()->{if(alive()&&screen!=null)screen.changed();};
+    private final java.util.function.Consumer<Profiles.Favorite> dataChanged=favorite->{
+        if(!alive()||screen==null)return;
+        if(favorite!=null&&screen instanceof Nodes nodes&&!subscriptions)
+            nodes.favoriteChanged(favorite.id());
+        else screen.changed();
+    };
     private final Runnable statusChanged=()->{
         if(!alive()||screen==null)return;
         if(pending==null||pending!=shown){
@@ -148,6 +158,7 @@ public final class MainActivity extends Activity {
             settingsDetail=state.getBoolean("settingsDetail");
             nodeLimit=state.getInt("nodeLimit",Nodes.BATCH);
             showHttp=state.getBoolean("showHttp");
+            logTrace=state.getString("logTrace","");
             restorePositions(state.getIntArray("scrolls"),positions);
             restorePositions(state.getIntArray("themeScrolls"),themeOffsets);
             requestedList=state.getString("requestKind","");requestedId=state.getString("requestId","");
@@ -168,8 +179,17 @@ public final class MainActivity extends Activity {
             }
         });
         stage=new FrameLayout(this){
+            @Override protected void dispatchDraw(android.graphics.Canvas canvas){
+                if(optics==null||!canvas.isHardwareAccelerated()){
+                    super.dispatchDraw(canvas);return;
+                }
+                android.graphics.Canvas content=optics.beginPage(getWidth(),getHeight(),dockInset());
+                super.dispatchDraw(content);
+                optics.endPage(canvas);
+            }
             @Override public boolean onInterceptTouchEvent(MotionEvent event){
                 if(event.getActionMasked()==MotionEvent.ACTION_DOWN){
+                    if(event.getY()>=getHeight()-dockInset())return true;
                     pressX=Math.round(event.getX());pressY=Math.round(event.getY());pressTime=event.getEventTime();
                 }
                 if(event.getActionMasked()==MotionEvent.ACTION_DOWN&&getChildCount()>1){
@@ -231,7 +251,13 @@ public final class MainActivity extends Activity {
         root.style(skin);
         layout=measureWindow();
         if(nav!=null)root.removeView(nav);
-        nav=new BottomBar(this);root.addView(nav,new LinearLayout.LayoutParams(M,dp(BottomBar.HEIGHT_DP)));
+        optics=Build.VERSION.SDK_INT>=31&&stage.isHardwareAccelerated()
+            ?new DockOptics(getResources().getDisplayMetrics().density,!skin.still&&skin.decoration,
+                !skin.still&&!getSystemService(android.app.ActivityManager.class).isLowRamDevice()):null;
+        nav=new BottomBar(this,optics);
+        LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(M,dp(BottomBar.HEIGHT_DP));
+        params.topMargin=-dockInset();
+        root.addView(nav,params);
     }
     void look(JSONObject next){
         savePosition();
@@ -256,19 +282,53 @@ public final class MainActivity extends Activity {
     void showHome(){positions[HOME]=0;go(HOME);}
     void openNodes(boolean feeds){
         if(page==NODE&&feeds!=subscriptions){
+            if(screen instanceof Nodes nodes){nodes.openSection(feeds);return;}
             savePosition();hideKeyboard();subscriptions=feeds;paint(false,0);return;
         }
         subscriptions=feeds;
         navigate(NODE,page==SETTINGS);
     }
+    String revealFeed="";
+    void showFeed(String id){
+        revealFeed=inspectedFeed=id;
+        if((page==NODE&&subscriptions)||(page==SETTINGS&&settingsSection==FEEDS&&layout.columns))redraw();
+        else openNodes(true);
+    }
     void showGroup(String id){
+        inspectedFeed=id;
         query="";filter=id;nodeLimit=Nodes.BATCH;positions[NODE]=0;
         openNodes(false);
     }
+    void refreshNavTasks(){
+        if(nav==null||!alive())return;
+        boolean feedsVisible=page==FEEDS||page==SETTINGS&&layout.columns&&settingsSection==FEEDS;
+        // The node list owns its own controls. Elsewhere the existing tab can
+        // identify a manual job without covering the page or moving the rail.
+        if(page!=NODE&&!testing.isEmpty())nav.task(false,probeCount,testing.size());
+        else if(page!=NODE&&!feedsVisible&&!refreshingFeeds.isEmpty())nav.task(true,feedCount,refreshingFeeds.size());
+        else nav.task(false,0,0);
+    }
+    void refreshFeedButtons(){
+        if(refreshingFeeds.isEmpty())feedCount=0;
+        refreshNavTasks();
+        if(alive()&&screen instanceof Nodes nodes)nodes.refreshFeedButtons();
+    }
     void refreshNodeTimings(){
+        refreshNavTasks();
         if(screen instanceof Nodes nodes&&!subscriptions)nodes.readings();
     }
+    void openFailureLogs(){openLogsFor(CompanyVpnService.failureTrace);}
+    void openLogsFor(String trace){
+        positions[LOGS]=0;
+        showHttp=false;
+        logTrace=trace;
+        openPage(LOGS);
+    }
     void go(int next){
+        if(next==LOGS||next==SETTINGS)logTrace="";
+        openPage(next);
+    }
+    private void openPage(int next){
         if(layout.columns&&next>SETTINGS){
             if(screen instanceof SettingsPanes panes){panes.open(next);return;}
             settingsSection=next;settingsDetail=true;
@@ -355,6 +415,8 @@ public final class MainActivity extends Activity {
         if(!alive()||skin==null)return;
         savePosition();paint(false,1);
     }
+    // Live tunnel updates can replace the original panel under the sort sheet.
+    void enterpriseOrderChanged(){if(screen instanceof Enterprise)redraw();}
     boolean active(Panel view){return alive()&&(screen==view||screen instanceof SettingsPanes panes&&panes.owns(view));}
     private void stopTabSlide(){
         if(tabSlide==null)return;
@@ -408,6 +470,7 @@ public final class MainActivity extends Activity {
         if(before!=null)before.dispose();
         screen=page==SETTINGS&&layout.columns?new SettingsPanes(this):create(page);
         nav.select(targetTab,tabs);
+        refreshNavTasks();
         View previous=stage.getChildCount()==0?null:stage.getChildAt(stage.getChildCount()-1);
         if(previous!=null)previous.animate().cancel();
         if(tabs&&stage.getChildCount()>1){
@@ -605,6 +668,7 @@ public final class MainActivity extends Activity {
         savePosition();
         out.putIntArray("scrolls",positions);out.putIntArray("themeScrolls",themeOffsets);
         out.putInt("nodeLimit",nodeLimit);out.putBoolean("showHttp",showHttp);
+        out.putString("logTrace",logTrace);
         out.putInt("themeTab",themeTab);out.putInt("page",page);out.putBoolean("subscriptions",subscriptions);
         out.putString("exportRevision",savingRevision);
         out.putString("filter",filter);out.putString("search",query);

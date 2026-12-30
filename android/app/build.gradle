@@ -64,6 +64,7 @@ android {
 def sharedArtwork = tasks.register('copySharedArtwork', Sync) {
     from('../../src/renderer/appearance/artwork') { include 'land.json' }
     from('../../src/renderer/appearance/desktop-art') { include 'listener.png' }
+    from('../../src/utils') { include 'nodeRegions.json' }
     into(layout.buildDirectory.dir('generated/sharedArt'))
 }
 tasks.named('preBuild').configure { dependsOn(sharedArtwork) }

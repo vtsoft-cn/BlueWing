@@ -25,12 +25,13 @@ final class TrafficChart extends View {
     private Traffic.Frame frame=Traffic.EMPTY,held;
     private float peak=1,wasPeak=1,delay;
     private long changed;
-    private float height,width,startX;
+    private float height,width,startX,startY;
+    private int pointer=MotionEvent.INVALID_POINTER_ID;
     private LinearGradient wash;
     private int cursor=-1;
     private String hint="";
     private boolean dragging;
-    private final Runnable release=()->{held=null;cursor=-1;invalidate();};
+    private final Runnable release=()->{held=null;cursor=-1;setActivated(false);invalidate();};
     TrafficChart(MainActivity host,Skin skin){
         super(host);s=skin;dp=getResources().getDisplayMetrics().density;
         slop=ViewConfiguration.get(host).getScaledTouchSlop();
@@ -62,7 +63,7 @@ final class TrafficChart extends View {
         wasPeak=peak;peak=peak(next);
         delay=continuous?min(1600,next.times[LAST]-frame.times[LAST]):0;
         changed=continuous?SystemClock.uptimeMillis():0;frame=next;
-        if(next==Traffic.EMPTY)release.run();
+        if(next==Traffic.EMPTY)cancelScrub();
         invalidate();
     }
     private float x(Traffic.Frame f,int i,float shift){
@@ -129,7 +130,7 @@ final class TrafficChart extends View {
     }
     private void pick(Traffic.Frame data,float touch){
         if(data.times[LAST]==0)return;
-        held=data;
+        held=data;setActivated(true);
         int selected=first(data);
         for(int i=selected+1;i<=LAST;i++)if(abs(x(data,i,0)-touch)<abs(x(data,selected,0)-touch))selected=i;
         if(cursor!=selected){
@@ -146,18 +147,45 @@ final class TrafficChart extends View {
         postDelayed(release,1800);
         return true;
     }
+    private void endScrub(){
+        if(dragging&&getParent()!=null)getParent().requestDisallowInterceptTouchEvent(false);
+        dragging=false;
+        pointer=MotionEvent.INVALID_POINTER_ID;
+    }
+    private void cancelScrub(){
+        endScrub();removeCallbacks(release);release.run();
+    }
     @Override public boolean onTouchEvent(MotionEvent event){
-        if(frame.times[LAST]==0)return false;
-        switch(event.getActionMasked()){
-            case MotionEvent.ACTION_DOWN->{removeCallbacks(release);startX=event.getX();dragging=false;cursor=-1;pick(frame,startX);}
-            case MotionEvent.ACTION_MOVE->{
-                if(!dragging&&abs(event.getX()-startX)>slop){dragging=true;getParent().requestDisallowInterceptTouchEvent(true);}
-                if(held!=null)pick(held,event.getX());
-            }
-            case MotionEvent.ACTION_UP->{if(dragging)postDelayed(release,1300);else performClick();}
-            case MotionEvent.ACTION_CANCEL->release.run();
+        int action=event.getActionMasked();
+        if(action==MotionEvent.ACTION_DOWN){
+            if(frame.times[LAST]==0)return false;
+            removeCallbacks(release);
+            pointer=event.getPointerId(0);
+            startX=event.getX();startY=event.getY();cursor=-1;
+            pick(frame,startX-3*dp);
+            return true;
+        }
+        if(pointer==MotionEvent.INVALID_POINTER_ID)return true;
+        if(action==MotionEvent.ACTION_CANCEL||event.getPointerCount()!=1||event.getPointerId(0)!=pointer){
+            cancelScrub();return true;
+        }
+        float dx=abs(event.getX()-startX),dy=abs(event.getY()-startY);
+        if(!dragging&&dy>slop&&dy>dx){cancelScrub();return true;}
+        if(!dragging&&dx>slop){
+            dragging=true;
+            if(getParent()!=null)getParent().requestDisallowInterceptTouchEvent(true);
+        }
+        if(held!=null)pick(held,event.getX()-3*dp);
+        if(action==MotionEvent.ACTION_UP){
+            boolean scrubbed=dragging;
+            endScrub();
+            if(scrubbed)postDelayed(release,1300);else performClick();
         }
         return true;
     }
-    @Override protected void onDetachedFromWindow(){removeCallbacks(release);super.onDetachedFromWindow();}
+    @Override public void onWindowFocusChanged(boolean focus){
+        super.onWindowFocusChanged(focus);
+        if(!focus)cancelScrub();
+    }
+    @Override protected void onDetachedFromWindow(){cancelScrub();super.onDetachedFromWindow();}
 }

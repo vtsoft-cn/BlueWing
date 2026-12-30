@@ -19,13 +19,15 @@ import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.function.Consumer;
 
 final class Profiles {
     static final String NODES="nodes", SUBS="subscriptions", VPN="companies";
     static final ExecutorService IO=Executors.newSingleThreadExecutor(r -> new Thread(r,"BlueWing-storage"));
     static final ExecutorService NETWORK=Executors.newFixedThreadPool(2,r -> new Thread(r,"BlueWing-download"));
     static final Handler MAIN=new Handler(Looper.getMainLooper());
-    static volatile Runnable listener;
+    static volatile Consumer<Favorite> listener;
+    private static volatile long revision;
     private static volatile JSONObject snapshot;
     private static final String PURPOSE="BlueWing profiles v1";
     private Profiles(){}
@@ -120,6 +122,13 @@ final class Profiles {
         snapshot=data;
     }
     interface Mutation{ void apply(JSONObject data) throws Exception; }
+    record Favorite(String id,boolean starred) implements Mutation {
+        @Override public void apply(JSONObject data)throws Exception{
+            JSONObject node=find(data,NODES,id);
+            if(node==null)throw new IOException("节点已被移除，请重新选择");
+            node.put("starred",starred);
+        }
+    }
     /** Single commit and copy-on-write: a failed subscription update cannot
      * clear nodes or roll back an unrelated edit made during the download. */
     static synchronized void update(Context context,Mutation action)throws Exception{
@@ -137,6 +146,10 @@ final class Profiles {
         if(json.getBytes(StandardCharsets.UTF_8).length>16*1024*1024)throw new IOException("本机配置超过 16 MiB");
         atomicWrite(file(context),Vault.seal(PURPOSE,json));
         snapshot=next;
-        MAIN.post(()->{Runnable r=listener;if(r!=null)r.run();});
+        // A newer commit can already be visible when the UI thread catches up.
+        // Only give a specific change hint for the snapshot it actually describes.
+        long saved=++revision;
+        Favorite hint=action instanceof Favorite f?f:null;
+        MAIN.post(()->{var r=listener;if(r!=null)r.accept(revision==saved?hint:null);});
     }
 }

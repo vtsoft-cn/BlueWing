@@ -139,7 +139,7 @@ final class Skin {
         tint=look.has("accent")||look.has(variant+"Card")?mix(card,accent,dark?.13f:.09f):color(palette,"tint",card);
         good=contrast(color(palette,"positive",dark?0xff5df7bd:0xff007559),behind,dark);
         warn=contrast(color(palette,"warning",dark?0xffffc87a:0xff9a5005),behind,dark);
-        bad=contrast(dark?0xffff9da6:0xffbb3042,behind,dark);
+        bad=contrast(color(palette,"danger",dark?0xffff9da6:0xffbb3042),behind,dark);
         radius=limit(look,"radius",finish.optInt("radius",16),0,28);
         control=look.has("radius")?Math.min(16,Math.round(radius*.62f)):finish.optInt("control",12);
         weight=limit(look,"weight",1,0,3);

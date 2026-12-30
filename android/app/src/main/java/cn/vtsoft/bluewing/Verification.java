@@ -29,12 +29,13 @@ final class Verification extends Panel {
         if(!open())return;
         long seconds=(prompt.deadline-SystemClock.elapsedRealtime()+999)/1000;
         if(seconds<=0||prompt!=pending){end();return;}
-        remaining.setText(app.getString(R.string.code_remaining,title,seconds));
+        remaining.setText(title.isEmpty()?app.getString(R.string.code_time_left,seconds)
+            :app.getString(R.string.code_remaining,title,seconds));
         remaining.setTextColor(seconds<20?s.bad:s.muted);
     }
     private void submit(String value){
         if(sent||prompt!=pending||prompt.deadline<=SystemClock.elapsedRealtime())return;
-        if(value.isEmpty()){sheet.fail("请先完成验证");return;}
+        if(value.isEmpty()){sheet.fail(prompt.localPassword?"请输入登录密码":"请先完成验证");return;}
         sent=true;prompt.answer(value);end();
     }
     private Bitmap decode(){
@@ -45,11 +46,29 @@ final class Verification extends Panel {
         opts.inJustDecodeBounds=false;
         return BitmapFactory.decodeByteArray(prompt.image,0,prompt.image.length,opts);
     }
+    private void showLogins(LinearLayout form){
+        add(form,note("选择公司提供的登录方式，选定后继续连接。"));
+        gap(form,12);
+        try{
+            JSONArray entries=new JSONArray(new String(prompt.image,java.nio.charset.StandardCharsets.UTF_8));
+            LinearLayout list=add(form,card());
+            for(int index=0;index<entries.length();index++){
+                JSONArray entry=entries.getJSONArray(index);
+                String name=entry.optString(0).trim(),domain=entry.optString(1).trim();
+                final String answer=String.valueOf(index);
+                if(index>0)rule(list);
+                item(list,R.drawable.ic_building_2,s.icon,name.isEmpty()?domain:name,
+                    name.isEmpty()||name.equals(domain)?"账号密码":domain,()->submit(answer));
+            }
+        }catch(org.json.JSONException e){sheet.fail(e.getMessage());}
+    }
     void show(){
-        sheet=new Sheet("身份验证").secure();
+        boolean login="login-domain".equals(prompt.kind);
+        sheet=new Sheet(prompt.localPassword?"登录公司网络":login?prompt.caption:"身份验证").secure();
         LinearLayout form=sheet.form;
         remaining=add(form,one(note("")));gap(form,14);
-        add(form,txt(prompt.caption,17,s.ink,true));
+        if(login)showLogins(form);
+        else add(form,txt(prompt.caption,17,s.ink,true));
         boolean sms="confirm-sms".equals(prompt.kind),touch="structured".equals(prompt.kind);
         boolean image=touch||"image".equals(prompt.kind);
         if(image){
@@ -62,7 +81,13 @@ final class Verification extends Panel {
                 if(touch)add(form,link("清除标记",points::reset));
             }
         }
-        if(!sms&&!touch){
+        if(prompt.localPassword){
+            input=secret(form,"登录密码","","仅用于本次连接");
+            watcher(input,text->sheet.error.setVisibility(View.GONE));
+            input.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
+            input.setOnEditorActionListener((v,action,e)->{submit(input.getText().toString());return true;});
+            sheet.primary("连接 VPN",()->submit(input.getText().toString()));
+        }else if(!login&&!sms&&!touch){
             gap(form,8);
             boolean digits="sms".equals(prompt.kind)||prompt.kind.startsWith("otp");
             input=field(form,"","","验证码",digits?InputType.TYPE_CLASS_NUMBER:TEXT);
@@ -73,16 +98,17 @@ final class Verification extends Panel {
             if("otp-or-sms".equals(prompt.kind))
                 add(form,link("切换到短信认证",()->submit("switch-to-sms")));
         }
-        if(!image||points!=null)sheet.primary(sms?"发送短信":"提交验证",()->{
+        if(!prompt.localPassword&&!login&&(!image||points!=null))sheet.primary(sms?"发送短信":"提交验证",()->{
             if(sms)submit("confirm");
             else if(touch)submit(points.result());
             else submit(value(input));
         });
         LinearLayout actions=add(sheet.footer,row());
         TextView cancel=flex(actions,link("取消连接",()->{prompt.answer(null);app.stopTunnel();end();}));cancel.setTextColor(s.bad);
-        flex(actions,link("稍后填写",this::end));
+        flex(actions,link(login?"稍后选择":"稍后填写",this::end));
         sheet.onClosed(()->{if(input!=null)input.setText("");});
         sheet.show();tick();
+        if(prompt.localPassword)input.requestFocus();
     }
     /** Fit a captcha into the sheet but return the original pixel coordinates. */
     private final class Captcha extends View {

@@ -61,8 +61,7 @@ final class LinkedPanes {
             setOrientation(VERTICAL);setWillNotDraw(false);
             glass=new Glass(s,getResources().getDisplayMetrics().density);
             radius=p.dp(Math.max(0,s.radius-4));
-            setBackground(p.shape(s.cardFill,s.radius,s.edge,s.weight*.65f));
-            setClipToOutline(true);
+            p.styleCard(this,s.radius,s.weight,s.shadow);
             p.pad(this,4,4,4,4);
             addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{
                 if(r-l!=or-ol||b-t!=ob-ot)place(false);
@@ -99,6 +98,7 @@ final class LinkedPanes {
             private void style(boolean selected){
                 row.setSelected(selected);
                 label.setTextColor(selected?glass.ink:s.ink);
+                summary.setTextColor(selected?glass.secondaryInk:s.muted);
                 glyph.tint(selected?glass.ink:idleInk);
                 arrow.setVisibility(selected?VISIBLE:INVISIBLE);
             }
@@ -135,7 +135,10 @@ final class LinkedPanes {
         }
         @Override protected void onDraw(Canvas canvas){
             super.onDraw(canvas);
-            if(current!=null&&!mark.isEmpty())glass.marker(canvas,mark,radius,0);
+            if(current==null||mark.isEmpty())return;
+            // When favorites move, selection belongs to the row, not its slot.
+            if(move==null)mark.offsetTo(mark.left,current.row.getY());
+            glass.marker(canvas,mark,radius,0);
         }
         @Override protected void onDetachedFromWindow(){
             if(move!=null)move.cancel();

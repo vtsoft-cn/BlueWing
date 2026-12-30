@@ -7,6 +7,7 @@ import static cn.vtsoft.bluewing.MainActivity.*;
 
 import android.graphics.*;
 import android.os.SystemClock;
+import android.text.TextUtils;
 import android.view.*;
 import android.widget.*;
 import java.util.List;
@@ -16,11 +17,16 @@ import org.json.JSONObject;
 final class Home extends Panel {
     private final TextView[] rate=new TextView[3];
     private TextView elapsed;
+    private ImageView subscriptionButton;
+    private long subscriptionMinute=-1;
+    private String subscriptionHint="";
     private LinkStage stage;
+    private ConnectionLink link;
     private TrafficChart chart;
     private int graphHeight;
     void continueFrom(Home previous){
         stage.continueFrom(previous.stage);
+        link.continueFrom(previous.link,s);
         chart.continueFrom(previous.chart);
     }
     Home(MainActivity a){super(a);}
@@ -50,7 +56,7 @@ final class Home extends Panel {
         int content=window.width-2*space();
         int pane=split?(content-gutter)/2:content;
         float font=app.getResources().getConfiguration().fontScale;
-        List<JSONObject> profiles=list(VPN);
+        List<JSONObject> profiles=EnterpriseOrder.ordered(app);
         boolean denseChart=compact||!split&&available<575;
         int hero=Math.min(window.large?332:225,Math.max(148,Math.round(pane*.478f)));
         if(!split&&window.large)hero=Math.min(hero,Math.max(170,Math.round(available*.31f)));
@@ -93,7 +99,7 @@ final class Home extends Panel {
             boolean verify=pending!=null;
             LinearLayout notice=add(primary,card());
             item(notice,verify?R.drawable.ic_key_round:R.drawable.ic_circle_alert,verify?s.warn:s.bad,
-                verify?"需要身份验证":"连接失败",verify?"点击继续验证":failure,3,verify?app::verify:()->app.go(LOGS));
+                verify?"需要身份验证":"连接失败",verify?"点击继续验证":failure,3,verify?app::verify:app::openFailureLogs);
         }
         if(!split)gap(primary,gutter);
         flow(secondary,pane,denseChart,compact);
@@ -133,8 +139,27 @@ final class Home extends Panel {
             View line=add(header,new View(app),1,18,0);line.setBackgroundColor(s.edge);
             gap(header,6);
         }
-        add(header,iconButton(R.drawable.ic_rss,"订阅管理",()->app.openNodes(true),false),48,48,0);
+        subscriptionButton=add(header,iconButton(R.drawable.ic_rss,"订阅管理",()->app.openNodes(true),false),48,48,0);
+        subscriptionStatus(System.currentTimeMillis());
         add(header,iconButton(R.drawable.ic_plus,"导入节点或订阅",()->new ExchangeFiles(app).importSheet(),false),48,48,0);
+    }
+    // The selected public route owns this notice. Other feeds stay quiet,
+    // especially while the device's single tunnel is in use by a company VPN.
+    private void subscriptionStatus(long now){
+        if(subscriptionMinute==now/60_000)return;
+        subscriptionMinute=now/60_000;
+        JSONObject node=busy()?(NODES.equals(kind)?find(NODES,target):null):selected(NODES);
+        JSONObject feed=find(SUBS,str(node,"groupId"));
+        boolean failed=!str(feed,"failure").isEmpty();
+        SubscriptionUsage usage=feed==null?null:SubscriptionUsage.read(feed.optJSONObject("usage"),now);
+        String reason=failed?"更新失败":usage==null?"":usage.warning();
+        String hint=reason.isEmpty()?"":str(feed,"name")+" · "+reason;
+        if(hint.equals(subscriptionHint))return;
+        subscriptionHint=hint;
+        subscriptionButton.setForeground(hint.isEmpty()?null:new android.graphics.drawable.InsetDrawable(
+            shape(failed?s.bad:s.warn,5,s.card,1.5f),dp(31),dp(6),dp(7),dp(32)));
+        subscriptionButton.setTooltipText(hint.isEmpty()?null:hint);
+        if(android.os.Build.VERSION.SDK_INT>=30)subscriptionButton.setStateDescription(hint.isEmpty()?null:hint);
     }
     private void headerTool(LinearLayout header,int glyph,String title,boolean full,Runnable run){
         if(!full){add(header,iconButton(glyph,title,run,false),48,48,0);return;}
@@ -173,7 +198,7 @@ final class Home extends Panel {
                 ()->new Enterprise(app).editor(null));
             row.setMinimumHeight(dp(64));return;
         }
-        profiles.sort(java.util.Comparator.comparingInt(p->is(VPN,str(p,"id"))?0:1));
+        EnterpriseOrder.keepActiveVisible(profiles,1);
         companyRow(panel,profiles.get(0),true);
     }
     private void shortcut(LinearLayout parent,int glyph,String name,int color,Runnable action){
@@ -204,26 +229,45 @@ final class Home extends Panel {
         int status=online()?s.good:busy()?s.warn:failure.isEmpty()?s.muted:s.bad;
         LinearLayout meta=add(text,row());
         add(meta,icon(corporate?R.drawable.ic_building_2:R.drawable.ic_route,s.icon,15),15,15,0);
-        gap(meta,5);add(meta,one(txt(corporate?"企业 VPN":"公网代理",caption,s.ink,true)));
-        int statusWidth=11+phase.length()*caption;
-        boolean stack=app.getResources().getConfiguration().fontScale*(78+statusWidth)>textWidth-inset;
+        gap(meta,5);
+        TextView type=add(meta,one(txt(corporate?"企业 VPN":"公网代理",caption,s.ink,true)));
+        TextView state=one(txt(phase,caption,status,true));
+        // Reserve the intermediate state too. A 3 → 4 → 3 character change
+        // must not move the endpoint or the selected node by a whole row.
+        float words=type.getPaint().measureText(type.getText().toString())+
+            Math.max(state.getPaint().measureText("正在连接"),state.getPaint().measureText(phase));
+        boolean stack=words+dp(15+5+9+16+4+2)>dp(textWidth-inset);
         if(stack){gap(text,4);meta=add(text,row());}
         else gap(meta,9);
-        add(meta,new View(app),6,6,0).setBackground(tile(status,3));gap(meta,4);
-        flex(meta,one(txt(phase,caption,status,true)));
+        link=add(meta,new ConnectionLink(app,status,online()?1:busy()?.5f:0),16,16,0);gap(meta,4);
+        flex(meta,state);
 
         LinearLayout selector=add(text,row(),M,large?64:48,0);
         String label=busy()?title:empty?"添加节点":str(selected,"name");
-        TextView name=add(selector,one(txt(label,large?30:pane<350?21:23,s.ink,true)));
+        boolean showSubtitle=selected!=null&&(!stack||h>=132);
+        // A host is often too wide at title size. Keep the address on its
+        // own line and leave user-supplied names in the primary position.
+        boolean useAddress=corporate&&showSubtitle&&label.equals(Enterprise.endpoint(selected));
+        String heading=useAddress?Enterprise.label(selected):label;
+        TextView name=add(selector,one(txt(heading,large?30:pane<350?21:23,s.ink,true)));
         name.setMaxWidth(dp(textWidth-inset-21));
         name.setLetterSpacing(-.018f);
+        if(useAddress){
+            float width=name.getPaint().measureText(heading);
+            if(width>name.getMaxWidth()){
+                float size=name.getTextSize()*name.getMaxWidth()/width;
+                name.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,Math.max(size,name.getTextSize()*.75f));
+            }
+        }
         gap(selector,4);
         add(selector,icon(empty?R.drawable.ic_plus:corporate?R.drawable.ic_chevron_right:R.drawable.ic_chevron_down,s.ink,16),16,16,0);
         selector.setContentDescription((empty?"导入":corporate?"查看企业 VPN":"切换节点")+" "+label);
         action(selector,s.control,choose);
-        if(selected!=null&&(!stack||h>=132)){
-            String sub=corporate?Enterprise.label(selected):Nodes.description(selected);
-            add(text,one(txt(sub,large?14:11.5f,s.muted,false)));gap(text,large?12:7);
+        if(showSubtitle){
+            String sub=useAddress?label:corporate?Enterprise.label(selected):Nodes.description(selected);
+            TextView subtitle=add(text,one(txt(sub,large?14:11.5f,s.muted,false)));
+            if(useAddress)subtitle.setEllipsize(TextUtils.TruncateAt.MIDDLE);
+            gap(text,large?12:7);
         }
         LinearLayout line=add(text,row());
         add(line,icon(R.drawable.ic_clock_3,s.muted,14),14,14,0);gap(line,5);
@@ -290,7 +334,7 @@ final class Home extends Panel {
         if(profiles.isEmpty()){
             item(panel,R.drawable.ic_plus,s.aux,"添加企业 VPN","EasyConnect · aTrust · SoftEther",()->new Enterprise(app).editor(null));return;
         }
-        profiles.sort(java.util.Comparator.comparingInt(p->is(VPN,str(p,"id"))?0:1));
+        EnterpriseOrder.keepActiveVisible(profiles,count);
         for(int i=0;i<count;i++){
             if(i>0)rule(panel);
             companyRow(panel,profiles.get(i),false);
@@ -306,6 +350,7 @@ final class Home extends Panel {
         String protocol=Enterprise.label(p);
         String detailText=compact?"企业 VPN · "+(active?status:protocol):protocol+" · "+status;
         LinearLayout info=flex(entry,lines(name,detailText));
+        if(name.equals(Enterprise.endpoint(p)))((TextView)info.getChildAt(0)).setEllipsize(TextUtils.TruncateAt.MIDDLE);
         TextView secondary=(TextView)info.getChildAt(1);
         secondary.addOnLayoutChangeListener((v,l,t,r,b,oldL,oldT,oldR,oldB)->{
             String shown=secondary.getPaint().measureText(detailText)<=r-l?detailText:compact?"企业 VPN":active?status:protocol;
@@ -332,21 +377,23 @@ final class Home extends Panel {
         Sheet sheet=new Sheet("选择节点");
         String current=busy()&&NODES.equals(kind)?target:str(selected(NODES),"id");
         entries.sort(java.util.Comparator.comparingInt(n->current.equals(str(n,"id"))?0:n.optBoolean("starred")?1:2));
-        EditText search=entries.size()>6?search(sheet.form,"","名称或服务器地址"):null;
+        EditText search=entries.size()>6?search(sheet.form,"",NodeSearch.HINT):null;
+        if(search!=null)search.setContentDescription("搜索出口节点");
+        NodeSearch index=new NodeSearch(app,entries);
         LinearLayout choices=add(sheet.form,col());
         Runnable filter=()->{
             choices.removeAllViews();
-            String q=search==null?"":value(search).toLowerCase(Locale.ROOT);
+            var matches=index.matching(search==null?"":value(search));
             int shown=0;
             for(JSONObject n:entries){
                 String id=str(n,"id"),label=str(n,"name");
-                if(!q.isEmpty()&&!(label+" "+str(n,"host")+" "+str(n,"server")).toLowerCase(Locale.ROOT).contains(q))continue;
+                if(!matches.test(n))continue;
                 if(++shown>24){add(choices,note("还有更多节点，可继续搜索或进入节点管理。"));break;}
                 boolean chosen=current.equals(id);
                 LinearLayout row=add(choices,row());pad(row,11,10,11,10);
                 if(chosen)row.setBackground(tile(s.tint,s.control));
                 add(row,badge(n.optBoolean("starred")?R.drawable.ic_star:R.drawable.ic_server,s.icon),38,38,0);gap(row,10);
-                flex(row,lines(label,Nodes.description(n)));
+                flex(row,nodeLines(label,index.subtitle(n,Nodes.description(n))));
                 Long latency=app.timings.get(id);
                 if(latency!=null)add(row,pill(Nodes.latency(latency),latency<0?s.warn:s.good));
                 if(chosen){gap(row,6);add(row,icon(R.drawable.ic_check,s.accent,17),17,17,0);}
@@ -377,6 +424,7 @@ final class Home extends Panel {
     @Override void tick(){
         Traffic.Frame frame=traffic;
         if(elapsed==null)return;
+        subscriptionStatus(System.currentTimeMillis());
         String timer=online()?Traffic.duration(SystemClock.elapsedRealtime()-started):pending!=null?
             "剩余 "+Math.max(0,(pending.deadline-SystemClock.elapsedRealtime()+999)/1000)+" 秒":"00:00:00";
         if(!timer.contentEquals(elapsed.getText()))elapsed.setText(timer);

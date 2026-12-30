@@ -19,6 +19,7 @@ final class LineQuality extends Panel {
         "每条线路下载两次，每次 1 MiB，比较较慢的一次。仅代表短时下载。",
         "每条线路上传两次，每次 512 KiB，比较较慢的一次。只发送生成的测试数据。"};
     private final List<JSONObject> options=list(NODES);
+    private final NodeSearch index=new NodeSearch(app,options);
     private final Set<String> chosen=new LinkedHashSet<>();
     private final String currentId=str(selected(NODES),"id");
     private Sheet sheet;
@@ -59,7 +60,8 @@ final class LineQuality extends Panel {
         TextView header=add(choices,heading(""));
         LinearLayout rows=col();
         if(options.size()>5){
-            gap(choices,8);EditText input=search(choices,filter,"搜索节点名称");
+            gap(choices,8);EditText input=search(choices,filter,NodeSearch.HINT);
+            input.setContentDescription("搜索候选节点");
             watcher(input,t->{filter=t;showOptions(header,rows);});
         }
         showOptions(header,add(choices,rows));
@@ -68,16 +70,17 @@ final class LineQuality extends Panel {
         header.setText(app.getString(R.string.quality_candidates,chosen.size()));
         rows.removeAllViews();
         int count=0;
+        var matches=index.matching(filter);
         for(JSONObject node:options){
             String id=str(node,"id"),name=str(node,"name");
-            if(!name.toLowerCase(Locale.ROOT).contains(filter.trim().toLowerCase(Locale.ROOT)))continue;
-            if(++count>24){add(rows,note("搜索名称可查看其他节点"));break;}
+            if(!matches.test(node))continue;
+            if(++count>24){add(rows,note("可继续搜索以缩小范围"));break;}
             boolean active=chosen.contains(id);
             LinearLayout line=add(rows,row());
             line.setMinimumHeight(dp(48));
             if(!app.windowLayout().shortLandscape)pad(line,0,6,0,6);
-            flex(line,lines((node.optBoolean("starred")?"★ ":"")+name,
-                (id.equals(currentId)?"当前 · ":"")+Nodes.description(node)));
+            flex(line,nodeLines((node.optBoolean("starred")?"★ ":"")+name,
+                (id.equals(currentId)?"当前 · ":"")+index.subtitle(node,Nodes.description(node))));
             Runnable toggle=()->{
                 if(active)chosen.remove(id);
                 else if(chosen.size()<3)chosen.add(id);

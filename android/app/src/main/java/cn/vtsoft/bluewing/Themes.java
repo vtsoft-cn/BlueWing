@@ -20,6 +20,7 @@ final class Themes extends Panel {
     private ScrollView scroll;
     private boolean pinned;
     private LinearLayout showcase;
+    private Motion.Strip sectionTabs;
     private SceneView previewScene;
     private LinkStage currentPreview;
     private boolean previewOn=true;
@@ -42,7 +43,7 @@ final class Themes extends Panel {
         pinned=height()>=560;
         if(pinned){preview(tabs);gap(tabs,12);}
         Motion.Slot sections=add(root,new Motion.Slot(this),M,0,1);
-        add(tabs,segment(new String[]{"主题库","连接按钮","自定义"},app.themeTab,k->{
+        sectionTabs=add(tabs,new Motion.Strip(this,new String[]{"主题库","连接按钮","自定义"},app.themeTab,k->{
             int previous=app.themeTab;
             app.themeOffsets[previous]=scroll.getScrollY();app.themeTab=k;
             page=page();scroll=scroll(page);renderSection();
@@ -99,7 +100,7 @@ final class Themes extends Panel {
         LinearLayout row=null;
         for(int i=0;i<ids.size();i++){
             if(i%columns==0){
-                if(i!=0)gap(page,12);row=add(page,row());
+                if(i!=0)gap(page,12);row=add(page,row());row.setClipChildren(false);
             }else gap(row,11);
             String id=ids.get(i);
             JSONObject proto=preset(id);
@@ -109,11 +110,11 @@ final class Themes extends Panel {
             final JSONObject next=s.onWallpaper(proto);
             boolean selected=s.id.equals(id);
             Skin preview=selected?s:new Skin(app,proto);
-            LinearLayout tile=flex(row,col());
-            tile.setBackground(shape(s.card,14,selected?s.accent:s.edge,selected?1.7f:.75f));
+            LinearLayout tile=flex(row,card());
+            if(selected)tile.setBackground(shape(s.cardFill,s.radius,s.accent,Math.max(1.7f,s.weight*.65f)));
             pad(tile,4,4,4,7);
             FrameLayout image=add(tile,box(),M,width()<370?85:99,0);
-            image.setBackground(tile(preview.paper,10));image.setClipToOutline(true);
+            image.setBackground(tile(preview.paper,Math.max(0,s.radius-4)));image.setClipToOutline(true);
             layer(image,LinkStage.thumbnail(app,preview),M,M,CENTER,0,0);
             if(selected){
                 ImageView check=icon(R.drawable.ic_check,s.on,24);check.setBackground(tile(s.accent,15));pad(check,4,4,4,4);
@@ -124,7 +125,7 @@ final class Themes extends Panel {
             dot(name,preview.accent,10);gap(name,4);dot(name,preview.second,10);
 
             tile.setContentDescription(str(preview.scene,"name"));tile.setSelected(selected);
-            action(tile,14,()->app.look(next));
+            action(tile,s.radius,()->app.look(next));
         }
         for(int i=ids.size();i%columns!=0;i++){gap(row,11);flex(row,new Space(app));}
         JSONObject saved=Skin.read(app,"named");
@@ -215,7 +216,7 @@ final class Themes extends Panel {
             boolean match=id.equals(s.icons);
             LinearLayout sample=flex(strip,col());sample.setGravity(CENTER);
             pad(sample,0,11,0,9);
-            sample.setBackground(shape(match?s.tint:s.card,s.control,match?s.accent:s.edge,match?1.25f:.75f));
+            sample.setBackground(shape(match?s.tint:s.cardFill,s.control,match?s.accent:s.edge,match?1.25f:.75f));
             LinearLayout icons=add(sample,row(),W,W,0);
             add(icons,new IconMotion(app,R.drawable.ic_house,s.icon,id),19,19,0);
             gap(icons,5);add(icons,new IconMotion(app,R.drawable.ic_server,s.icon,id),19,19,0);
@@ -242,10 +243,8 @@ final class Themes extends Panel {
         choice(glass,"无色玻璃","仅保留明暗对比",clear,b->app.look(s.with("clearGlass",b)));
         if(!clear)colorRow(glass,"glassTint","玻璃颜色",s.glassTint);
         range(glass,"着色强度","glassStrength",s.glassStrength,0,42,"%");
-        if(s.photo!=null){
-            range(glass,"底栏透明度","glassTransparency",s.glassOpacity,0,60,"%");
-            range(glass,"底栏雾化","fog",s.fog,0,100,"%");
-        }
+        if(s.photo!=null)range(glass,"底栏透明度","glassTransparency",s.glassOpacity,0,60,"%");
+        if(s.photo!=null||app.dockInset()>0)range(glass,"底栏雾化","fog",s.fog,0,100,"%");
     }
     private void custom(){
         gap(page,8);
@@ -296,36 +295,83 @@ final class Themes extends Panel {
         colorRow(colors,variant+"Border",prefix+"边框",s.edge);
         gap(page,9);add(page,note("为保持文字清晰，实际显示颜色会根据背景亮度微调。"));
     }
-    // Only the sample changes during a drag. Rebuilding this page in the
-    // middle of a gesture would detach the SeekBar and lose the pointer.
+    // Update the visible cards in place. Detaching the SeekBar here would
+    // cancel its pointer, interrupt scrolling and lose the original value.
     private void previewRange(String key,int n){
         if("photoStrength".equals(key)||"fog".equals(key)||"glassTransparency".equals(key)||"glassStrength".equals(key)){
-            app.previewMaterial(key,n);return;
-        }
-        if("cardTransparency".equals(key)){
-            for(int i=0;i<page.getChildCount();i++){
-                View child=page.getChildAt(i);
-                if(child instanceof LinearLayout box&&box.getBackground() instanceof GradientDrawable bg)
-                    bg.setColor(alpha(s.card,255-Math.round(n*2.55f)));
-            }
+            app.previewMaterial(key,n);
+            if("glassStrength".equals(key))sectionTabs.previewStrength(n);
             return;
         }
         if("speed".equals(key)){app.playhead.speed(n/100f);return;}
         if("intensity".equals(key)){if(previewScene!=null)previewScene.intensity(n);return;}
-        int radius="radius".equals(key)?n:s.radius;
-        int weight="weight".equals(key)?n:s.weight;
-        int shadow="shadow".equals(key)?n:s.shadow;
-        styleCard(showcase,radius,weight,shadow);
-        showcase.setForeground(shape(Color.TRANSPARENT,radius,s.edge,weight*.65f));
+        for(int i=pinned?-1:0;i<page.getChildCount();i++){
+            View child=i<0?showcase:page.getChildAt(i);
+            if(!(child instanceof LinearLayout box)||!(box.getBackground() instanceof GradientDrawable bg))continue;
+            switch(key){
+                case "cardTransparency"->{
+                    if(box!=showcase||!s.cover)bg.setColor(alpha(s.card,255-Math.round(n*2.55f)));
+                }
+                case "shadow"->cardDepth(box,n);
+                case "weight","radius"->{
+                    int radius="radius".equals(key)?n:s.radius;
+                    int weight="weight".equals(key)?n:s.weight;
+                    bg.setCornerRadius(dp(radius));
+                    bg.setStroke(weight==0?0:max1(dp(weight*.65f)),s.edge);
+                    if(box==showcase)box.setForeground(shape(Color.TRANSPARENT,radius,s.edge,weight*.65f));
+                    box.invalidateOutline();
+                }
+            }
+        }
     }
     private void range(LinearLayout root,String title,String key,int number,int min,int max,String unit){
         LinearLayout group=add(root,col());pad(group,14,12,14,4);
         LinearLayout line=add(group,row());
         flex(line,txt(title,14,s.ink,true));
         TextView value=add(line,txt(app.getString(R.string.slider_value,number,unit),13,s.accent,true));
-        SeekBar seek=add(group,new SeekBar(app),M,40,0);
+        // SeekBar also calls onStopTrackingTouch when the parent scrolls
+        // or Android cancels the touch. Only ACTION_UP confirms a preview.
+        class PreviewBar extends SeekBar {
+            int pointer=MotionEvent.INVALID_POINTER_ID;
+            boolean released;
+            PreviewBar(android.content.Context context){super(context);}
+            private void interrupt(){
+                if(pointer==MotionEvent.INVALID_POINTER_ID)return;
+                pointer=MotionEvent.INVALID_POINTER_ID;
+                long t=android.os.SystemClock.uptimeMillis();
+                MotionEvent cancel=MotionEvent.obtain(t,t,MotionEvent.ACTION_CANCEL,0,0,0);
+                try{super.dispatchTouchEvent(cancel);}finally{cancel.recycle();}
+            }
+            @Override public void onWindowFocusChanged(boolean focused){
+                super.onWindowFocusChanged(focused);
+                if(!focused)interrupt();
+            }
+            @Override public boolean dispatchTouchEvent(MotionEvent e){
+                int action=e.getActionMasked();
+                if(action==MotionEvent.ACTION_DOWN)pointer=e.getPointerId(0);
+                if(pointer==MotionEvent.INVALID_POINTER_ID)return true;
+                if(action==MotionEvent.ACTION_CANCEL||e.getPointerCount()!=1||e.getPointerId(0)!=pointer){
+                    interrupt();return true;
+                }
+                released=action==MotionEvent.ACTION_UP;
+                if(released)pointer=MotionEvent.INVALID_POINTER_ID;
+                try{return super.dispatchTouchEvent(e);}finally{released=false;}
+            }
+        }
+        PreviewBar seek=add(group,new PreviewBar(app),M,40,0);
         seek.setContentDescription(title);seek.setMin(min);seek.setMax(max);seek.setProgress(number);
-        seek.setProgressTintList(ColorStateList.valueOf(s.accent));seek.setThumbTintList(ColorStateList.valueOf(s.accent));
+        seek.setProgressTintList(ColorStateList.valueOf(s.accent));
+        seek.setThumbTintList(null);
+        seek.setThumb(new GradientDrawable(){
+            private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
+            private final float density=app.getResources().getDisplayMetrics().density;
+            {setSize(dp(24),dp(24));}
+            @Override public void draw(Canvas c){
+                Rect box=getBounds();
+                Glass.knob(c,paint,s,density,box.exactCenterX(),box.exactCenterY(),
+                    seek.isPressed()&&!s.still?10f:8f,0,s.accent);
+            }
+        });
         seek.setProgressBackgroundTintList(ColorStateList.valueOf(s.edge));
         seek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
             boolean dragging=false;
@@ -335,7 +381,14 @@ final class Themes extends Panel {
                 if(user&&dragging)previewRange(key,progress);
                 else if(user)apply(progress);
             }
-            @Override public void onStopTrackingTouch(SeekBar b){dragging=false;apply(b.getProgress());}
+            @Override public void onStopTrackingTouch(SeekBar b){
+                dragging=false;
+                if(seek.released)apply(b.getProgress());
+                else if(b.getProgress()!=number){
+                    b.setProgress(number);
+                    if(app.active(Themes.this))previewRange(key,number);
+                }
+            }
             private void apply(int n){if(n!=number&&app.active(Themes.this))app.look(s.with(key,n));}
         });
     }

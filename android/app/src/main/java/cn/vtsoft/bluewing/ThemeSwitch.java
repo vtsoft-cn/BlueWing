@@ -102,8 +102,9 @@ final class ThemeSwitch extends CompoundButton {
         float rx=22*density,ry=12*density;
         canvas.drawRoundRect(x-rx,y-ry,x+rx,y+ry,ry,ry,paint);
         float cx=x+(rtl()?1-2*position:2*position-1)*10*density;
-        paint.setColor(mix(skin.card,skin.on,position));
-        canvas.drawCircle(cx,y,(isPressed()?10:9)*density,paint);
+        boolean lifted=isPressed()&&!skin.still;
+        float travel=skin.still?0:4*position*(1-position);
+        Glass.knob(canvas,paint,skin,density,cx,y,lifted?9.5f:9f,(lifted?.85f:0)+travel*1.1f,mix(skin.card,skin.on,position));
         if(isFocused()&&!isInTouchMode()){
             paint.setStyle(Paint.Style.STROKE);paint.setStrokeWidth(density);paint.setColor(skin.accent);
             canvas.drawRoundRect(x-rx-density,y-ry-density,x+rx+density,y+ry+density,ry,ry,paint);

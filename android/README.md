@@ -22,10 +22,12 @@
 | --- | --- |
 | 首页 | 点插画中的按钮连接或断开，点节点名切换线路。拖动流量曲线回看最近一分钟，点下载、上传或累计值打开应用排行 |
 | 节点 | 粘贴 VLESS 链接、批量导入、收藏、搜索、按来源筛选和测试 TCP 延迟 |
-| 节点 → 订阅管理 | 添加 HTTPS 订阅，手动更新或启用约每 12 小时更新。服务商移除已选或正在用的节点时，本机会暂时保留，换线后下次更新清理 |
-| 企业 VPN | 添加 EasyConnect、aTrust 或 SoftEther，连接后查看生效网段和域名 |
+| 节点 → 订阅管理 | 添加 HTTPS 订阅，查看服务商返回的流量和到期时间，手动更新或启用约每 12 小时更新。服务商移除已选或正在用的节点时，本机会暂时保留，换线后下次更新清理 |
+| 企业 VPN | 添加 EasyConnect、aTrust 或 SoftEther，连接后查看生效网段和域名。失败后点「本次日志」核对原文与对应报文 |
 | 设置 → 应用分流 | 开关国内网站直连，选择哪些应用参与分流或始终直连，预览后重连生效 |
-| 设置 → 连接日志 | 查看原始错误、时间、阶段和网关 HTTP 请求与响应，支持清空 |
+| 设置 → 连接日志 | 查看所有连接的原始错误、时间、阶段和网关 HTTP 请求与响应，支持清空 |
+
+首页显示「连接失败」时可直接点进去。点一条失败记录，再点「复制原文」，可以保留换行和缩进。同一接入、协议、网关和端口有较早的成功记录时，可点「对比上次成功」。点任一列中带箭头的结果查看那一次的请求或响应。报文已清理时只保留摘要。切到「HTTP 报文」仍只显示这一次连接。点「全部记录」返回完整列表，清空操作也只在完整列表提供。
 
 轻点底栏可切页。按住左右滑动时，高亮跟随手指，松开后才进入对应页面。手指上移到页面后，高亮仍沿底栏跟随手指的横向位置，松手即确认。拖回原位再松手会保留当前页的位置。节点与订阅、主题、明暗选项和流量排行等分段按钮也可以按住滑选。开关可左右拖动，松手后生效。
 
@@ -45,8 +47,12 @@
 Android 同一时间只允许一条系统 VPN 隧道。切换公网代理和企业 VPN 时，应用会提示断开当前连接。首次连接需同意 Android 的 VPN 授权。
 
 - **公网代理**支持 VLESS TCP、TLS WebSocket 和 TCP Reality。IPv4、IPv6 由 sing-box 按下方规则转发。
-- **企业网络**可粘贴 HTTPS 地址或填写 `主机:端口`。aTrust 可填登录域，SoftEther 需填虚拟 HUB。根据网关提供的方式进行验证，只有提供短信选项时才可切换。企业私有 CA 可在接入编辑页填入 PEM。
+- **企业网络**选好公司使用的客户端后，填写服务器地址和账号。只填域名或 IP 时默认使用 443。其他端口可写成 `vpn.example.com:10443`。粘贴 HTTPS 登录链接时只保存主机和端口。名称留空会使用服务器地址。
+  - 点 **添加并连接** 继续登录，或点 **仅保存配置** 留待以后使用。默认每次连接时输入密码。开启 **加密记住密码** 后可在本机保存，关闭并保存修改会清除记住的密码。
+  - aTrust 有多个匹配的登录入口时，选择公司指定的入口即可继续。只有网关提供短信选项时才可切换。公司指定了登录域、SoftEther 虚拟 HUB（默认 `VPN`）或私有 CA 证书（PEM）时，展开 **更多设置** 填写。
 - **公司资源**默认接收网关提供的私网 IPv4 网段和域名。可补充 `192.168.*`、`10.8.0.0/16`、`*.example.com` 等，换行或逗号分隔。网关没有下发网段时请补充实际网段。
+  - 在 **企业 → 查看资源** 粘贴公司网址或输入 IP，平板横屏直接在右栏查。未连接时查看手动规则，已连接时查看本次隧道实际使用的网段和域名。检查不访问网站。
+  - **补充此 IP** 只加入这一个私网 IPv4 地址，覆盖全部端口。**补充此域名** 将该域名和子域交给企业 DNS，去掉 URL 里的路径和参数。点 **保存修改** 才写入配置，下次连接生效。
 - **DNS**命中公司域名后缀时使用企业 DNS，其他域名使用连接时取得的底层网络 DNS。公司查询失败时不向公网回退。公司地址需要落在已配置的网段内。Android 私人 DNS、应用内置的 DoH 和网络切换需在实际环境中单独确认。
 
 ### 国内网站和应用直连
@@ -105,7 +111,7 @@ gradle -p android :app:assembleDebugAndroidTest :app:lintDebug
 $serial = 'emulator-5554'
 adb -s $serial install -r android/app/build/outputs/apk/debug/app-debug.apk
 adb -s $serial install -r android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
-foreach ($mode in 'full','restore','interactions','updates','routing','publicTools','qrSync') {
+foreach ($mode in 'full','restore','interactions','updates','routing','publicTools','qrSync','nodeSearch','nodeSources','gateway','enterpriseLogs','usage') {
     adb -s $serial shell am instrument -w -e isolated yes -e mode $mode cn.vtsoft.bluewing.test/cn.vtsoft.bluewing.OfflineChecks
 }
 ```
@@ -113,7 +119,11 @@ foreach ($mode in 'full','restore','interactions','updates','routing','publicToo
 | 验收模式 | 检查内容 |
 | --- | --- |
 | `full` | 订阅刷新、备份、流量排行、日志、主题和文字对比度 |
-| `restore` | 在 `full` 之后重新启动进程，核对主题和配置 |
+| `restore` | 紧接着 `full` 运行，重启进程核对上一轮留下的主题和配置。其他模式会改写这些测试数据 |
+| `gateway` | 三种接入的地址和默认端口、首页域名与自定义名称、长地址的端口显示、账号校验、密码记忆开关、临时密码与取消、aTrust 登录入口 |
+| `enterpriseLogs` | 从首页和企业页打开本次日志，核对错误原文、上次成功、两次响应隔离、归档清理和返回完整列表 |
+| `enterpriseResources` | 核对域名和网段匹配、网关快照、资源翻页、待生效规则、添加单个地址和放弃修改 |
+| `usage` | 检查到期与额度阈值、缺少用量字段的处理、当前节点所属套餐及首页提醒 |
 | `routing` | 国内网站直连、应用搜索与排除、保存设置、重连确认、旧会话和企业 VPN 保护 |
 | `publicTools` | 换机检查、分流预览与撤销、按用途选线、过期推荐、应用出口、规则匹配、企业接入隔离 |
 | `qrSync` | 使用合成图片验证多码乱序、过期、重复、合并与覆盖、主备配对往返和本机分流隔离。会在专用模拟器相册创建并清理测试图片 |
@@ -121,6 +131,8 @@ foreach ($mode in 'full','restore','interactions','updates','routing','publicToo
 | `adaptive` | 验证标题栏、底部导航、选择与布局。在手机和平板上分别横竖屏执行，使用 `-e rotate yes` 可验证表单旋转 |
 | `panes` | 横屏平板，验证分栏边界、选中动效、快速折返、长名称、筛选、空列表及模拟会话保持 |
 | `interactions` | 导航、开关、接入编辑、aTrust 线路状态与复测按钮、模拟验证码和自定义主题 |
+| `nodeSources` | 验证企业接入手动排序、拖动取消与松手落位、订阅来源和节点互跳、重复链接、仅保存及本次更新日志。可用 `-e still yes` 验证关闭动效后直接落位 |
+| `nodeSearch` | 验证首页、节点列表和按用途选线的多关键词搜索、重名节点来源与端口、清空筛选、收藏重排和双栏详情保持。用 `-e overflow yes` 检查长分组滚动与手动接管，用 `-e still yes` 检查关闭动效后直接落位 |
 | `preview` | 拖动外观滑杆，检查顶部预览、保存和返回首页后的效果 |
 | `experience` | 在 `full` 后验证首页操作、企业详情、拖动图表、预览按钮与自定义玻璃 |
 | `wallpaper` | 在 `full` 后用内置图测试背景替换、错误恢复、分区透明度和移除 |
