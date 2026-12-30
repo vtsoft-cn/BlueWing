@@ -23,6 +23,8 @@
 
 ## 实现细节
 
+[客户端体验与同类项目对照](review/client-experience-2026-12-29.md)记录了桌面端的切线、企业接入排查、订阅提示及后续建议。
+
 企业网络的实现从[多 VPN 接入](design/multi-vpn-access.md)、[私网路径选择](design/automatic-private-routing.md)和[网络恢复与 DNS](design/network-recovery-and-dns-consistency.md)读起。单个协议可查阅 [SoftEther](design/softether-access-implementation.md) 和 [aTrust](design/atrust-diagnostics-and-upstream-review.md) 的设计记录。
 
 [设计资料](design/)含早期方案和测试计划，[历史记录](review/)保留各阶段的排查结果。当前功能以对应版本的[更新日志](../CHANGELOG.md)和使用指南为准。

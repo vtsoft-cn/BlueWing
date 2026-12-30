@@ -6,7 +6,7 @@
 
 ## 接入方式
 
-- 在「VPN 接入 → 新增接入」选择 SoftEther，配置网关、端口、Virtual HUB、账号和密码。
+- 在「VPN 接入 → 新增接入」选择 SoftEther，填写服务器地址、Virtual HUB、账号和密码。只填域名默认使用 443，其他端口直接写在地址中，例如 `vpn.example.com:5555`。
 - 支持标准密码挑战认证，以及显式选择的 RADIUS / 域账号密码认证。密码仅经继承管道传给核心，可用 Windows 系统加密保存。
 - 使用原生 SoftEther TCP/TLS 协议，不依赖官方 VPN Client 服务、TAP 网卡、虚拟机或 Docker。
 - 复用当前 VPN 核心的私有 gVisor 网络栈和 SOCKS/DNS 接入层。不修改 Windows 默认路由、网卡优先级或系统 DNS。
