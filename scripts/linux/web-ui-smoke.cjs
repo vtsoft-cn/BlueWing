@@ -113,14 +113,15 @@ async function run() {
   assert.equal(await evaluate("document.querySelectorAll('.vpn-providers button').length"),3);
   await click('.vpn-providers button:has([data-protocol=softether])');
   await until('dialog[open] .vpn-fields');
-  assert.equal(await evaluate("document.querySelector('.vpn-fields [type=number]').value"),'5555');
+  assert.equal(await evaluate("document.querySelectorAll('.vpn-fields [type=number]').length"),0);
+  assert.match(await evaluate("document.querySelector('#vpn-server-hint').textContent"),/默认端口 443/);
   const fill = async (selector, value) => {
     await evaluate(query(selector) + '.focus()');
     await web.insertText(value);
   };
-  await fill('.vpn-fields label:first-child input','总部办公');
-  await fill('.vpn-fields .address-row input','vpn.example.invalid:443');
-  await fill('.vpn-fields > label:not(.full-field) input','tester');
+  await fill('.vpn-fields [aria-label=服务器地址]','vpn.example.invalid');
+  await fill('.vpn-fields [aria-label=登录账号]','tester');
+  await fill('.vpn-fields [aria-label=接入名称]','总部办公');
   await click('.vpn-edit button[type=submit]');
   await until('.vpn-article .vpn-state');
   assert.match(await evaluate("document.querySelector('.vpn-main').innerText"),/vpn\.example\.invalid:443/);
@@ -158,6 +159,16 @@ async function run() {
   assert.equal(await evaluate("document.querySelectorAll('.bw-icon-samples button').length"), 4);
   await click('dialog [data-preset=matrix]');
   await until('html[data-scene=matrix]');
+  await click('dialog .web-surfaces summary');
+  await until('.web-surfaces[open] input[aria-label="卡片阴影"]');
+  await evaluate(`(()=>{
+    const slider=document.querySelector('.web-surfaces input[aria-label="卡片阴影"]');
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(slider,'0');
+    slider.dispatchEvent(new Event('input',{bubbles:true}));
+    slider.dispatchEvent(new KeyboardEvent('keyup',{key:'Home',bubbles:true}));
+  })()`);
+  await wait(150);
+  assert.equal(await evaluate("document.documentElement.style.getPropertyValue('--bw-shadow')"),'0');
   await click('dialog .row .bw-link');
   await until('html[data-scene=letter]');
   await click('dialog .row .icon');
@@ -170,6 +181,37 @@ async function run() {
   await capture('phone');
   const area = selector => evaluate(query(selector) + '.getBoundingClientRect().toJSON()');
   assert.ok((await area('.bw-gateway')).bottom <= (await area('.bw-traffic')).top);
+  // A finger can leave the physical rail while previewing. Retain the
+  // original page until release, and restore it for a cancelled gesture.
+  const start = await area('[data-nav=dashboard]'), target = await area('[data-nav=nodes]');
+  const touch = async (kind,x,y) => {
+    await web.debugger.sendCommand('Input.dispatchTouchEvent',{
+      type:'touch'+kind, touchPoints: x === undefined ? [] : [{x,y,id:1}]
+    });
+    await wait(65);
+  };
+  web.debugger.attach('1.3');
+  try {
+    const scale=()=>evaluate(`Number.parseFloat(getComputedStyle(document.querySelector(".dock-track"),"::before").scale.split(" ").at(-1))||1`);
+    const y=start.y+start.height/2;
+    for(const action of ['Cancel','End']) {
+      await touch('Start',start.x+start.width/2,y);
+      await until('.dock-track[data-scrub=press] [data-nav=dashboard][data-aim]');
+      await wait(270);
+      if (await evaluate(`matchMedia('(prefers-reduced-motion:no-preference) and (prefers-contrast:no-preference) and (forced-colors:none)').matches && !document.documentElement.matches('[data-reduce-motion],[data-clean]')`)) {
+        assert.ok(await scale()>1.1,'stationary press raises the lens before dragging');
+      }
+      await touch('Move',start.x+start.width/2,y-52);
+      await touch('Move',target.x+target.width/2,y-118);
+      await until('.dock-track [data-nav=nodes][data-aim]');
+      assert.ok(await evaluate('!!document.querySelector("main[data-page=dashboard]")'));
+      await touch(action);
+      await until(action==='End'?'main[data-page=nodes]':'main[data-page=dashboard]');
+      await wait(400);
+      assert.equal(await evaluate('document.querySelector(".dock-track").hasAttribute("data-scrub")'),false);
+      assert.equal(await scale(),1,'release and cancel restore the resting lens');
+    }
+  } finally {web.debugger.detach();}
   await click('[data-nav=routing]');
   await until('.wt-insight');
   await capture('website-phone');
@@ -184,11 +226,19 @@ async function run() {
     }
   }
   await bothIdle();
+  await click('[data-nav=nodes]');
+  await until('.bw-single-task .bw-activity-toggle');
+  assert.ok((await area('.bw-activity-toggle')).bottom <= (await area('main')).top + 1);
+  await click('.bw-single-task .bw-activity-toggle');
+  await until('main[data-page=routing] .wt-input [type=submit]');
+  await hasText('.wt-input [type=submit]','停止实测');
+  await bothIdle();
   await win.loadURL(origin);
   await until('[data-nav=routing]');
   await click('[data-nav=routing]');
   await bothIdle();
-  await click('.wt-stop');
+  await hasText('.wt-input [type=submit]','停止实测');
+  await click('.wt-input [type=submit]');
   await until('.wt-insight');
   assert.match(await evaluate('document.querySelector(".wt-insight").innerText'),/已停止实测/);
   await click('[data-nav=nodes]');

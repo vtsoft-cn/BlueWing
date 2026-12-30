@@ -103,7 +103,19 @@ code { font: 12px/1.7 'Cascadia Code', Consolas, monospace; overflow-wrap: anywh
 .grow { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .node-list { position: relative; }
 .node-list b, .node-list p { display: block; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
-.node-list .record:nth-child(even) .bw-tool-tile { color: var(--bw-highlight); }
+.node-list .record:not([data-chosen=true]) .bw-tool-tile {
+  color: var(--bw-muted); background: color-mix(in srgb,currentColor 8%,transparent);
+}
+.node-list .record[data-chosen=true] :is(.bw-tool-tile,b) { color: var(--bw-accent); }
+.node-list .choose {
+  border-radius: var(--bw-control); color: var(--bw-accent);
+  background: color-mix(in srgb,var(--bw-accent) 9%,transparent);
+  transition: background-color .16s;
+}
+.node-list .choose:is(:hover,:focus-visible) { background: color-mix(in srgb,var(--bw-accent) 16%,transparent); }
+.node-list .record + .record { border-color: color-mix(in srgb,var(--bw-line) 56%,transparent); }
+.web-console .node-panel .tools .icon:not(:hover,:focus-visible) { color: var(--bw-muted); }
+.web-console .node-panel .tools .icon svg { width: 16px; height: 16px; }
 .node-panel .field { margin: 14px 0 4px; }
 .node-panel + .bw-quality { margin-top: 16px; }
 .chosen, .choose { min-width: 58px; padding: 7px 10px; justify-content: center; font-size: 12px; font-weight: 600; }
@@ -188,10 +200,11 @@ time { color: var(--bw-muted); font-variant-numeric: tabular-nums; }
 .login .secret input { font-size: 16px; }
 .login .secret input::-ms-reveal { display: none; }
 .wide { margin-top: 20px; width: 100%; font-size: 15px; min-height: 46px; }
-details { margin-top: 21px; padding-top: 16px; border-top: 1px solid var(--bw-line); }
+details:not(.web-surfaces) { margin-top: 21px; padding-top: 16px; border-top: 1px solid var(--bw-line); }
 summary { color: var(--bw-muted); display: flex; align-items: center; gap: 6px; font-size: 13px; }
 details p { margin-top: 9px; }
 .toast { animation: sheet-in var(--bw-enter); }
+.sheet { scrollbar-width: thin; scrollbar-color: var(--bw-line) transparent; }
 .sheet .row { margin-bottom: 14px; }
 .sheet h2 { margin-right: auto; font-size: 18px; font-weight: 660; }
 .sheet .field, .sheet .options { margin-bottom: 12px; }
@@ -204,6 +217,19 @@ details p { margin-top: 9px; }
   padding: 10px var(--bw-padding); margin: -14px calc(-1 * var(--bw-padding)) 4px;
 }
 .web-theme .bw-collection { padding: 0; }
+.web-surfaces { border-bottom: 1px solid var(--bw-line); }
+.web-surfaces summary { min-height: 46px; padding: 10px 0; justify-content: space-between; color: var(--bw-ink); font-weight: 600; }
+.web-surfaces summary svg { color: var(--bw-muted); }
+.web-surfaces .bw-theme-details { padding-bottom: 4px; }
+.web-surfaces .bw-glass-options { margin-top: 0; }
+.web-surfaces label > input:is([type=range],[type=color]) { margin-top: 0; border: 0; padding: 0; }
+.web-surfaces .bw-intensity input { min-height: 36px; }
+.web-surfaces .bw-glass-options .bw-link { min-height: 34px; font-size: 12px; }
+@media(max-width:465px) {
+  .web-surfaces .bw-glass-options .bw-option:first-child { flex-wrap: wrap; gap: 8px; }
+  .web-surfaces .bw-glass-options .bw-segment { display: flex; width: 100%; }
+  .web-surfaces .bw-segment button { flex: 1; padding-inline: 2px; min-height: 34px; }
+}
 .web-theme .bw-presets { gap: 11px; }
 .web-theme .bw-preview-thumb { width: 100%; }
 .web-theme .bw-icon-choices { padding-top: 16px; }
@@ -215,6 +241,7 @@ details p { margin-top: 9px; }
   font-size: 13px; overflow-wrap: anywhere;
 }
 .toast:not(.bad) > svg { color: var(--bw-positive); }
+.toast.bad { white-space:pre-wrap; max-height:42vh; overflow:auto; user-select:text; }
 
 /* Phones and tablets keep the same sliding bottom bar in both orientations.
    Reserve its own row so the last action is always visible when scrolled. */
@@ -223,7 +250,12 @@ details p { margin-top: 9px; }
   --safe-left: max(var(--bw-inset), env(safe-area-inset-left));
   --safe-right: max(var(--bw-inset), env(safe-area-inset-right));
 }
-[data-layout=dock] .bw-layout { flex-direction: column; }
+[data-layout=dock] .bw-layout {
+  --dock-height: 48px;
+  --dock-inset: max(10px,env(safe-area-inset-bottom));
+  --dock-room: calc(var(--dock-height) + var(--dock-inset) + 22px);
+  flex-direction: column; position: relative;
+}
 [data-layout=dock] .bw-layout .service-status .bw-brand { background: transparent; }
 [data-layout=dock] .bw-desk { min-height: 0; }
 [data-layout=dock] .bw-rail-art { inset: auto 0 0 auto; height: 100%; }
@@ -235,29 +267,98 @@ details p { margin-top: 9px; }
 [data-layout=dock] .bw-content { max-width: 790px; }
 [data-layout=dock] .web-page { --from: 30px; }
 [data-layout=dock] .web-page[data-direction=back] { --from: -30px; }
-[data-layout=dock] main { padding-bottom: 14px; }
+/* Let content pass behind the pane. Both scroll-to-focus and the last row
+   must clear the entire bar, including the device's bottom inset. */
+.web-console[data-layout=dock] .bw-desk main {
+  padding-bottom: var(--dock-room); scroll-padding-bottom: var(--dock-room);
+}
 .dock {
-  flex: none; order: 1; padding: 5px max(10px,env(safe-area-inset-right)) max(10px,env(safe-area-inset-bottom)) max(10px,env(safe-area-inset-left));
+  position: absolute; inset: auto 0 0; z-index: 10; pointer-events: none;
+  background: linear-gradient(transparent 6%,color-mix(in srgb,var(--bw-base) 15%,transparent) 66%,var(--bw-base));
+  padding: 10px max(14px,env(safe-area-inset-right)) var(--dock-inset) max(14px,env(safe-area-inset-left));
 }
 .web-console .dock .dock-track {
   margin: 0 auto; display: grid; width: min(100%,840px); grid-template-columns: repeat(6,minmax(0,1fr));
-  border-radius: 99px; padding: 4px; backdrop-filter: blur(18px);
-  background: color-mix(in srgb, var(--bw-card) 85%, transparent);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--bw-line) 72%, transparent), 0 6px 18px #0716260a;
+  border-radius: 99px; padding: 5px 7px; pointer-events: auto; touch-action: pinch-zoom;
+  background: var(--bw-card); border: 0;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb,var(--bw-ink) 11%,transparent),
+    inset 0 1.5px 1px #ffffff24, 0 5px 20px #07162629;
 }
+@supports ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))) {
+  .web-console .dock .dock-track {
+    background: color-mix(in srgb,var(--bw-card) 54%,transparent);
+    --dock-blur: min(22px,calc(var(--bw-glass-blur,3px) * 3.5));
+    -webkit-backdrop-filter: blur(var(--dock-blur)) saturate(1.35);
+    backdrop-filter: blur(var(--dock-blur)) saturate(1.35);
+  }
+}
+.bw-dock-optics { position: absolute; width: 0; height: 0; pointer-events: none; }
 .web-console .dock .dock-track::before {
-  background: color-mix(in srgb,var(--bw-accent) 17%,var(--bw-card));
-  border-radius: 99px; box-shadow: inset 0 0 0 1px color-mix(in srgb,var(--bw-accent) 42%,transparent),0 2px 5px #07162613;
+  --rim: color-mix(in srgb,var(--bw-ink) 9%,transparent);
+  background: color-mix(in srgb,var(--bw-glass,var(--bw-accent)) var(--bw-glass-mix,18%),transparent);
+  border-radius: 99px;
+  box-shadow: inset 0 0 0 1px var(--rim), inset .5px 1px 1.5px #ffffff30, 0 2px 6px #07162612;
+  transition-property: left,right,top,background-color,box-shadow,scale;
+  transition-duration: var(--speed),var(--speed),.2s,.2s,.2s,.28s;
+  transition-delay: var(--lag-left),var(--lag-right),0s,0s,0s,0s;
+  transition-timing-function: var(--curve),var(--curve),ease,ease,ease,var(--lens-return);
+}
+@media (prefers-reduced-motion:no-preference) and (prefers-contrast:no-preference) and (forced-colors:none) {
+  /* Raise the lens through the icon layer only while held. The SVG bends
+     the pixels along its rim as it crosses each glyph. No cloned labels. */
+  html:not([data-reduce-motion],[data-clean]) .dock .dock-track:is([data-scrub=""],[data-scrub=press])::before {
+    z-index: 1;
+    scale: 1.09 1.26;
+    background: color-mix(in srgb,var(--bw-glass,var(--bw-accent)) min(8%,var(--bw-glass-mix,8%)),transparent);
+    box-shadow: inset 0 0 0 1px var(--rim), inset 1px 1.5px 1px #ffffff87,
+      inset -1px -1.5px 1px #ffffff46, inset 0 -3px 5px #04112621, 0 4px 10px #04142e3b;
+    /* Centre on a stationary press. Once moving, only the optical lift
+       eases while the position follows the finger directly. */
+    transition: left var(--press-slide,0s) var(--bw-glide), right var(--press-slide,0s) var(--bw-glide),
+      scale .21s var(--lens-pickup), box-shadow .18s, background-color .18s !important;
+  }
+  .web-console .dock-track[data-scrub=press]::before {
+    --press-slide: .18s;
+  }
+  html:not([data-reduce-motion],[data-clean]) .dock .dock-track[data-scrub=landing]::before {
+    transition: scale .28s var(--lens-return), box-shadow .18s, background-color .18s !important;
+  }
+  html:not([data-reduce-motion],[data-clean]) .dock .dock-track:is([data-scrub=""],[data-scrub=press]):has(.bw-dock-optics svg)::before {
+    backdrop-filter: saturate(1.3) url("#bw-dock-edge");
+  }
 }
 .web-console .dock-track button {
-  min-width: 0; min-height: 46px; padding: 0; font-size: 14px; border-radius: 99px;
+  min-width: 0; min-height: var(--dock-height); padding: 0; font-size: 14px; border-radius: 99px;
   gap: clamp(4px, 1vw, 9px); color: var(--bw-muted); font-weight: 570;
 }
+.web-console .dock-track button:focus:not(:focus-visible) { outline: none; }
 .web-console .dock-track button[aria-current] { background: transparent; color: var(--bw-accent); font-weight: 670; }
-.dock-track svg { color: color-mix(in srgb, var(--bw-icon) 46%, var(--bw-muted)); }
-.dock-track button:nth-child(3) svg { color: var(--bw-highlight); }
+.dock-track button:not([aria-current],[data-aim]) > svg { color: var(--bw-muted); }
+.dock-track button:focus-visible { outline-offset: -3px; }
 .dock-track button[aria-current] svg { color: var(--bw-accent); }
 .dock-track button[aria-current] svg > :nth-child(even) { stroke: var(--bw-pair); }
+.web-console .dock-track[data-scrub] button[aria-current]:not([data-aim]) { color: var(--bw-muted); font-weight: 570; }
+.web-console .dock-track[data-scrub] button[aria-current]:not([data-aim]) svg { color: var(--bw-muted); }
+.web-console .dock-track[data-scrub] button[aria-current]:not([data-aim]) svg > * { stroke: currentColor; }
+.web-console .dock-track button[data-aim], .dock-track button[data-aim] svg { color: var(--bw-accent); }
+@media (max-width: 520px) {
+  .web-console .dock .dock-track button { flex-direction: column; gap: 4px; font-size: 11.5px; line-height: 1.1; }
+  .web-console .dock .dock-track button > svg { width: 20px; height: 20px; }
+  .web-console .node-list .choose, .web-console .node-list .chosen { min-width: 46px; padding: 7px 8px; }
+  .web-console .node-list .record { gap: 8px; }
+  .web-console .node-list .grow p { font-size: 12px; }
+}
+@media (max-width: 365px) {
+  .web-console .node-list .record .bw-tool-tile { display: none; }
+  .web-console .dock { padding-inline: max(10px,env(safe-area-inset-left)) max(10px,env(safe-area-inset-right)); }
+}
+@media (prefers-reduced-transparency:reduce), (prefers-contrast:more), (forced-colors:active) {
+  .web-console .dock .dock-track { background: var(--bw-card); backdrop-filter: none; -webkit-backdrop-filter: none; }
+  .web-console .dock .dock-track::before {
+    background: var(--bw-tint) !important; outline: 1px solid var(--bw-accent);
+    z-index: -1 !important; backdrop-filter: none !important;
+  }
+}
 @media (orientation: portrait), (max-width: 659px) {
   .web-console .bw-home-grid {
     grid-template-columns: minmax(0,1fr); grid-template-areas: 'gateway' 'traffic' 'vpn' 'nodes';
@@ -272,8 +373,7 @@ details p { margin-top: 9px; }
   [data-layout=dock] { --bw-inset: 14px; --bw-padding: 14px; --bw-gap: 10px; }
   [data-layout=dock] header { min-height: 44px; padding-top: env(safe-area-inset-top); }
   [data-layout=dock] .bw-content { max-width: 1040px; }
-  [data-layout=dock] .dock { padding-bottom: max(6px,env(safe-area-inset-bottom)); }
-  [data-layout=dock] .dock-track button { min-height: 40px; }
+  [data-layout=dock] .bw-layout { --dock-height: 40px; --dock-inset: max(6px,env(safe-area-inset-bottom)); }
   .web-console .bw-chart { min-height: 99px; }
   .web-console .bw-gateway-main { min-height: 154px; }
   .web-console .bw-quick-actions button { padding: 11px; gap: 8px; }

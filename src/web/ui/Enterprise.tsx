@@ -2,8 +2,9 @@ import { useLayoutEffect, useState } from 'react';
 import { ArrowUpRight, Building2, Check, ChevronRight, CircleAlert, Globe2, KeyRound, LoaderCircle,
   LockKeyhole, Network, Pencil, Plug, Plus, RefreshCw, Search, ShieldCheck, Terminal, Trash2, Unplug } from 'lucide-react';
 import { useSelectionMotion } from '../../renderer/hooks/motion';
+import { vpnLoginEntry } from '../../utils/vpnLogin';
 import { vpnProviders, vpnProviderList } from '../../renderer/vpn/providers';
-import { aTrustWarning, errorLabels, labels, quickAction } from '../../renderer/vpn/connection';
+import { aTrustWarning, labels, quickAction } from '../../renderer/vpn/connection';
 import { endpoint, modes } from './Panels';
 import type { Command, Company, Snapshot } from '../contract';
 import type { Prompt } from './CompanySheet';
@@ -32,14 +33,18 @@ export function CompanySummary({companies, busy, show, prompt}: {
       <div className="bw-company-list" data-many={companies.length>2}>
         {companies.map((item,i) => {
           const {profile:p,status:s} = item;
+          const chooseLogin = idle(item) && p.protocol==='atrust' && item.methods.length>0 &&
+            !vpnLoginEntry(item.methods,p)?.supported;
+          const captionAction = chooseLogin ? '选入口' : actionName(item);
           return <div key={p.id} className="bw-access-row" data-status={s.state} data-warning={!!s.atrustHealth?.failedGroups}>
             <span className="bw-tool-tile">{i===0 ? <Building2 size={19}/> : <Network size={19}/>}</span>
             <div>
               <div className="bw-access-name"><strong title={p.name}>{p.name}</strong><span className="bw-access-dot"/></div>
               <small>{caption(item)}</small>
             </div>
-            <button className="bw-access-action" disabled={busy} aria-label={actionName(item)+' '+p.name}
-              onClick={() => action(item,prompt)}>{actionName(item)}</button>
+            <button className="bw-access-action" disabled={busy} aria-label={captionAction+' '+p.name}
+              title={chooseLogin?'选择登录方式':undefined}
+              onClick={() => chooseLogin ? show(p.id) : action(item,prompt)}>{captionAction}</button>
             <button className="bw-access-detail" aria-label={'查看'+p.name+'详情'} onClick={() => show(p.id)}><ChevronRight size={16}/></button>
           </div>;
         })}
@@ -58,10 +63,12 @@ function Details({item, data, busy, prompt, logs, act}:Props & {item:Company}) {
   const connected = s.state === 'connected';
   const health = s.atrustHealth;
   const warning = health && aTrustWarning(health, data.serverTime);
-  const method = methods.find(m=>m.loginDomain === p.loginDomain && m.authType === p.authMethod);
+  const method = vpnLoginEntry(methods,p);
+  const needsChoice = p.protocol === 'atrust' && methods.length > 0 && !method?.supported;
   const route = data.startedAt && !data.vpnOnly ? modes[data.mode] : '本机直连';
   const auth = p.authMethod === 'auth/smsCheckCode' ? '短信验证码' : p.authMethod === 'softether/radius' ? 'RADIUS' : '账号密码';
-  const info = s.state === 'failed' ? errorLabels[s.error || ''] || '请核对网关和账号后重试，也可以查看运行日志。'
+  const reason = (s.state==='failed' || s.state==='reconnect_wait') && (s.reason || s.error);
+  const info = s.state === 'failed' ? labels.failed
     : s.state === 'reconnect_wait' ? '正在等待下一次重连。' : s.state === 'waiting_user' ?
       s.challenge ? '网关要求额外验证，请在本轮倒计时结束前完成。' : '请回到发起连接的页面完成验证。'
     : connected ? '分流已验证，访问公司资源的请求会走这条连接。'
@@ -84,7 +91,7 @@ function Details({item, data, busy, prompt, logs, act}:Props & {item:Company}) {
       </div>
       {p.protocol==='atrust' && <div className="vpn-method">
         <div className="row">
-          <span className="grow">认证入口 · {method?.authName || p.loginDomain || '默认登录域'}</span>
+          <span className="grow">认证入口 · {needsChoice ? '请选择登录方式' : method?.authName || method?.loginDomain || p.loginDomain || '自动'}</span>
           {idle(item) && <button className="bw-link" disabled={busy} onClick={()=>act({op:'vpn.discover',id:p.id})}>
             <RefreshCw size={14}/>{methods.length?'重新获取':'获取认证入口'}</button>}
         </div>
@@ -98,7 +105,7 @@ function Details({item, data, busy, prompt, logs, act}:Props & {item:Company}) {
       <div className="vpn-state" data-phase={s.state} aria-live="polite">
         <span>{pending(item)?<LoaderCircle className="spin"/>:s.state==='failed'?<CircleAlert/>:<ShieldCheck/>}
           <b>{labels[s.state]}</b></span>
-        <p>{info}{s.state==='failed' && s.error && <code> {s.error}</code>}</p>
+        {reason ? <pre>{reason}</pre> : <p>{info}</p>}
         {!connected && s.trafficProtected && <p>已保护已知公司资源，避免流量转入公网。
           {s.state==='failed' && <button className="bw-link" disabled={busy}
             onClick={()=>prompt({action:'release',item})}>恢复普通分流</button>}
@@ -112,7 +119,7 @@ function Details({item, data, busy, prompt, logs, act}:Props & {item:Company}) {
       <div className="row vpn-buttons">
         <button className="bw-link" onClick={logs}><Terminal size={15}/>运行日志</button>
         {s.challenge && <button className="bw-link" disabled={busy} onClick={()=>prompt({action:'disconnect',item})}>取消连接</button>}
-        <button className={idle(item)||s.challenge?'bw-primary':'bw-button'} disabled={busy}
+        <button className={idle(item)||s.challenge?'bw-primary':'bw-button'} disabled={busy || (idle(item) && needsChoice)}
           onClick={()=>action(item,prompt)}>{idle(item)||s.challenge?<Plug size={16}/>:<Unplug size={16}/>}{actionName(item)}</button>
       </div>
     </section>
@@ -137,7 +144,7 @@ export function EnterprisePage(props: Props & {selected:string; select:(id:strin
   const {data, prompt, selected, select} = props;
   const [term,search] = useState('');
   const results = data.companies.filter(({profile:p}) =>
-    [p.name, p.gateway.host, p.protocol].some(value=>value.toLowerCase().includes(term.trim().toLowerCase())));
+    [p.name, p.username, endpoint({server:p.gateway.host,port:p.gateway.port}), p.protocol].some(value=>value.toLowerCase().includes(term.trim().toLowerCase())));
   const item = results.find(c=>c.profile.id===selected) ?? results[0];
   const list = useSelectionMotion((item?.profile.id || '') + ':' + term + ':' + results.map(c=>c.profile.id).join());
   useLayoutEffect(() => {

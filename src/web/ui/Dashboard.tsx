@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { ChevronRight, Copy, GitFork, RotateCw, Settings, Terminal } from 'lucide-react';
+import { ChevronRight, Copy, RotateCw, Settings, Terminal } from 'lucide-react';
+import { SplitRoute } from '../../renderer/components/NetworkGlyphs';
 import { QuickWebsiteTest } from '../../renderer/overview/QuickWebsiteTest';
 import type { useWebsiteTest } from '../../renderer/overview/useWebsiteTest';
 import { Gateway, formatUptime } from '../../renderer/overview/Gateway';
@@ -25,7 +26,7 @@ function Elapsed({duration}: {duration: number}) {
 }
 
 const shortcuts = [
-  ['routing', GitFork, '网站分流', '配置规则与实测网站访问'],
+  ['routing', SplitRoute, '网站分流', '配置规则与实测网站访问'],
   ['logs', Terminal, '运行日志', '查看连接与异常'],
   ['settings', Settings, '服务设置', '管理端口、DNS 与启动'],
 ] as const;
@@ -41,8 +42,9 @@ export function Dashboard({data, act, operation, busy, open, navigate, info, the
   const running = !!data.startedAt && !data.vpnOnly;
   const empty = !active && !direct;
   const address = '127.0.0.1:' + data.prefs.port;
-  const changing = busy && !operation?.startsWith('vpn.');
-  const status = changing ? (operation === 'stop' ? '正在断开' : operation === 'start' ? '正在连接' : '正在切换')
+  const switching = busy && (operation === 'select' || operation === 'mode');
+  const powerPending = busy && (operation === 'start' || operation === 'stop' || operation === 'restart');
+  const status = switching ? '正在切换' : powerPending ? (operation === 'stop' ? '正在断开' : operation === 'start' ? '正在连接' : '正在重启')
     : running ? '已连接' : '未连接';
   const traffic = useTraffic(data.startedAt);
   const latest = traffic.history.at(-1)?.stats;
@@ -53,6 +55,7 @@ export function Dashboard({data, act, operation, busy, open, navigate, info, the
   return <div className="bw-dashboard">
     <div className="bw-home-grid">
       <Gateway appearance={theme.value} dark={theme.dark} running={running} busy={busy} stopping={operation === 'stop'}
+        powerPending={powerPending} switching={switching}
         direct={direct} status={status} action={empty ? '导入节点' : running ? '停止代理' : '启动代理'}
         name={direct ? '本机直连' : active?.name || '添加节点'}
         protocol={direct ? 'DIRECT' : active?.type.toUpperCase() ?? '导入节点分享链接'}

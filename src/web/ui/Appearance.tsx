@@ -7,6 +7,7 @@ import { applyAppearance } from '../../renderer/appearance/applyAppearance';
 import { ControlMount } from '../../renderer/appearance/ControlMount';
 import { ConnectEmblem } from '../../renderer/appearance/ConnectEmblem';
 import { IconStylePicker, PresetGallery } from '../../renderer/appearance/PresetGallery';
+import { SurfaceControls } from '../../renderer/appearance/ThemeDetails';
 import { Scene } from '../../renderer/appearance/Scene';
 import { BrandMark } from '../../renderer/components/BrandMark';
 import { Segment } from '../../renderer/components/Segment';
@@ -98,6 +99,30 @@ export function AppearanceCard({theme, edit}: {theme: Theme; edit: () => void}) 
   </section>;
 }
 
+// Keep transient slider changes local. Do not write the browser preference
+// on every pointer movement or re-render the live network dashboard.
+function SurfaceEditor({theme}: {theme: Theme}) {
+  const {value, dark, update} = theme;
+  const [draft, preview] = useState<Appearance>();
+  useLayoutEffect(() => {
+    if (draft) applyAppearance(draft, dark);
+  }, [draft, dark]);
+  // Restore the committed surface on cancellation or dismissal. Do not
+  // repaint the original palette between consecutive pointer samples.
+  const editing = !!draft;
+  useLayoutEffect(() => {
+    if (editing) return () => applyAppearance(value, dark);
+  }, [editing, value, dark]);
+  return <details className="web-surfaces">
+    <summary>玻璃与卡片<ChevronRight size={16} aria-hidden/></summary>
+    <div className="bw-theme-details">
+      <SurfaceControls value={draft ?? value} dark={dark} preview={preview}
+        cancel={() => preview(undefined)}
+        commit={next => { preview(undefined); update({details: next.details}); }}/>
+    </div>
+  </details>;
+}
+
 export function ThemeEditor({theme, close}: {theme: Theme; close: () => void}) {
   const {value, update, dark, systemReduced} = theme;
   const reduced = value.reducedMotion || systemReduced;
@@ -115,6 +140,7 @@ export function ThemeEditor({theme, close}: {theme: Theme; close: () => void}) {
             scene.mode === 'dark' ? 'dark' : 'light')}/>
         <IconStylePicker value={value.details?.iconStyle} skin={value.scene || DEFAULT_SCENE}
           choose={iconStyle => update({details: {...value.details, iconStyle}})}/>
+        <SurfaceEditor theme={theme}/>
         <Switch title="场景动效" description="让连接卡片中的场景随连接状态变化。" checked={value.ambient} disabled={reduced}
           change={ambient => update({ambient})}/>
         <Switch title="减少动态效果" description={systemReduced ? '已跟随系统减少动态效果。' : '关闭滑动、图标和场景动画。'}

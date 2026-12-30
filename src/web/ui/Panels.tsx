@@ -2,6 +2,7 @@ import { useRef, useState } from 'react';
 import { ArrowDownToLine, ArrowRight, Check, ChevronRight, ClipboardList, Globe2, ListFilter,
   Pencil, Plus, RotateCcw, Search, Server, Trash2, X } from 'lucide-react';
 import { Segment } from '../../renderer/components/Segment';
+import { NativeSelect } from '../../renderer/components/Select';
 import { useListMotion } from '../../renderer/hooks/motion';
 import { Sheet, Switch } from './Controls';
 import { inspectTransfer, sync } from './client';
@@ -66,11 +67,11 @@ export function Nodes({ data, open, act, busy, more, children, refreshed }: {
       {data.nodes.length ? <button className="bw-link" onClick={() => filter('')}>清除搜索</button> :
         <button className="bw-link" onClick={() => open({ type: 'import' })}><ArrowDownToLine size={16}/>粘贴分享链接导入</button>}</div>}
     <div className="node-list" ref={rows}>
-    {nodes.map(n => <div className="record" key={n.id}>
+    {nodes.map(n => <div className="record" key={n.id} data-chosen={n.id===data.selected}>
       <span className="bw-tool-tile"><Server size={18}/></span>
       <div className="grow"><b title={n.name}>{n.name}</b><p title={endpoint(n)}>{n.type.toUpperCase()} · {endpoint(n)}</p></div>
       {n.id === data.selected ? <span className="chosen"><Check size={14}/>已选</span> :
-        <button className="bw-primary choose" disabled={busy} onClick={() => act({ op:'select', id:n.id })}>选择</button>}
+        <button className="choose" aria-label={'选择 ' + n.name} disabled={busy} onClick={() => act({ op:'select', id:n.id })}>选择</button>}
       {!more && <div className="tools">
         <button className="icon" aria-label={'重命名 ' + n.name} onClick={() => open({type:'rename',node:n})}><Pencil /></button>
         <button className="icon delete" aria-label={'删除 ' + n.name} onClick={() => open({type:'remove',node:n})}><Trash2 /></button>
@@ -249,7 +250,7 @@ function EditForm({dialog, data, close, run, busy}: EditorProps & {dialog: Edit}
       {dialog.type === 'remove' && <p>确认删除「{dialog.node.name}」？删除后需要重新导入分享链接。</p>}
       {dialog.type === 'rule' && <>
         <label>域名、IP 或网段<input name="value" required maxLength={300} placeholder="例如 *.example.com"/></label>
-        <label>匹配后<select name="action">{Object.entries(actions).map(([k,v]) => <option key={k} value={k}>{v}</option>)}</select></label>
+        <label>匹配后<NativeSelect name="action">{Object.entries(actions).map(([k,v]) => <option key={k} value={k}>{v}</option>)}</NativeSelect></label>
         <p>保存后置于自定义规则首位，相同地址的旧规则会被替换。</p></>}
       {error && <p role="alert">{error}</p>}
       <div className="buttons"><button type="button" className="bw-button" disabled={busy} onClick={close}>取消</button>

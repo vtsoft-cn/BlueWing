@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AlertCircle, CheckCircle2, ChevronRight, GitFork, House, LogOut, Network, Palette, Plus, RefreshCw,
+import { SplitRoute } from '../../renderer/components/NetworkGlyphs';
+import { AlertCircle, CheckCircle2, ChevronRight, House, LogOut, Network, Palette, Plus, RefreshCw,
   Server, Settings as Gear, Terminal, X } from 'lucide-react';
 import { DEFAULT_SCENE } from '../../types/appearance';
 import { RailArt } from '../../renderer/appearance/RailArt';
@@ -8,6 +9,8 @@ import { useMenuMarker } from '../../renderer/hooks/useMenuMarker';
 import { Segment } from '../../renderer/components/Segment';
 import { ConnectionReport } from '../../renderer/overview/ConnectionReport';
 import { WebsiteTest } from '../../renderer/overview/WebsiteTest';
+import { ActivityCapsule } from '../../renderer/components/ActivityCapsule';
+import { useWebsiteActivity } from '../../renderer/overview/useWebsiteActivity';
 import { useWebsiteTest } from '../../renderer/overview/useWebsiteTest';
 import { website, quality, lookupRules } from './client';
 import { QualityPanel, useQuality } from '../../renderer/overview/QualityPanel';
@@ -23,7 +26,7 @@ const navigation = [
   {id:'dashboard', label:'首页', title:'网络概览', Icon:House},
   {id:'nodes', label:'节点', title:'节点管理', Icon:Server},
   {id:'vpn', label:'企业', title:'VPN 接入', Icon:Network},
-  {id:'routing', label:'分流', title:'网站分流', Icon:GitFork},
+  {id:'routing', label:'分流', title:'网站分流', Icon:SplitRoute},
   {id:'logs', label:'日志', title:'运行日志', Icon:Terminal},
   {id:'settings', label:'设置', title:'设置', Icon:Gear},
 ] as const;
@@ -47,11 +50,12 @@ const commandTitles: Record<Command['op'], string> = {
 function Navigation({page, navigate, wide}: {page: Page; navigate: Navigate; wide:boolean}) {
   const {root, marker} = useMenuMarker(wide ? page : '');
   if (!wide) return <nav aria-label="主导航" className="dock">
-    <Segment className="dock-track" value={page} aria-label="切换页面">
+    <Segment className="dock-track" data-follow-touch="" value={page} aria-label="切换页面">
       {navigation.map(({id, label, Icon}) =>
         <button key={id} data-nav={id} aria-label={id==='vpn'?'企业 VPN':undefined} onClick={() => navigate(id)} aria-current={page === id ? 'page' : undefined}>
           <Icon size={20} strokeWidth={1.8}/>{label}
         </button>)}
+      <NavigationLens dock/>
     </Segment>
   </nav>;
   return <aside className="bw-sidebar">
@@ -119,10 +123,18 @@ export function Console({ data, busy, run, sync, signOut, error, showLogs, theme
   const index = navigation.findIndex(item => item.id === page);
   const navigate: Navigate = target => {
     if (target === page) return;
+    // A completed action shouldn't cover the first controls of the next page.
+    // Leave failures visible long enough to read and dismiss.
+    if (note && !note.failed) {
+      clearTimeout(timeout.current);
+      notify(undefined);
+    }
     if (target === 'routing' && !test.busy && !test.run) setTesting('rules');
     showLogs(target === 'logs');
     go({page:target, direction:navigation.findIndex(item => item.id === target) > index ? 'forward' : 'back'});
   };
+  const site = useWebsiteActivity(test, page !== 'dashboard' && !(page === 'routing' && testing === 'website'),
+    () => { navigate('routing'); setTesting('website'); });
   const common = { data, act, busy, open };
   const showCompany = (id = '') => { focusCompany(id); navigate('vpn'); };
   const scene = theme.value.scene ?? DEFAULT_SCENE;
@@ -146,6 +158,7 @@ export function Console({ data, busy, run, sync, signOut, error, showLogs, theme
             </span>
             {wide && <span className="host">{data.host} · Linux {data.arch}</span>}
           </div>
+          <ActivityCapsule page={page} items={[site]}/>
           <div className="bw-head-actions">
             <button className="icon" aria-label="主题与动效" title="主题与动效" onClick={editLook}><Palette/></button>
             <button className="icon" aria-label="刷新" title="刷新" disabled={loading} onClick={async () => {
@@ -184,7 +197,7 @@ export function Console({ data, busy, run, sync, signOut, error, showLogs, theme
                 ctx={{hasProxy:!!data.selected,names:Object.fromEntries(data.nodes.map(n=>[n.id,n.name]))}}
                 recovery={data.recovery} events={data.activity} now={data.serverTime}
                 retry={()=>act({op:'retryNetwork'})} logs={()=>navigate('logs')}
-                onTest={origin=>{test.edit(origin);setTesting('website');}}/>:testing==='website' ? <WebsiteTest test={test} server node={data.nodes.find(n => n.id === data.selected)?.name}
+                testing={test.busy||test.pending} onTest={origin=>{test.edit(origin);setTesting('website');}}/>:testing==='website' ? <WebsiteTest test={test} server node={data.nodes.find(n => n.id === data.selected)?.name}
                 onRules={() => setTesting('rules')} onNodes={() => navigate('nodes')}/> : <Rules {...common}/>}
             </>}
             {page === 'logs' && <Logs events={data.events}/>}

@@ -1,10 +1,11 @@
-import { spawn, execFile, type ChildProcess } from 'node:child_process';
+import { spawn, execFile, type ChildProcess, type ExecFileException } from 'node:child_process';
 import { createConnection, createServer } from 'node:net';
 import { createInterface } from 'node:readline';
 import { Readable } from 'node:stream';
 import { setTimeout as delay } from 'node:timers/promises';
 import { stripVTControlCharacters } from 'node:util';
 import { RequestError } from './storage';
+import { redactVpnFailure } from '../../main/security/DiagnosticRedaction';
 import type { Event, TrafficBatch, TrafficSample } from '../contract';
 
 const env = () => ({
@@ -35,6 +36,20 @@ function ready(port: number) {
 
 type Logger = (message: string, level?: Event['level']) => void;
 
+// The exit code alone cannot distinguish a missing core feature from a bad
+// rule. Preserve the core's diagnostic, never the configuration on stdin.
+export function coreCheckFailure(error: ExecFileException, stdout: string, stderr: string): string {
+  if (error.code === 'ENOENT' || error.code === 'EACCES') {
+    return error.code + ' · 无法运行代理核心，请检查安装包和执行权限。';
+  }
+  const output = stripVTControlCharacters(stderr).trim() || stripVTControlCharacters(stdout).trim();
+  const detail = output && redactVpnFailure(output).slice(-8192);
+  if (error.killed && error.signal === 'SIGKILL') {
+    return ['sing-box check 超时（10 秒）', detail].filter(Boolean).join('\n');
+  }
+  return detail || 'sing-box check 退出（' + (error.signal || error.code || '未知状态') + '）';
+}
+
 export class ProxyCore {
   private process?: ChildProcess;
   private readonly ruleCounts = new Map<string,number>();
@@ -55,11 +70,11 @@ export class ProxyCore {
     await new Promise<void>((resolve, reject) => {
       const check = execFile(this.binary, ['check', '-c', 'stdin'], {
         timeout: 10_000, killSignal: 'SIGKILL', cwd: this.cwd, env: env(),
-      }, error => {
+      }, (error, stdout, stderr) => {
         if (!error) return resolve();
-        const missing = error.code === 'ENOENT' || error.code === 'EACCES';
-        reject(new RequestError(missing ? '无法运行代理核心，请检查安装包和执行权限。' :
-          '核心校验未通过，请检查节点协议、端口或 DNS 设置。', 422));
+        const reason = coreCheckFailure(error, stdout, stderr);
+        this.log(reason, 'error');
+        reject(new RequestError(reason, 422));
       });
       check.stdin!.on('error', () => {}).end(config);
     });

@@ -1,6 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronDown, Eye, EyeOff, LockKeyhole, Network, Search, ShieldCheck, X } from 'lucide-react';
+import { Eye, EyeOff, LockKeyhole, Network, Search, ShieldCheck, X } from 'lucide-react';
 import { Segment } from '../../renderer/components/Segment';
+import { DEFAULT_VPN_PORT, vpnAlias, vpnProfileName } from '../../utils/vpnGateway';
+import { useVpnAccount, useVpnGateway } from '../../renderer/hooks/useVpnGateway';
+import { NativeSelect } from '../../renderer/components/Select';
 import { vpnProviderList, vpnProviders } from '../../renderer/vpn/providers';
 import { captchaAnswer, SWITCH_TO_SMS } from '../../utils/vpnChallenge';
 import type { VpnChallenge, VpnProtocol, VpnResources } from '../../types/corporateVpn';
@@ -18,74 +21,61 @@ type Send = (command: VpnCommand)=>Promise<void>;
 const titles = {create:'新增企业接入',edit:'编辑企业接入',connect:'连接企业 VPN',disconnect:'断开企业接入',
   remove:'删除企业接入',verify:'完成身份验证',resources:'企业资源清单',release:'恢复普通分流'};
 const initial = (protocol:VpnProtocol):CompanyProfile => ({
-  id:'',name:'',protocol,username:'',gateway:{host:'',port:protocol==='softether'?5555:10443},
+  id:'',name:'',protocol,username:'',gateway:{host:'',port:DEFAULT_VPN_PORT},
   loginDomain:protocol==='softether'?'VPN':'',authMethod:'auth/psw',routingPriority:100,targets:[],tls:{},
 });
-
-function gateway(host:string, port:number) {
-  const value = host.trim();
-  if (!value.includes('://') && !/^(?:\[[\da-f:]+\]|[^:]+):\d+$/i.test(value)) return {host:value,port};
-  const url = new URL(value.includes('://') ? value : 'https://' + value);
-  if (url.protocol !== 'https:' || url.pathname !== '/' || url.search || url.hash || url.username || url.password)
-    throw Error('请填写网关域名或 IP，可以带端口。');
-  return {host:url.hostname.replace(/^\[|\]$/g,''),port:Number(url.port || 443)};
-}
 
 function ProfileForm({initialValue,send,busy,close}: {
   initialValue:CompanyProfile; send:Send; busy:boolean; close:()=>void;
 }) {
-  const [p,set] = useState(initialValue);
+  const [p,set] = useState(() => ({...initialValue,name:vpnAlias(initialValue)}));
   const [resources,setResources] = useState(p.targets.join('\n'));
-  const [error,invalid] = useState('');
+  const server = useVpnGateway(p.gateway, p.protocol);
   const hub = p.protocol === 'softether';
   const sms = p.authMethod==='auth/smsCheckCode';
+  const account = useVpnAccount(p.username,sms);
   const change = (fields:Partial<CompanyProfile>) => set(prev=>({...prev,...fields}));
   const tls = (fields:CompanyProfile['tls']) => change({tls:{...p.tls,...fields}});
-  function normalize() {
-    try { change({gateway:gateway(p.gateway.host,p.gateway.port)}); invalid(''); }
-    catch { invalid('请填写网关域名或 IP，可以带端口。'); }
-  }
   const field = (name:'pinSha256'|'tunnelPinSha256', title:string) => <label>{title}
     <input autoComplete="off" spellCheck={false} maxLength={100} placeholder="64 位 SHA-256 指纹"
       value={p.tls[name]||''} onChange={e=>tls({[name]:e.target.value.replace(/[:\s]/g,'')||undefined})}/></label>;
   return <form className="vpn-edit" autoComplete="off" onSubmit={e=>{
     e.preventDefault();
-    try {
-      const targets = resources.split(/[,，;\s]+/).filter(Boolean);
-      const address = gateway(p.gateway.host,p.gateway.port);
-      invalid('');
-      void send({op:'vpn.save',profile:{...p,gateway:address,targets}});
-    } catch { invalid('网关地址无效，请填写域名或 IP。'); }
+    const gateway = server.validate();
+    const username = gateway && account.validate();
+    if (!gateway || !username) return;
+    const targets = resources.split(/[,，;\s]+/).filter(Boolean);
+    const loginDomain = hub ? p.loginDomain.trim() || 'VPN' : p.loginDomain;
+    void send({op:'vpn.save',profile:{...p, name:vpnProfileName(p.name,gateway), username, loginDomain, gateway, targets}});
   }}>
     <Segment value={p.protocol} className="options" aria-label="VPN 协议">
       {vpnProviderList.map(method=><button key={method.id} type="button" aria-pressed={method.id===p.protocol}
         onClick={()=>{
           if(method.id===p.protocol) return;
           const defaults = initial(method.id);
-          change({protocol:method.id,loginDomain:defaults.loginDomain,authMethod:defaults.authMethod,
-            gateway:{host:p.gateway.host, port:defaults.gateway.port}, tls:{}});
+          change({protocol:method.id,loginDomain:defaults.loginDomain,authMethod:defaults.authMethod,tls:{}});
         }}>{method.name}</button>)}
     </Segment>
     <div className="vpn-fields">
-      <label className="full-field">接入名称<input required value={p.name} onChange={e=>change({name:e.target.value})}
-        placeholder="例如 总部办公" maxLength={100} autoFocus/></label>
-      <div className="full-field address-row">
-        <label>网关地址<input required value={p.gateway.host} maxLength={272} placeholder="vpn.example.com"
-          spellCheck={false} onBlur={normalize} onChange={e=>change({gateway:{...p.gateway,host:e.target.value}})}/></label>
-        <label>端口<input type="number" required min={1} max={65535} value={p.gateway.port || ''}
-          onChange={e=>change({gateway:{...p.gateway,port:Number(e.target.value)}})}/></label>
-      </div>
-      <label className={p.protocol==='easyconnect'?'full-field':''}>{sms?'手机号':'登录账号'}
-        <input required value={p.username} maxLength={256} placeholder={sms?'用于接收短信':'公司账号'} autoComplete="off"
-          onChange={e=>change({username:e.target.value})}/></label>
+      <label className="full-field vpn-server">服务器地址
+        <input autoFocus {...server.input}/>
+        <small id="vpn-server-hint" aria-live="polite">{server.hint}</small>
+      </label>
+      <label className={p.protocol==='easyconnect'?'full-field vpn-server':'vpn-server'}>{sms?'手机号':'登录账号'}
+        <input {...account.input} onChange={e=>change({username:e.target.value})}/>
+        {account.error && <small role="alert" id="vpn-account-hint">{account.error}</small>}
+      </label>
       {p.protocol!=='easyconnect' && <>
-        <label>认证方式<span className="vpn-auth"><select value={p.authMethod} onChange={e=>change({authMethod:e.target.value as CompanyProfile['authMethod']})}>
+        <label>认证方式<NativeSelect value={p.authMethod} onChange={e=>change({authMethod:e.target.value as CompanyProfile['authMethod']})}>
           <option value="auth/psw">账号密码</option>
           {hub?<option value="softether/radius">RADIUS</option>:<option value="auth/smsCheckCode">短信验证码</option>}
-        </select><ChevronDown size={16}/></span></label>
-        <label className="full-field">{hub?'Virtual HUB':'登录域（可选）'}<input required={hub} maxLength={100}
-          placeholder={hub?'VPN':'保存后也可获取认证入口'} value={p.loginDomain} onChange={e=>change({loginDomain:e.target.value})}/></label>
+        </NativeSelect></label>
+        <label className="full-field">{hub?'虚拟 HUB':'登录域（可选）'}<input maxLength={100}
+          placeholder={hub?'留空使用 VPN':'留空自动获取'} value={p.loginDomain} onChange={e=>change({loginDomain:e.target.value})}/></label>
       </>}
+      <label className="full-field">接入名称（可选）<input aria-label="接入名称" value={p.name}
+        onChange={e=>change({name:e.target.value})} maxLength={100}
+        placeholder={server.gateway ? vpnProfileName('',server.gateway) : '留空使用服务器地址'}/></label>
     </div>
     <details open={!!initialValue.targets.length}>
       <summary><Network size={16}/>补充公司资源与优先级</summary>
@@ -106,7 +96,6 @@ function ProfileForm({initialValue,send,busy,close}: {
         value={p.tls.caPem||''} maxLength={65536} onChange={e=>tls({caPem:e.target.value||undefined})}/></label>
     </details>
     <p>保存后再验证身份。企业密码和验证码不写入配置文件。</p>
-    {error && <p role="alert">{error}</p>}
     <div className="buttons"><button type="button" className="bw-button" disabled={busy} onClick={close}>取消</button>
       <button type="submit" className="bw-primary" disabled={busy}>保存接入</button></div>
   </form>;

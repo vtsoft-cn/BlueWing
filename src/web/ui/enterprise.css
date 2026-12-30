@@ -57,6 +57,7 @@
 .vpn-state[data-phase=failed] span { color: var(--danger); }
 .vpn-state[data-phase=connected] span { color: var(--bw-positive); }
 .vpn-state p { margin: 4px 0 0 24px; }
+.vpn-state pre { margin: 8px 0 0 24px; max-height: 14em; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; font: 13px/1.6 ui-monospace, monospace; user-select:text; }
 .vpn-buttons { margin-top: 14px; }
 .vpn-buttons > button:first-child { margin-right: auto; }
 .vpn-health { margin-top: 12px; }
@@ -75,14 +76,12 @@
 .vpn-catalog span { color: var(--bw-accent); }
 .vpn-sheet.editor { width: min(548px, 100% - 24px); }
 .vpn-sheet :is(label,input,textarea,select) { min-width: 0; }
-.vpn-auth { display: block; position: relative; margin-top: 7px; }
-.vpn-auth select { appearance: none; padding-right: 32px; }
-.vpn-auth svg { pointer-events: none; position: absolute; right: 10px; top: calc(50% - 8px); color: var(--bw-muted); }
 .vpn-sheet .vpn-fields { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 13px; }
 .vpn-sheet .vpn-fields label + label { margin-top: 0; }
 .vpn-fields .full-field { grid-column: 1 / -1; }
-.address-row { display: grid; grid-template-columns: minmax(0,1fr) 90px; gap: 12px; }
-.vpn-edit .address-row input[type=number] { width: 100%; margin-top: 7px; }
+.vpn-server small { display: block; color: var(--bw-muted); margin-top: 6px; font-size: 12px; font-weight: 400; overflow-wrap: anywhere; }
+.vpn-server input[aria-invalid=true] { border-color: var(--bw-danger); }
+.vpn-server input[aria-invalid=true] + small { color: var(--bw-danger); }
 .vpn-sheet details { margin-top: 15px; padding-top: 12px; }
 .vpn-sheet summary { color: var(--bw-accent); padding: 4px 0; }
 .vpn-sheet summary::after, .vpn-resources summary::after { content: '+'; margin-left: auto; font-size: 16px; }
@@ -124,7 +123,6 @@
   .vpn-bar > span svg { display:none; }
   .vpn-sheet .vpn-fields { grid-template-columns: minmax(0,1fr); }
   .vpn-sheet .buttons { gap: 6px; }
-  .address-row { grid-template-columns: minmax(0,1fr) 68px; gap: 8px; }
   .vpn-sheet .options button { font-size: 11.5px; }
 }
 @media (prefers-reduced-motion:reduce) {

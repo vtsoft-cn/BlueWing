@@ -18,7 +18,7 @@ export type CompanyProfile = Pick<VpnProfile, 'name' | 'protocol' | 'gateway' | 
 export type Company = {
   profile: CompanyProfile;
   methods: VpnAuthMethod[];
-  status: Pick<VpnState, 'state' | 'generation' | 'challenge' | 'atrustHealth' | 'trafficProtected' | 'error'>;
+  status: Pick<VpnState, 'state' | 'generation' | 'challenge' | 'atrustHealth' | 'trafficProtected' | 'error'> & {reason?: string};
   resources: { rules: number; hosts: number; dns: number };
 };
 export type VpnCommand =

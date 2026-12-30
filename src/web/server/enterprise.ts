@@ -7,8 +7,9 @@ import { CorporatePolicy } from '../../main/vpn/CorporatePolicy';
 import { CredentialVault } from '../../main/vpn/CredentialVault';
 import { ProfileRepository, validateProfile } from '../../main/vpn/ProfileRepository';
 import { VpnCoreProcess } from '../../main/vpn/VpnCoreProcess';
+import { redactVpnFailure } from '../../main/security/DiagnosticRedaction';
 import type { PublicCore } from '../../main/vpn/CorporateVpnSession';
-import type { VpnProfile, VpnRuntime } from '../../types/corporateVpn';
+import type { VpnProfile, VpnRuntime, VpnState } from '../../types/corporateVpn';
 import { sitePattern } from '../../utils/sitePatterns';
 import type { Company, CompanyProfile, VpnCommand, Event } from '../contract';
 import { RequestError } from './storage';
@@ -68,9 +69,7 @@ function parseProfile(input: CompanyProfile, prior?: VpnProfile) {
     }
     return p;
   } catch (err) {
-    // Validation messages are static. Do not expose exception text from native or filesystem operations.
-    const reason = err instanceof Error && /[\u4e00-\u9fa5]/.test(err.message) ? err.message : '请检查 VPN 配置。';
-    throw new RequestError(reason);
+    throw new RequestError(redactVpnFailure(err instanceof Error ? err.message : String(err)));
   }
 }
 
@@ -82,16 +81,15 @@ function publicProfile(p: VpnProfile): CompanyProfile {
     tls:{ caPem, serverName, pinSha256, tunnelPinSha256 }, targets:p.targets.flatMap(row => [...row.domains, ...row.cidrs]) };
 }
 
-const errors: Record<string,string> = {
-  AUTH_CHALLENGE_EXPIRED:'这轮验证已失效，请刷新接入状态。',
-  AUTH_METHOD_UNSUPPORTED:'网关不支持该登录方式，请重新选择。',
-  CORE_INTEGRITY_FAILED:'企业 VPN 组件校验失败，请重新解压完整的 Linux 网页包。',
-  CORE_MISSING:'未找到企业 VPN 组件，请重新解压完整的 Linux 网页包。',
-  CORE_REQUEST_TIMEOUT:'网关响应超时，请检查地址和网络。',
-  LOCAL_PORT_IN_USE:'本机接入端口被占用，请稍后重试。',
-  ROUTING_PREPARE_FAILED:'无法应用企业分流，请检查代理端口和运行日志。',
-  TLS_UNTRUSTED:'网关证书不受信任，请核对公司 CA 或证书指纹。',
-};
+// Only the initiating browser may see the gateway's message or challenge.
+// Never forward full HTTP archives or another login's free-form error text.
+export function browserStatus(value: VpnState, ownsAttempt: boolean): Company['status'] {
+  const { state, generation, atrustHealth, trafficProtected, error, errorDetail, challenge } = value;
+  return {state, generation, atrustHealth, trafficProtected,
+    error:error && /^[A-Z][A-Z_0-9]{1,64}$/.test(error) ? error : undefined,
+    reason:ownsAttempt && error ? redactVpnFailure(errorDetail?.message || errorDetail?.serverCode || error) : undefined,
+    challenge:state === 'waiting_user' && ownsAttempt ? challenge : undefined};
+}
 
 // The browser authenticates to BlueWing, the native process authenticates to
 // the company. Neither a website session nor a browser password is a VPN secret.
@@ -130,11 +128,9 @@ export class Enterprise {
   snapshot(owner: symbol): Company[] {
     const { profiles, states } = this.manager.snapshot();
     return profiles.map(p => {
-      const { state, generation, atrustHealth, trafficProtected, error, resources, challenge } = states[p.id];
+      const { resources } = states[p.id];
       return {profile:publicProfile(p), methods:p.authChoices || [],
-        status:{ state, generation, atrustHealth, trafficProtected,
-          error:error && (/^[A-Z][A-Z_0-9]{1,64}$/.test(error) ? error : 'VPN_CONNECTION_FAILED'),
-          challenge:state === 'waiting_user' && this.owners.get(p.id) === owner ? challenge : undefined },
+        status:browserStatus(states[p.id], this.owners.get(p.id) === owner),
         resources:{ rules:resources?.targets.length ?? 0, hosts:Object.keys(resources?.hosts || {}).length,
           dns:resources?.dnsServers.length ?? 0 }};
     });
@@ -202,8 +198,7 @@ export class Enterprise {
       }
     } catch (error) {
       if (error instanceof RequestError) throw error;
-      const code = error instanceof Error ? error.message.split('：')[0] : '';
-      throw new RequestError(errors[code] || '企业接入操作失败，请检查网关配置和运行日志。',409);
+      throw new RequestError(redactVpnFailure(error instanceof Error ? error.message : String(error)),409);
     }
   }
 }
