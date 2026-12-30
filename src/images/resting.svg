@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 100 100">
+  <defs>
+    <linearGradient id="plume" x2=".4" y2=".96">
+      <stop stop-color="#e3ebf6"/><stop offset="1" stop-color="#6d819c"/>
+    </linearGradient>
+    <linearGradient id="body" x1=".7" x2=".4" y2=".8">
+      <stop stop-color="#899bb1"/><stop offset="1" stop-color="#4a5b75"/>
+    </linearGradient>
+    <linearGradient id="bib" x1=".92" x2=".4" y2="1">
+      <stop stop-color="#fff"/><stop offset="1" stop-color="#90a3bc"/>
+    </linearGradient>
+  </defs>
+  <g fill="none" stroke="#8599b2" stroke-width="7" stroke-linecap="round">
+    <circle cx="44" cy="42" r="37"/>
+    <path d="M44 5Q24 22 37 49M17 18Q40 32 70 16" stroke-width="5"/>
+  </g>
+  <path fill="#687b92" d="M79 27L99 36L80 44Z"/>
+  <path fill="url(#body)" d="M1 87C19 68 17 48 43 36C50 32 51 14 68 14C82 14 87 26 86 39C81 68 62 86 35 81Z"/>
+  <path fill="url(#bib)" d="M31 79C62 77 52 41 84 37C81 60 64 85 31 79Z"/>
+  <path fill="url(#plume)" d="M1 84C9 55 17 34 41 34C62 34 63 52 52 62C40 73 16 79 1 84Z"/>
+  <path fill="#506581" d="M4 79Q24 52 49 52Q38 67 4 79Z"/>
+  <circle cx="72" cy="28" r="5.6" fill="#15263c"/>
+  <path d="M15 93C42 98 85 84 92 64" fill="none" stroke="#8597af" stroke-width="8" stroke-linecap="round"/>
+</svg>

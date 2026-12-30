@@ -17,10 +17,12 @@ function ico(images) {
   return Buffer.concat([dir,...images.map(i=>i.png)]);
 }
 
-async function raster(svg) {
+async function raster(svg, resting) {
   const mark=new Image();
   mark.src=svg;
-  await mark.decode();
+  const folded=new Image();
+  folded.src=resting;
+  await Promise.all([mark.decode(),folded.decode()]);
   const canvas=document.createElement('canvas');
   const c=canvas.getContext('2d');
   const png=()=>canvas.toDataURL().split(',')[1];
@@ -33,25 +35,26 @@ async function raster(svg) {
   canvas.width=canvas.height=384;
   c.drawImage(mark,0,0,384,384);
   output.android=png();
-  for(const active of [false,true]){
-    canvas.width=canvas.height=128;
-    c.drawImage(mark,0,0,128,128);
-    if(active) {
-      c.beginPath();c.arc(107.52,103.68,16.7,0,Math.PI*2);
-      c.fillStyle='#0bcf86';c.fill();
-      c.lineWidth=4;c.strokeStyle='#f2fffa';c.stroke();
-    }
-    output[active?'on':'off']=png();
-  }
+  // The taskbar keeps the full brand. Only the tray bird folds its wings.
+  output.compact=output[128];
+  canvas.width=canvas.height=128;
+  c.drawImage(folded,0,0,128,128);
+  output.off=png();
+  c.clearRect(0,0,128,128);
+  c.drawImage(mark,0,0,128,128);
+  c.beginPath();c.arc(107.52,103.68,16.7,0,Math.PI*2);
+  c.fillStyle='#0bcf86';c.fill();
+  c.lineWidth=4;c.strokeStyle='#f2fffa';c.stroke();
+  output.on=png();
   return output;
 }
 require('./artwork-runner.cjs')(__filename,async({root,run})=>{
   const folder=path.join(root,'src','images');
-  const svg=fs.readFileSync(path.join(folder,'compact.svg')).toString('base64');
-  const out=await run('('+raster.toString()+')("data:image/svg+xml;base64,'+svg+'")');
+  const svg=name=>'data:image/svg+xml;base64,'+fs.readFileSync(path.join(folder,name+'.svg')).toString('base64');
+  const out=await run('('+raster.toString()+')("'+svg('compact')+'","'+svg('resting')+'")');
   const images=Object.keys(out).filter(Number).map(k=>({size:Number(k),png:Buffer.from(out[k],'base64')}));
   fs.writeFileSync(path.join(folder,'ico/ico.ico'),ico(images));
   fs.writeFileSync(path.join(root,'android/app/src/main/res/drawable-nodpi/bluewing.png'),Buffer.from(out.android,'base64'));
-  for(const state of ['on','off']) fs.writeFileSync(path.join(folder,'png',state+'.png'),Buffer.from(out[state],'base64'));
+  for(const state of ['compact','on','off']) fs.writeFileSync(path.join(folder,'png',state+'.png'),Buffer.from(out[state],'base64'));
   console.log('Windows icon sizes',images.map(i=>i.size).join(', '));
 });

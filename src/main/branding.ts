@@ -22,6 +22,6 @@ export function resourcePath(file: string): string | null {
 }
 
 /** Small shell masters shared by the initial, themed and fallback tray. */
-export function trayIconPath(proxyOn: boolean): string | null {
-  return resourcePath(proxyOn ? 'on.png' : 'off.png');
+export function trayIconPath(connected: boolean): string | null {
+  return resourcePath(connected ? 'on.png' : 'off.png');
 }

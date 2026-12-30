@@ -1131,6 +1131,7 @@ if (!process.versions.electron) {
     const trays=[];
     for (const scene of catalog) {
       const p=windowPalette({theme:scene.mode,appearance:{scene:scene.id}},false);
+      const resting=new Map();
       const apply=(windowImage,trayImage)=>{
         assert.equal(windowImage.getSize().height,64);
         assert.equal(trayImage.getSize().width,16);
@@ -1142,6 +1143,18 @@ if (!process.versions.electron) {
           let coverage=0;
           for(let i=3;i<data.length;i+=4)coverage+=data[i]/255;
           assert.ok(coverage>size*size*.46,'Logo has too much empty padding');
+          const off=resting.get(size);
+          if (!off) resting.set(size,data);
+          else {
+            // Ignore the whole status-light corner. A change in hue or
+            // only that light must not pass the silhouette check.
+            let shape=0;
+            for(let y=0;y<size;y++) for(let x=0;x<size*.65;x++){
+              const alpha=(y*size+x)*4+3;
+              shape+=Math.abs(data[alpha]-off[alpha])/255;
+            }
+            assert.ok(shape>size*size*.06,'Tray wing silhouette at '+size+'px');
+          }
         }
         assert.equal(windowImage.toBitmap()[3],0);
         bitmaps.push(windowImage.toBitmap());trays.push(trayImage.toBitmap());
@@ -1150,6 +1163,7 @@ if (!process.versions.electron) {
       icons.update(p.icon,true,apply);
       icons.update(p.icon,true,()=>assert.fail('identical tray should not be refreshed'));
       assert.ok(!trays.at(-1).equals(trays.at(-2)));
+      assert.ok(bitmaps.at(-1).equals(bitmaps.at(-2)),'The window icon must stay in colour when disconnected');
     }
     assert.ok(!bitmaps[0].equals(bitmaps[2]));
     console.log('PASS native window and tray icons, transparent corners and distinct connection states');

@@ -111,18 +111,17 @@ export class TrayManager {
         : '青翼连接 BlueWing Connect - 未连接'
     );
 
-    // 托盘图标:任一接管方式生效即视为开启(系统代理与 TUN 互斥二选一,
-    // 只看 systemProxyEnabled 会在 TUN 模式下误显"未开启"图标)
-    const proxyOn = isRunning && (settings.systemProxyEnabled || settings.tunEnabled);
+    // Match the home screen, tooltip and menu, including a manually
+    // configured local proxy with neither system takeover nor TUN enabled.
     try {
       const palette=windowPalette(settings,nativeTheme.shouldUseDarkColors);
-      this.icons.update(palette.icon,proxyOn,(windowIcon,trayIcon)=>{
+      this.icons.update(palette.icon,isRunning,(windowIcon,trayIcon)=>{
         tray.setImage(trayIcon);
         if(this.mainWindow&&!this.mainWindow.isDestroyed())this.mainWindow.setIcon(windowIcon);
       });
     } catch {
       // The menu must remain usable if Windows cannot replace an icon.
-      const fallback=trayIconPath(proxyOn);
+      const fallback=trayIconPath(isRunning);
       if(fallback&&!tray.isDestroyed())tray.setImage(fallback);
     }
 

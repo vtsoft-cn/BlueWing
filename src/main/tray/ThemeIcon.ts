@@ -1,5 +1,5 @@
 import { nativeImage, type NativeImage } from 'electron';
-import { trayIconPath } from '../branding';
+import { resourcePath, trayIconPath } from '../branding';
 import { createPalette, normalizeAppearance } from '../../utils/appearance';
 import type { AppSettings } from '../../types';
 
@@ -24,6 +24,8 @@ function tintBird(image:NativeImage, tint:string, active:boolean) {
   const color=[5,3,1].map(i=>parseInt(tint.slice(i,i+2),16)/255);
   const rotation=hue(color[0],color[1],color[2])-206/60;
   const strength=Math.min(1,(Math.max(...color)-Math.min(...color))/.26);
+  // A monochrome custom palette must not turn the live tray bird grey.
+  if(active && strength < .4)return image;
   for(let k=0;k<pixels.length;k+=4) {
     const alpha=pixels[k+3];
     if(!alpha)continue;
@@ -55,26 +57,28 @@ export function traySizes(master:NativeImage) {
   return result;
 }
 
+type Mark = 'window' | 'online' | 'offline';
+
 export class ThemeIcon {
-  private readonly sources = new Map<boolean,NativeImage>();
+  private readonly sources = new Map<Mark,NativeImage>();
   private previous='';
-  private load(active:boolean) {
-    const cached=this.sources.get(active);
+  private load(kind:Mark) {
+    const cached=this.sources.get(kind);
     if(cached)return cached;
-    const file=trayIconPath(active);
+    const file=kind==='window' ? resourcePath('compact.png') : trayIconPath(kind==='online');
     if(!file)return;
     const mark=nativeImage.createFromPath(file);
     if(mark.isEmpty())return;
-    this.sources.set(active,mark);
+    this.sources.set(kind,mark);
     return mark;
   }
   update(tint:string,active:boolean,apply:(windowIcon:NativeImage,trayIcon:NativeImage)=>void) {
     const key=tint+active;
     if(key===this.previous)return;
-    const mark=this.load(false), lit=active?this.load(true):mark;
-    if(!mark||!lit)return;
+    const mark=this.load('window'), tray=this.load(active?'online':'offline');
+    if(!mark||!tray)return;
     const windowMark=tintBird(mark,tint,false);
-    const trayMark=active?tintBird(lit,tint,true):windowMark;
+    const trayMark=active?tintBird(tray,tint,true):tray;
     apply(windowMark.resize({width:64,height:64,quality:'best'}),traySizes(trayMark));
     this.previous=key;
   }
