@@ -6,11 +6,25 @@
 
 On Windows you can keep your company VPN and a customer's VPN connected at the same time. Internal requests use the matching corporate tunnel. Public websites can use your regular connection or a proxy node from a subscription.
 
-[![Windows dashboard with active VPNs, live bandwidth and an application traffic ranking](../media/windows-dark.png)](../media/windows.mp4?raw=true)
+## One-minute walkthroughs
 
-[Windows walkthrough (1 min 1 sec)](../media/windows.mp4?raw=true) · [Android walkthrough (1 min 4 sec)](../media/android.mp4?raw=true)
+**Windows · 1 min 1 sec** — Check which VPN handles a company URL, switch nodes and review traffic by app.
 
-Both videos show the v1.2.1 interface with sample accounts and simulated traffic. They include Chinese captions and chapters.
+https://github.com/user-attachments/assets/fa883d1c-3608-4670-8754-e00b4deae528
+
+<details>
+<summary><b>Watch the Android walkthrough · 1 min 4 sec</b></summary>
+
+<div align="center">
+
+Switch nodes, slide between tabs and preview themes.
+
+https://github.com/user-attachments/assets/cfd8f37f-8c18-4168-9fd1-450f931e09f6
+
+</div>
+</details>
+
+Recorded in v1.2.1 with sample data and Chinese captions. Download the MP4 files for [Windows](../media/windows.mp4?raw=true) or [Android](../media/android.mp4?raw=true) to watch offline.
 
 ## Connect to a company network
 

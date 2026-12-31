@@ -19,16 +19,26 @@
   · <a href="docs/guide/english.md">English</a>
 </p>
 
-<p align="center">
-  <a href="docs/media/windows.mp4?raw=true"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/media/windows-dark.png"><img src="docs/media/windows.webp" width="75%" alt="Windows 实录，调整企业 VPN 顺序、核对公司网址、从订阅切换节点和查看应用流量"></picture></a>
-  <a href="docs/media/android.mp4?raw=true"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/media/android-dark.png"><img src="docs/media/android.webp" width="22%" alt="Android 实录，切换节点、拖动流量曲线、滑选底栏和预览主题"></picture></a>
-</p>
+## 一分钟实录
+
+**Windows · 1 分 01 秒**　核对企业 VPN 线路、切换节点、查看应用流量。
+
+https://github.com/user-attachments/assets/fa883d1c-3608-4670-8754-e00b4deae528
+
+<details>
+<summary><b>展开观看 Android 实录 · 1 分 04 秒</b></summary>
+
+<div align="center">
+
+切换节点、滑动底栏、预览主题
+
+https://github.com/user-attachments/assets/cfd8f37f-8c18-4168-9fd1-450f931e09f6
+
+</div>
+</details>
 
 <p align="center">
-  <a href="docs/media/windows.mp4?raw=true"><b>Windows 实录 · 1 分 01 秒</b></a>
-  &nbsp; · &nbsp;
-  <a href="docs/media/android.mp4?raw=true"><b>Android 实录 · 1 分 04 秒</b></a>
-  <br><sub>点击预览图下载带中文字幕和章节的 MP4。录自 <a href="https://github.com/vtsoft-cn/BlueWing/releases/tag/v1.2.1">v1.2.1</a> 客户端，账号、线路和流量均为离线演示数据。</sub>
+  <sub>录自 <a href="https://github.com/vtsoft-cn/BlueWing/releases/tag/v1.2.1">v1.2.1</a>，使用离线演示数据，含中文字幕。下载 MP4 · <a href="docs/media/windows.mp4?raw=true">Windows</a> · <a href="docs/media/android.mp4?raw=true">Android</a></sub>
 </p>
 
 ## 企业 VPN 和代理订阅，一起管理

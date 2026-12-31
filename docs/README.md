@@ -4,7 +4,7 @@
 
 | 需要解决的问题 | 指南 |
 | --- | --- |
-| 看一分钟操作演示 | [Windows 实录](media/windows.mp4?raw=true) · [Android 实录](media/android.mp4?raw=true) |
+| 看一分钟操作演示 | [Windows 实录](../README.md#一分钟实录) · [Android 实录](../android/README.md#一分钟实录) |
 | 在手机上导入订阅、连接企业 VPN 或调整外观 | [Android 使用与构建](../android/README.md) |
 | 选择 Linux 安装包，在桌面或服务器上运行 | [Linux 桌面版与网页管理端](linux.md) |
 | 连接公司 VPN、选择系统代理或 TUN、检查内网访问 | [连接与排查](guide/connections.md) |
