@@ -112,7 +112,7 @@ final class SyncProfiles {
             n.put("protocolFallbackId",target);count++;
         }
         if(nodes.length()+groups.length()==0)throw new IOException("没有可同步的兼容配置，请检查节点与订阅");
-        if(nodes.length()>5000)throw new IOException("节点过多，请缩小范围");
+        if(nodes.length()>5000||groups.length()>128)throw new IOException(SyncCode.LARGE);
         SyncCode.Packet packet=SyncCode.encode(obj("format",SyncCode.FORMAT,NODES,nodes,SUBS,groups));
         return new Display(packet,nodes.length(),groups.length(),count,skipped);
     }

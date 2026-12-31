@@ -3,6 +3,7 @@ package cn.vtsoft.bluewing;
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.graphics.Matrix;
 import android.media.Image;
 import android.net.Uri;
 import com.google.zxing.*;
@@ -19,14 +20,28 @@ import java.util.Collections;
 /** All bitmap, camera and QR work is performed away from the UI thread. */
 final class SyncImages {
     private SyncImages(){}
+    private static final int UNIT=8;
     static Bitmap draw(String text)throws WriterException{
         BitMatrix code=new QRCodeWriter().encode(text,BarcodeFormat.QR_CODE,1,1,
-            Collections.singletonMap(EncodeHintType.ERROR_CORRECTION,ErrorCorrectionLevel.M));
-        int unit=8,n=code.getWidth()*unit;
+            Collections.singletonMap(EncodeHintType.ERROR_CORRECTION,
+                text.length()<=SyncCode.MEDIUM_BYTES?ErrorCorrectionLevel.M:ErrorCorrectionLevel.L));
+        int n=code.getWidth()*UNIT;
         int[] pixels=new int[n*n];
         for(int y=0;y<n;y++)for(int x=0;x<n;x++)
-            pixels[y*n+x]=code.get(x/unit,y/unit)?0xff070f1e:0xffffffff;
+            pixels[y*n+x]=code.get(x/UNIT,y/UNIT)?0xff070f1e:0xffffffff;
         return Bitmap.createBitmap(pixels,n,n,Bitmap.Config.ARGB_8888);
+    }
+    // Preserve equal-sized modules and a four-module white border even when
+    // the available width isn't an exact multiple of the QR grid.
+    static Matrix fit(int bitmapWidth,int edge){
+        int modules=bitmapWidth/UNIT;
+        int extent=edge<modules?edge:edge-edge%modules;
+        float scale=extent/(float)bitmapWidth;
+        int margin=(edge-extent)/2;
+        Matrix matrix=new Matrix();
+        matrix.setScale(scale,scale);
+        matrix.postTranslate(margin,margin);
+        return matrix;
     }
     private static String decode(LuminanceSource source){
         try{
@@ -73,7 +88,11 @@ final class SyncImages {
             throw new IOException("图片无效或过大，请裁剪到同步码区域");
         options.inJustDecodeBounds=false;
         options.inSampleSize=1;
-        while(size/options.inSampleSize>2100)options.inSampleSize*=2;
+        // Keep common tall phone screenshots at native resolution. Halving
+        // both axes of a dense QR can make its smallest modules unreadable.
+        while(size/options.inSampleSize>4096||
+            (long)options.outWidth*options.outHeight/options.inSampleSize/options.inSampleSize>4_000_000)
+            options.inSampleSize*=2;
         Bitmap image=BitmapFactory.decodeByteArray(bytes,0,bytes.length,options);
         if(image==null)throw new IOException("图片读取失败，请重新选择");
         try{return bitmap(image);}finally{image.recycle();}

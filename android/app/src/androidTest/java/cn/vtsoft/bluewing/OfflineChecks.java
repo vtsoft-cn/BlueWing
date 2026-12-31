@@ -813,34 +813,37 @@ public final class OfflineChecks extends Instrumentation {
             bitmap.get().compress(Bitmap.CompressFormat.PNG,100,out);
         }finally{bitmap.get().recycle();}
     }
-    private void importSyncImages(SyncCode.Packet packet,String button,boolean partial)throws Exception{
+    private void importSyncImages(SyncCode.Packet packet,String button,boolean legacy)throws Exception{
         android.content.ContentResolver resolver=c.getContentResolver();
         List<android.net.Uri> files=new ArrayList<>();
         try{
             Intent data=new Intent();
             android.content.ClipData clips=null;
-            for(int i=packet.count()-1;i>=0;i--){
+            int count=legacy?(packet.data().length()+459)/460:1;
+            for(int i=count-1;i>=0;i--){
                 android.content.ContentValues meta=new android.content.ContentValues();
                 meta.put(android.provider.MediaStore.Images.Media.DISPLAY_NAME,"bluewing-qa-"+i+".png");
                 meta.put(android.provider.MediaStore.Images.Media.MIME_TYPE,"image/png");
                 android.net.Uri uri=resolver.insert(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI,meta);
                 check(uri!=null,"synthetic gallery URI");
                 files.add(uri);
-                Bitmap bitmap=SyncImages.draw(packet.frame(i));
+                String code=legacy?"BW1:"+packet.expires()+":"+packet.hash()+":"+(i+1)+":"+count+":"+
+                    packet.data().substring(i*460,Math.min((i+1)*460,packet.data().length())):packet.code();
+                Bitmap bitmap=SyncImages.draw(code);
                 try(OutputStream os=resolver.openOutputStream(uri)){
                     check(bitmap.compress(Bitmap.CompressFormat.PNG,100,os),"write synthetic QR image");
                 }finally{bitmap.recycle();}
                 if(clips==null)clips=android.content.ClipData.newRawUri("QR",uri);
                 else clips.addItem(new android.content.ClipData.Item(uri));
             }
-            if(partial){
-                check(files.size()>1,"missing frame test needs a carousel");
+            if(legacy){
+                check(files.size()>1,"legacy test requires multiple frames");
                 // The first URI fails validation. The second still contributes a frame.
                 android.content.ClipData mixed=android.content.ClipData.newPlainText("Unreadable","invalid");
                 mixed.addItem(new android.content.ClipData.Item(files.get(0)));
                 Intent first=new Intent();first.setClipData(mixed);
                 ui(()->activity.onActivityResult(SYNC_IMAGE,Activity.RESULT_OK,first));
-                awaitButton(c.getString(R.string.sync_progress,1,packet.count()));
+                awaitButton(c.getString(R.string.sync_progress,1,count));
                 ui(()->check(locate(c.getString(R.string.sync_missing,1))!=null,"resumable missing frame hint"));
             }
             if(files.size()==1)data.setData(files.get(0));else data.setClipData(clips);
@@ -919,7 +922,7 @@ public final class OfflineChecks extends Instrumentation {
         boolean expired=false;
         try{SyncCode.validate(SyncCode.now()-1);}catch(IOException expected){expired=true;}
         check(expired,"expired packet rejected");
-        String changed=source.frame(0).replaceFirst("BW1:","https://");
+        String changed=source.code().replaceFirst("BW1:","https://");
         boolean wrong=false;
         try{new SyncCode.Collector().accept(changed);}catch(IOException expected){wrong=true;}
         check(wrong,"does not open arbitrary URLs");
@@ -932,20 +935,45 @@ public final class OfflineChecks extends Instrumentation {
         check(rejected,"excessive JSON nesting rejected");
         SyncProfiles.Display demo=SyncProfiles.generate(current(),0);
         check(!demo.packet().open().toString().contains("test-only-password"),"no company secrets");
-        SyncCode.Collector collector=new SyncCode.Collector();
-        SyncCode.Packet parsed=null;
-        for(int i=demo.packet().count()-1;i>=0;i--){
-            String frame=demo.packet().frame(i);
-            Bitmap code=SyncImages.draw(frame);
-            String decoded=SyncImages.bitmap(code);code.recycle();
-            check(frame.equals(decoded),"ZXing bitmap round trip");
-            parsed=collector.accept(decoded);
-            check(collector.accept(decoded)==null||i==0,"repeat carousel frame");
+        check(source.data().length()>460,"fixture was formerly split across codes");
+        String value=source.code();
+        Bitmap image=SyncImages.draw(value);
+        try{
+            String decoded=SyncImages.bitmap(image);
+            check(value.equals(decoded)&&decoded.contains(":1:1:"),"one QR holds all profiles");
+            check(source.equals(new SyncCode.Collector().accept(decoded)),"one scan is sufficient");
+        }finally{image.recycle();}
+        StringBuilder large=new StringBuilder();
+        for(int i=0;i<160;i++)large.append(UUID.randomUUID());
+        boolean oversized=false;
+        try{SyncCode.encode(source.open().put("extra",large.toString()));}
+        catch(IOException expected){oversized=SyncCode.LARGE.equals(expected.getMessage());}
+        check(oversized,"oversize scope is rejected without partial export");
+        for(int length:new int[]{SyncCode.MEDIUM_BYTES,SyncCode.MEDIUM_BYTES+1,2953}){
+            String full=large.substring(0,length-44);
+            String text=new SyncCode.Packet(source.expires(),source.hash(),full).code();
+            Bitmap qr=SyncImages.draw(text);
+            try{check(text.equals(SyncImages.bitmap(qr)),"ZXing single QR capacity "+length);}
+            finally{qr.recycle();}
         }
-        check(parsed!=null&&parsed.data().equals(demo.packet().data()),"reverse order assembly");
         startApp();go(NODE);openNodeSync();syncShot("receive");
         tap("发送");syncShot("scope");tap("生成同步码");
-        awaitButton("隐藏同步码");syncShot("send");
+        awaitButton("隐藏同步码");rest(400);syncShot("send");
+        AtomicReference<Bitmap> drawn=new AtomicReference<>();
+        int[] position=new int[2];
+        ui(()->{
+            ImageView qr=(ImageView)locate("BlueWing 配置同步码");
+            qr.getLocationOnScreen(position);
+            drawn.set(((android.graphics.drawable.BitmapDrawable)qr.getDrawable()).getBitmap());
+        });
+        rest(1350);
+        ui(()->{
+            ImageView qr=(ImageView)locate("BlueWing 配置同步码");
+            int[] now=new int[2];qr.getLocationOnScreen(now);
+            check(Arrays.equals(position,now)&&qr.getWidth()==qr.getHeight(),"stationary square QR");
+            check(drawn.get()==((android.graphics.drawable.BitmapDrawable)qr.getDrawable()).getBitmap(),
+                "countdown does not repaint the QR");
+        });
         tap("隐藏同步码");tap("接收");
         if(camera){
             tap("打开摄像头");
@@ -954,7 +982,7 @@ public final class OfflineChecks extends Instrumentation {
             check(current().optJSONObject(SyncProfiles.BACKUPS)==null,"scan never commits before confirmation");
             tap("覆盖");tap("确认覆盖");waitFor(()->activity.syncPanel==null,"saved QR");
         }else{
-            importSyncImages(source,"确认合并",true);
+            importSyncImages(source,"确认合并",false);
             check(current().optJSONObject(SyncProfiles.BACKUPS)==null,"no writes on gallery preview");
             rest(380);syncShot("review");tap("覆盖");tap("确认覆盖");waitFor(()->activity.syncPanel==null,"saved QR");
         }
@@ -967,13 +995,11 @@ public final class OfflineChecks extends Instrumentation {
         check(result.pairs()==1&&result.nodes()==5&&result.groups()==1,"backup retained outside mobile runtime");
         check(!Transfer.exportFile(false).contains("fixture-012"),"standby not in file export");
         check(!SyncImport.inspect(result.packet()).merge().changes(),"repeated Android scan has no changes");
-        for(int i=0;i<result.packet().count();i++){
-            Bitmap code=SyncImages.draw(result.packet().frame(i));
-            try(FileOutputStream out=new FileOutputStream(new File(c.getCacheDir(),"qa-qr-out-"+i+".png"))){
-                code.compress(Bitmap.CompressFormat.PNG,100,out);
-            }finally{code.recycle();}
-        }
-        message("Return QR frames "+result.packet().count());
+        Bitmap code=SyncImages.draw(result.packet().code());
+        try(FileOutputStream out=new FileOutputStream(new File(c.getCacheDir(),"qa-qr-out-0.png"))){
+            code.compress(Bitmap.CompressFormat.PNG,100,out);
+        }finally{code.recycle();}
+        message("Return QR: one image");
         SyncProfiles.Display active=SyncProfiles.generate(current(),1);
         check(active.nodes()==2&&active.pairs()==1&&active.groups()==0,"share current and backup without feed");
         if(!camera){
@@ -990,7 +1016,7 @@ public final class OfflineChecks extends Instrumentation {
             check(SyncImport.inspect(SyncCode.encode(moved)).overwrite().error.contains("主备"),"orphaned standby blocked");
             JSONObject before=current();
             openNodeSync();
-            importSyncImages(result.packet(),"完成",false);
+            importSyncImages(result.packet(),"完成",true);
             tap("完成");
             waitFor(()->activity.syncPanel==null,"closed duplicate preview");
             check(before==current(),"multi-image repeat does not write");

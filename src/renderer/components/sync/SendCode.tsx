@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { ChevronLeft, ChevronRight, Clock3, Loader2, Pause, Play, QrCode, RefreshCw, ShieldAlert } from 'lucide-react';
-import { splitFrames, FRAME_INTERVAL, type SyncBackend, type SyncDisplay, type SyncScope } from '../../../utils/syncCode';
+import { Clock3, Loader2, QrCode, RefreshCw, ShieldAlert } from 'lucide-react';
+import { syncCode, type SyncBackend, type SyncDisplay, type SyncScope } from '../../../utils/syncCode';
 import { Segment } from '../Segment';
 import { drawCode } from './qrMedia';
 
@@ -11,42 +11,35 @@ const scopeNote = {
   subscriptions:'只发送订阅地址，在接收端手动更新订阅。',
 };
 
-function Code({display,hide}:{display:SyncDisplay;hide:()=>void}) {
-  const [frames] = useState(()=>splitFrames(display.packet));
-  const [index,select] = useState(0);
-  const [playing,play] = useState(frames.length>1);
-  const [seconds,setSeconds] = useState(()=>display.packet.expires - Math.floor(Date.now()/1000));
+type ReadyCode = Omit<SyncDisplay,'packet'> & { expires:number; value:string };
+
+function Code({display,hide}:{display:ReadyCode;hide:()=>void}) {
+  const [seconds,setSeconds] = useState(()=>display.expires - Math.floor(Date.now()/1000));
   const [error,report] = useState('');
   const canvas = useRef<HTMLCanvasElement>(null);
-  useEffect(()=>{
-    const interval = window.setInterval(()=>setSeconds(display.packet.expires - Math.floor(Date.now()/1000)),500);
-    return ()=>clearInterval(interval);
-  },[display]);
   const expired = seconds <= 0;
   useEffect(()=>{
+    if (expired) return;
+    const interval = window.setInterval(()=>setSeconds(display.expires - Math.floor(Date.now()/1000)),500);
+    return ()=>clearInterval(interval);
+  },[display.expires,expired]);
+  useEffect(()=>{
     if (expired || !canvas.current) return;
-    let timer:number, stopped=false;
-    drawCode(canvas.current,frames[index]).then(()=>{
-      if (!stopped && playing) timer = window.setTimeout(()=>select(i=>(i+1)%frames.length),FRAME_INTERVAL);
-    }).catch(()=>{ if (!stopped) report('同步码绘制失败，请重新生成。'); });
-    return ()=>{stopped=true;clearTimeout(timer);};
-  },[frames,index,playing,expired]);
+    const controller = new AbortController();
+    drawCode(canvas.current,display.value,controller.signal).catch(()=>{
+      if (!controller.signal.aborted) report('同步码绘制失败，请重新生成。');
+    });
+    return ()=>controller.abort();
+  },[display.value,expired]);
   if (error || expired) return <div className="bw-sync-stage">
     <Clock3 size={32}/><b>{error || '同步码已过期'}</b>
     <button className="bw-button" onClick={hide}><RefreshCw size={15}/>返回重新生成</button>
   </div>;
-  function step(direction:number) { play(false); select((index+direction+frames.length)%frames.length); }
   return <section className="bw-sync-column">
     <div className="bw-sync-row"><strong>{display.nodes} 节点 · {display.groups} 订阅 · {display.pairs} 组主备</strong>
       <span className="bw-sync-time"><Clock3 size={14}/>{Math.floor(seconds/60)}:{String(seconds%60).padStart(2,'0')}</span></div>
     <canvas className="bw-sync-code" ref={canvas} aria-label="BlueWing 配置同步码"/>
-    {frames.length > 1 && <div className="bw-sync-controls">
-      <button aria-label="上一张" onClick={()=>step(-1)}><ChevronLeft size={18}/></button>
-      <button onClick={()=>play(!playing)}>{playing?<Pause size={15}/>:<Play size={15}/>}
-        {playing?'暂停':'播放'} · {index+1} / {frames.length}</button>
-      <button aria-label="下一张" onClick={()=>step(1)}><ChevronRight size={18}/></button>
-    </div>}
-    <p>{frames.length>1?'保持对准，收齐所有画面后会自动进入确认页。':'用另一台设备打开「扫码同步 → 接收」对准此码。'}</p>
+    <p>用另一台设备打开 BlueWing「扫码同步 → 接收」，对准这张码即可。</p>
     {!!display.skipped && <p className="bw-sync-notice">已跳过 {display.skipped} 项不兼容配置。</p>}
     <button className="bw-button" onClick={hide}>隐藏同步码</button>
   </section>;
@@ -54,7 +47,7 @@ function Code({display,hide}:{display:SyncDisplay;hide:()=>void}) {
 
 export function SendCode({api,web}:{api:SyncBackend;web:boolean}) {
   const [scope,select] = useState<SyncScope>('all');
-  const [display,show] = useState<SyncDisplay>();
+  const [display,show] = useState<ReadyCode>();
   const [busy,spin] = useState(false);
   const [error,report] = useState('');
   const input = useRef<HTMLInputElement>(null);
@@ -73,8 +66,10 @@ export function SendCode({api,web}:{api:SyncBackend;web:boolean}) {
     const request = ++epoch.current;
     spin(true); report('');
     try {
-      const result = await api.generate(scope,input.current?.value);
-      if (request===epoch.current && !document.hidden) show(result);
+      const {packet,...counts} = await api.generate(scope,input.current?.value);
+      if (request===epoch.current && !document.hidden) {
+        show({...counts,expires:packet.expires,value:syncCode(packet)});
+      }
     } catch(e) { if (request===epoch.current) report((e as Error).message); }
     finally {
       if (request===epoch.current) {

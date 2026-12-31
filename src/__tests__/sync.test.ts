@@ -8,7 +8,7 @@ import { gzipSync } from 'node:zlib';
 import jsQR from 'jsqr';
 import qr from 'qrcode-generator';
 import type { ProxyNode, Subscription } from '../types';
-import { FrameCollector, MAX_FRAMES, splitFrames, type SyncPacket } from '../utils/syncCode';
+import { FrameCollector, MAX_SYNC_DATA, QR_MEDIUM_BYTES, syncCode, type SyncPacket } from '../utils/syncCode';
 import { Database } from '../main/db/Database';
 import { BackupService } from '../main/db/backup/BackupService';
 import { CredentialSecurity } from '../main/security/CredentialSecurity';
@@ -27,7 +27,7 @@ const source:SyncSource = { nodes:[main,backup],subscriptions:[group],selected:m
 const blank:SyncSource = {nodes:[],subscriptions:[],selected:''};
 const packet = () => generateSync(source,'all').packet;
 function scan(text:string) {
-  const matrix = qr(0,'M');
+  const matrix = qr(0,text.length <= QR_MEDIUM_BYTES ? 'M' : 'L');
   matrix.addData(text,'Byte');
   matrix.make();
   const n = matrix.getModuleCount(), size=(n+8)*4;
@@ -53,9 +53,9 @@ function importWith(local:SyncSource, p:SyncPacket, mode:'merge'|'overwrite') {
 
 test('QR round trip from actual image pixels, scopes, short references and bounded lifetime',()=>{
   const display = generateSync(source,'all');
-  const frames = splitFrames(display.packet);
-  assert.equal(frames.length,1);
-  const scanned = new FrameCollector().accept(scan(frames[0])!);
+  const code = syncCode(display.packet);
+  assert.ok(code.includes(':1:1:'));
+  const scanned = new FrameCollector().accept(scan(code)!);
   assert.deepEqual(scanned.packet,display.packet);
   const data = readSync(scanned.packet!);
   assert.equal(data.nodes[0].protocolFallbackId,data.nodes[1].id);
@@ -71,20 +71,53 @@ test('QR round trip from actual image pixels, scopes, short references and bound
   assert.throws(()=>generateSync(blank,'current'),/选择/);
   assert.throws(()=>readSync(display.packet,display.packet.expires*1000),/过期/);
   assert.throws(()=>readSync(display.packet,(display.packet.expires-450)*1000),/时间/);
-  assert.throws(()=>new FrameCollector().accept(frames[0],display.packet.expires*1000),/过期/);
+  assert.throws(()=>new FrameCollector().accept(code,display.packet.expires*1000),/过期/);
 });
 
-test('QR carousel tolerates repeats and shuffled frames, rejects mixed batches and damaged packets',()=>{
-  const d = generateSync({...source,nodes:[...source.nodes,...Array.from({length:36},(_,i)=>({
+function manyNodes(count:number) {
+  return {...source,nodes:[...source.nodes,...Array.from({length:count},(_,i)=>({
     ...main,id:'x'+i,name:'节点 '+i,uuid:randomUUID(),protocolFallbackId:undefined,
-  }))]},'all');
-  const frames=splitFrames(d.packet).reverse();
+  }))]};
+}
+
+test('one scan carries the entire configuration, including data formerly split across many frames',()=>{
+  const d=generateSync(manyNodes(36),'all');
+  assert.ok(d.packet.data.length>460*2);
+  const code=syncCode(d.packet);
+  const result=new FrameCollector().accept(scan(code)!);
+  assert.deepEqual(result,{scanned:1,count:1,packet:d.packet});
+  assert.equal(readSync(result.packet!).nodes.length,38);
+  assert.equal(syncCode(d.packet),code);
+  const large=manyNodes(160);
+  assert.throws(()=>generateSync(large,'all'),/一张二维码.*当前节点.*仅订阅.*文件/);
+  assert.equal(generateSync(large,'subscriptions').groups,1);
+  assert.equal(generateSync(large,'current').nodes,2);
+});
+
+test('single QR capacity is bounded by the actual byte-mode encoder without truncation',()=>{
+  const p=packet();
+  for(const length of [QR_MEDIUM_BYTES,QR_MEDIUM_BYTES+1,2953]){
+    const data='x'.repeat(length-44);
+    const code=syncCode({...p,data});
+    assert.equal(code.length,length);
+    assert.equal(new FrameCollector().accept(scan(code)!).packet!.data,data);
+  }
+  const oversized={...p,data:'x'.repeat(MAX_SYNC_DATA+1)};
+  assert.throws(()=>syncCode(oversized),/过大/);
+  assert.throws(()=>new FrameCollector().accept(syncCode({...p,data:'x'.repeat(MAX_SYNC_DATA)})+'x'),/BlueWing/);
+});
+
+test('receive-only legacy frames tolerate repeats and shuffling but reject mixed or damaged packets',()=>{
+  const d=generateSync(manyNodes(36),'all');
+  const {expires,hash,data}=d.packet;
+  const chunks=data.match(/.{1,460}/g)!;
+  const frames=chunks.map((chunk,i)=>['BW1',expires,hash,i+1,chunks.length,chunk].join(':')).reverse();
   assert.ok(frames.length>2);
   const c = new FrameCollector();
   assert.equal(c.accept(frames[0]).scanned,1);
   assert.deepEqual(c.accept(frames[0]),{scanned:1,count:frames.length,nextMissing:1});
   assert.equal(c.accept(frames.at(-1)!).nextMissing,2);
-  assert.throws(()=>c.accept(splitFrames(packet())[0]),/另一组/);
+  assert.throws(()=>c.accept(syncCode(packet())),/另一组/);
   assert.throws(()=>c.accept('https://feed.invalid/'),/BlueWing/);
   assert.throws(()=>c.accept(frames[1].replace(/:[0-9]+:[0-9]+:/,':1:99:')),/BlueWing/);
   let result;
@@ -93,7 +126,9 @@ test('QR carousel tolerates repeats and shuffled frames, rejects mixed batches a
   assert.throws(()=>readSync({...d.packet,data:d.packet.data+'1'}),/损坏/);
   assert.throws(()=>readSync({...d.packet,expires:d.packet.expires+1}),/损坏/);
   assert.throws(()=>readSync(checked({bomb:'x'.repeat(550000)})),/损坏/);
-  assert.throws(()=>splitFrames({...d.packet,data:'X'.repeat(MAX_FRAMES*460+1)}),/过大/);
+  const last=['BW1',expires,hash,2,2,'X'.repeat(461)].join(':');
+  assert.throws(()=>new FrameCollector().accept(last),/BlueWing/);
+  assert.throws(()=>new FrameCollector().accept(['BW1',expires,hash,1,2,'short'].join(':')),/BlueWing/);
 });
 
 test('QR imports never assign source IDs, start subscriptions or duplicate identical profiles',()=>{

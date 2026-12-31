@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto';
 import { gzipSync, gunzipSync } from 'node:zlib';
 import type { ProxyNode, Subscription } from '../../types';
-import { FRAME_SIZE, LIFE_SECONDS, MAX_FRAMES, validateTime, type SyncDisplay, type SyncPacket, type SyncScope } from '../../utils/syncCode';
+import { LIFE_SECONDS, MAX_RECEIVE_DATA, MAX_SYNC_DATA, SYNC_TOO_LARGE, validateTime,
+  type SyncDisplay, type SyncPacket, type SyncScope } from '../../utils/syncCode';
 import { PROFILE_TRANSFER_FORMAT } from '../../utils/backupFormat';
 import { canPairUdp } from '../../utils/routingPools';
 import { subscriptionUrl, visible } from './Profiles';
@@ -12,7 +13,6 @@ export type PortableGroup = Pick<Subscription, 'id' | 'name' | 'url'>;
 export type PortableProfiles = { nodes: ProxyNode[]; subscriptions: PortableGroup[]; skipped: number };
 export class SyncError extends Error {}
 const MAX_BYTES = 512 * 1024;
-const tooLarge = '配置过大，请只同步当前节点或订阅，也可以改用跨设备文件。';
 const damaged = '同步码不完整或已损坏，请重新扫描。';
 
 function digest(expires: number, data: string) {
@@ -54,7 +54,7 @@ export function generateSync(source: SyncSource, scope: SyncScope, now = Date.no
   const nodes = selected.flatMap(n => portableNode(n) || []);
   if (!nodes.length && !subscriptions.length || scope === 'current' && !nodes.some(n => n.id === active!.id))
     throw new SyncError('没有可同步的兼容配置，请检查节点与订阅。');
-  if (nodes.length > 5000 || subscriptions.length > 128) throw new SyncError(tooLarge);
+  if (nodes.length > 5000 || subscriptions.length > 128) throw new SyncError(SYNC_TOO_LARGE);
   let skipped = selected.length + groups.length - nodes.length - subscriptions.length, pairs = 0;
   // Local identifiers are not portable. Short references also keep QR density low.
   const groupIds = new Map(subscriptions.map((s,i) => [s.id, 'g'+i]));
@@ -71,15 +71,15 @@ export function generateSync(source: SyncSource, scope: SyncScope, now = Date.no
   for (const s of subscriptions) s.id = groupIds.get(s.id)!;
   for (const n of nodes) n.id = ids.get(n.id)!;
   const json = JSON.stringify({format:PROFILE_TRANSFER_FORMAT,nodes,subscriptions});
-  if (Buffer.byteLength(json) > MAX_BYTES) throw new SyncError(tooLarge);
-  const data = gzipSync(json).toString('base64url');
-  if (data.length > FRAME_SIZE * MAX_FRAMES) throw new SyncError(tooLarge);
+  if (Buffer.byteLength(json) > MAX_BYTES) throw new SyncError(SYNC_TOO_LARGE);
+  const data = gzipSync(json,{level:9}).toString('base64url');
+  if (data.length > MAX_SYNC_DATA) throw new SyncError(SYNC_TOO_LARGE);
   const expires = Math.floor(now / 1000) + LIFE_SECONDS;
   return { packet:{expires,hash:digest(expires,data),data}, nodes:nodes.length, groups:subscriptions.length, pairs, skipped };
 }
 
 export function readSync(packet: SyncPacket, now = Date.now()): PortableProfiles {
-  if (!packet || typeof packet.data !== 'string' || packet.data.length > FRAME_SIZE * MAX_FRAMES ||
+  if (!packet || typeof packet.data !== 'string' || packet.data.length > MAX_RECEIVE_DATA ||
       !/^[\w-]+$/.test(packet.data)) throw new SyncError(damaged);
   try { validateTime(packet.expires, now); }
   catch (error) { throw new SyncError((error as Error).message); }

@@ -21,17 +21,16 @@ import java.util.function.Consumer;
 final class SyncPanel extends Panel {
     private final Sheet sheet;
     private final LinearLayout content,mode;
-    private int scope,epoch,frame;
-    private boolean sending,playing,busy,waitingPermission;
+    private int scope,epoch;
+    private boolean sending,busy,waitingPermission;
     private SyncCamera camera;
     private SyncCode.Collector collector;
-    private SyncProfiles.Display display;
-    private TextView status,scanButton,play,seconds,hintText;
+    private long expires;
+    private TextView status,scanButton,seconds,hintText;
     private ImageView picture;
     private FrameLayout preview;
     private LinearLayout hint;
     private final Runnable tickTime=this::countdown;
-    private final Runnable advance=()->step(1,true);
     private final Runnable scanTip=()->{
         if(camera!=null&&collector!=null&&collector.size()==0){
             hintText.setText("请让二维码的三个定位角都完整入镜，稍微调整距离或亮度。");
@@ -67,19 +66,21 @@ final class SyncPanel extends Panel {
         return request==epoch&&app.alive()&&app.syncPanel==this&&sheet.dialog.isShowing();
     }
     private void hide(){
-        MAIN.removeCallbacks(tickTime);MAIN.removeCallbacks(advance);
+        MAIN.removeCallbacks(tickTime);
         if(picture!=null)picture.setImageDrawable(null);
-        display=null;picture=null;collector=null;
+        expires=0;picture=null;collector=null;
     }
-    private void reset(){
+    private void reset(){reset(true);}
+    private void reset(boolean animate){
         stopCamera();hide();epoch++;busy=false;waitingPermission=false;
         mode.setVisibility(View.VISIBLE);
         sheet.message.setVisibility(View.GONE);sheet.error.setVisibility(View.GONE);
         content.removeAllViews();sheet.area.scrollTo(0,0);
-        if(!s.still){
-            content.animate().cancel();content.setAlpha(.6f);content.setTranslationX(dp(sending?12:-12));
+        content.animate().cancel();
+        if(animate&&!s.still){
+            content.setAlpha(.6f);content.setTranslationX(dp(sending?12:-12));
             content.animate().alpha(1f).translationX(0).setDuration(Motion.duration(s,210)).setInterpolator(EASE).start();
-        }
+        }else{content.setAlpha(1f);content.setTranslationX(0);}
     }
     private <T>void task(String label,Task<T> task,Consumer<T> done){
         if(busy)return;
@@ -146,7 +147,7 @@ final class SyncPanel extends Panel {
         gap(right,12);hintText=add(right,note(SCAN_NOTE));
         status=add(right,link("",()->{reset();receive();}));status.setVisibility(View.GONE);
     }
-    private static final String SCAN_NOTE="多张轮播时请保持对准，也可一次选择多张图片。核对差异并确认后才会写入。";
+    private static final String SCAN_NOTE="让整张二维码进入取景框。识别后先核对配置，确认后才会写入。";
     private void scan(){
         if(busy||waitingPermission)return;
         if(camera!=null){stopCamera();return;}
@@ -246,83 +247,51 @@ final class SyncPanel extends Panel {
         gap(right,14);
         add(right,control("生成同步码",R.drawable.ic_qr_code,true,()->{
             final int chosen=scope;
-            task("生成同步码",()->SyncProfiles.generate(current(),chosen),data->{
-                if(chosen==scope)code(data);
+            task("生成同步码",()->{
+                SyncProfiles.Display data=SyncProfiles.generate(current(),chosen);
+                return new PreparedCode(data,SyncImages.draw(data.packet().code()));
+            },result->{
+                if(chosen==scope)code(result.data(),result.bitmap());
+                else result.bitmap().recycle();
             });
         }));
     }
-    private void code(SyncProfiles.Display data){
-        reset();display=data;
+    private record PreparedCode(SyncProfiles.Display data,Bitmap bitmap){}
+    private void code(SyncProfiles.Display data,Bitmap bitmap){
+        reset(false);expires=data.packet().expires();
         LinearLayout left=col(),right=col();
         add(content,sheet.pair(left,right,490));left.setGravity(CENTER);
+        int bitmapWidth=bitmap.getWidth();
         picture=add(left,new ImageView(app){
             @Override protected void onMeasure(int ws,int hs){
-                int edge=Math.min(MeasureSpec.getSize(ws),dp(330));
+                int edge=Math.min(MeasureSpec.getSize(ws),dp(380));
                 if(app.windowLayout().shortLandscape)edge=Math.min(edge,dp(Math.max(154,height()-118)));
                 setMeasuredDimension(edge,edge);
             }
+            @Override protected void onSizeChanged(int w,int h,int oldw,int oldh){
+                super.onSizeChanged(w,h,oldw,oldh);
+                setImageMatrix(SyncImages.fit(bitmapWidth,Math.min(w,h)));
+            }
         });
-        picture.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        picture.setScaleType(ImageView.ScaleType.MATRIX);
         picture.setContentDescription("BlueWing 配置同步码");
         picture.setBackground(tile(0xffffffff,10));picture.setClipToOutline(true);
+        picture.setImageBitmap(bitmap);
+        picture.getDrawable().setFilterBitmap(false);
         LinearLayout line=add(right,row());
         flex(line,txt(data.nodes()+" 节点 · "+data.groups()+" 订阅 · "+data.pairs()+" 组主备",14,s.ink,true));
         seconds=add(line,txt("",14,s.accent,true));gap(right,12);
-        playing=data.packet().count()>1;frame=0;
-        if(playing){
-            LinearLayout navigation=add(right,row());
-            add(navigation,iconButton(R.drawable.ic_arrow_left,"上一张",()->step(-1,false),false),48,48,0);
-            play=flex(navigation,link("",()->{
-                playing=!playing;updateControls();
-                MAIN.removeCallbacks(advance);
-                if(playing)MAIN.postDelayed(advance,SyncCode.INTERVAL);
-            }));
-            ImageView next=add(navigation,iconButton(R.drawable.ic_arrow_left,"下一张",()->step(1,false),false),48,48,0);
-            next.setRotation(180);
-            gap(right,8);
-        }
-        add(right,note(playing?"请保持对准，收齐所有画面后会自动进入确认页。":"用另一台设备打开「扫码同步 → 接收」对准此码。"));
+        add(right,note("用另一台设备打开 BlueWing「扫码同步 → 接收」，对准这张码即可。"));
         if(data.skipped()>0){gap(right,8);add(right,note("已跳过 "+data.skipped()+" 项不兼容配置。"));}
         gap(right,14);add(right,button("隐藏同步码",false,()->{reset();send();}));
-        countdown();paintFrame();
+        countdown();
     }
     private void countdown(){
-        if(display==null)return;
-        long remain=display.packet().expires()-SyncCode.now();
+        if(expires==0)return;
+        long remain=expires-SyncCode.now();
         if(remain<=0){reset();send();sheet.fail("同步码已过期，请重新生成");return;}
         seconds.setText(String.format(Locale.ROOT,"%d:%02d",remain/60,remain%60));
         MAIN.postDelayed(tickTime,500);
-    }
-    private void step(int direction,boolean auto){
-        if(display==null||auto&&!playing)return;
-        MAIN.removeCallbacks(advance);
-        if(!auto)playing=false;
-        frame=Math.floorMod(frame+direction,display.packet().count());
-        paintFrame();
-    }
-    private void updateControls(){
-        if(display!=null&&display.packet().count()>1)
-            play.setText(app.getString(R.string.sync_carousel,playing?"暂停":"播放",frame+1,display.packet().count()));
-    }
-    private void paintFrame(){
-        if(display==null)return;
-        int index=frame,request=epoch;
-        String value=display.packet().frame(index);
-        IO.execute(()->{
-            try{
-                Bitmap bitmap=SyncImages.draw(value);
-                MAIN.post(()->{
-                    if(!active(request)||frame!=index){bitmap.recycle();return;}
-                    picture.setImageBitmap(bitmap);
-                    picture.getDrawable().setFilterBitmap(false);
-                    updateControls();
-                    MAIN.removeCallbacks(advance);
-                    if(playing)MAIN.postDelayed(advance,SyncCode.INTERVAL);
-                });
-            }catch(Exception error){MAIN.post(()->{
-                if(active(request)){reset();send();sheet.fail("同步码绘制失败，请重新生成");}
-            });}
-        });
     }
 
     private LinearLayout labels(List<SyncImport.Change> values){

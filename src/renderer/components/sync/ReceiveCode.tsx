@@ -166,6 +166,6 @@ export function ReceiveCode({api,web,busy,saving,close,done}:Options) {
     </div>}
     {error && <p className="bw-sync-error" role="alert">{error}</p>}
     <p>{progress.nextMissing ? '还缺第 '+progress.nextMissing+' 张，可继续扫描或从图片补齐。' :
-      '多张轮播时请保持对准，也可一次选择多张图片。核对差异并确认后才会写入。'}</p>
+      '让整张二维码进入取景框。识别后先核对配置，确认后才会写入。'}</p>
   </section>;
 }

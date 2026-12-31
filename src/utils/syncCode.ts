@@ -1,9 +1,15 @@
 /** Wire format shared by the desktop app, the management page and SyncCode.java.
  * The check value detects damaged/mixed frames. It does not authenticate a sender. */
-export const FRAME_SIZE = 460;
+// Byte-mode capacity of a version 40 QR. Keep M correction whenever it fits.
+export const QR_MEDIUM_BYTES = 2331;
+const QR_MAX_BYTES = 2953;
+export const MAX_SYNC_DATA = QR_MAX_BYTES - 'BW1:0000000000:000000000000000000000000:1:1:'.length;
+export const SYNC_TOO_LARGE = '配置过大，一张二维码装不下。请改选「当前节点」「仅订阅」，或使用跨设备文件。';
+// Receive-only compatibility with rotating codes from older devices.
+const LEGACY_CHUNK = 460;
 export const MAX_FRAMES = 96;
+export const MAX_RECEIVE_DATA = LEGACY_CHUNK * MAX_FRAMES;
 export const LIFE_SECONDS = 300;
-export const FRAME_INTERVAL = 550;
 export type SyncScope = 'all' | 'current' | 'subscriptions';
 export type SyncMode = 'merge' | 'overwrite';
 export type SyncPacket = { expires: number; hash: string; data: string };
@@ -37,12 +43,9 @@ export function validateTime(expires: number, now = Date.now()) {
   if (expires * 1000 <= now) throw Error('同步码已过期，请在发送端重新生成。');
 }
 
-export function splitFrames(packet: SyncPacket) {
-  const {expires,hash,data} = packet;
-  const count = Math.ceil(data.length / FRAME_SIZE);
-  if (!count || count > MAX_FRAMES) throw Error('配置过大，请缩小范围或改用文件。');
-  return Array.from({length:count}, (_,i) =>
-    ['BW1',expires,hash,i+1,count,data.slice(i*FRAME_SIZE,(i+1)*FRAME_SIZE)].join(':'));
+export function syncCode({expires,hash,data}: SyncPacket) {
+  if (!data || data.length > MAX_SYNC_DATA) throw Error(SYNC_TOO_LARGE);
+  return ['BW1',expires,hash,1,1,data].join(':');
 }
 
 export class FrameCollector {
@@ -51,13 +54,15 @@ export class FrameCollector {
   clear() { this.batch = ''; this.parts.clear(); }
 
   accept(code: string, now = Date.now()): { scanned: number; count: number; nextMissing?: number; packet?: SyncPacket } {
-    const match = /^BW1:(\d{10}):([0-9a-f]{24}):([1-9]\d?):([1-9]\d?):([\w-]{1,460})$/.exec(code);
     const invalid = '请扫描 BlueWing 生成的同步码。';
+    if (code.length > QR_MAX_BYTES) throw Error(invalid);
+    const match = /^BW1:(\d{10}):([0-9a-f]{24}):([1-9]\d?):([1-9]\d?):([\w-]+)$/.exec(code);
     if (!match) throw Error(invalid);
     const [,time,hash,part,total,chunk] = match;
     const expires = Number(time), index = Number(part), count = Number(total);
     validateTime(expires, now);
-    if (count > MAX_FRAMES || index > count || (index < count && chunk.length !== FRAME_SIZE)) throw Error(invalid);
+    if (count > MAX_FRAMES || index > count || (count > 1 && chunk.length > LEGACY_CHUNK) ||
+        (index < count && chunk.length !== LEGACY_CHUNK)) throw Error(invalid);
     const key = [time,hash,count].join(':');
     if (this.batch && key !== this.batch) throw Error('读到了另一组同步码，切换设备请先重新扫描。');
     if (this.parts.has(index) && this.parts.get(index) !== chunk) throw Error('同步码内容不一致，请重新扫描。');

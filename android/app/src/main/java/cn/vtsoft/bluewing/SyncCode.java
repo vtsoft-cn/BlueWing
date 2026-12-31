@@ -18,13 +18,18 @@ import java.util.zip.GZIPOutputStream;
  * Keep the limits and wire format in sync with src/utils/syncCode.ts. */
 final class SyncCode {
     private SyncCode(){}
-    static final int CHUNK=460,MAX_FRAMES=96,INTERVAL=550;
+    static final int MEDIUM_BYTES=2331;
+    private static final int MAX_BYTES=2953;
+    static final int MAX_DATA=MAX_BYTES-"BW1:0000000000:000000000000000000000000:1:1:".length();
+    // Older senders split a packet into 460-character chunks. Receive only.
+    private static final int LEGACY_CHUNK=460;
+    static final int MAX_FRAMES=96;
     static final String FORMAT="bluewing-profiles-v1";
     private static final int LIMIT=512*1024;
-    private static final String LARGE="配置过大，请只同步当前节点或订阅，也可以改用跨设备文件";
+    static final String LARGE="配置过大，一张二维码装不下。请改选「当前节点」「仅订阅」，或使用跨设备文件。";
     private static final String BAD="同步码不完整或已损坏，请重新扫描";
     private static final int FLAGS=Base64.URL_SAFE|Base64.NO_PADDING|Base64.NO_WRAP;
-    private static final Pattern FRAME=Pattern.compile("BW1:([0-9]{10}):([0-9a-f]{24}):([1-9][0-9]?):([1-9][0-9]?):([A-Za-z0-9_-]{1,460})");
+    private static final Pattern FRAME=Pattern.compile("BW1:([0-9]{10}):([0-9a-f]{24}):([1-9][0-9]?):([1-9][0-9]?):([A-Za-z0-9_-]+)");
     static long now(){return System.currentTimeMillis()/1000L;}
     static void validate(long expires)throws IOException{
         if(expires<=now())throw new IOException("同步码已过期，请在发送端重新生成");
@@ -74,15 +79,14 @@ final class SyncCode {
     }
 
     record Packet(long expires,String hash,String data) {
-        int count(){return (data.length()+CHUNK-1)/CHUNK;}
-        String frame(int index){
-            return "BW1:"+expires+":"+hash+":"+(index+1)+":"+count()+":"+
-                data.substring(index*CHUNK,Math.min((index+1)*CHUNK,data.length()));
+        String code()throws IOException{
+            if(data.isEmpty()||data.length()>MAX_DATA)throw new IOException(LARGE);
+            return "BW1:"+expires+":"+hash+":1:1:"+data;
         }
         JSONObject open()throws IOException{
             validate(expires);
             try{
-                if(count()>MAX_FRAMES||!SyncCode.hash(expires,data).equals(hash))throw new IOException();
+                if(data.length()>LEGACY_CHUNK*MAX_FRAMES||!SyncCode.hash(expires,data).equals(hash))throw new IOException();
                 byte[] bytes=Base64.decode(data,FLAGS);
                 try(InputStream in=new GZIPInputStream(new ByteArrayInputStream(bytes))){
                     String text=StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(Profiles.read(in,LIMIT))).toString();
@@ -98,7 +102,7 @@ final class SyncCode {
                 }
             }catch(Exception bad){throw new IOException(BAD);}
         }
-        @Override public String toString(){return "BlueWing sync ("+count()+")";}
+        @Override public String toString(){return "BlueWing sync";}
     }
     static Packet encode(JSONObject file)throws Exception{
         byte[] json=file.toString().getBytes(StandardCharsets.UTF_8);
@@ -106,7 +110,7 @@ final class SyncCode {
         ByteArrayOutputStream out=new ByteArrayOutputStream();
         try(GZIPOutputStream zip=new GZIPOutputStream(out)){zip.write(json);}
         String data=Base64.encodeToString(out.toByteArray(),FLAGS);
-        if(data.length()>CHUNK*MAX_FRAMES)throw new IOException(LARGE);
+        if(data.length()>MAX_DATA)throw new IOException(LARGE);
         long expires=now()+300;
         return new Packet(expires,hash(expires,data),data);
     }
@@ -123,12 +127,13 @@ final class SyncCode {
         }
         Packet accept(String content)throws IOException{
             Matcher m=FRAME.matcher(content);
-            if(!m.matches())throw new IOException("请扫描 BlueWing 生成的同步码");
+            if(content.length()>MAX_BYTES||!m.matches())throw new IOException("请扫描 BlueWing 生成的同步码");
             long time=Long.parseLong(m.group(1));
             validate(time);
             String digest=m.group(2),chunk=m.group(5);
             int part=Integer.parseInt(m.group(3)),total=Integer.parseInt(m.group(4));
-            if(total>MAX_FRAMES||part>total||part<total&&chunk.length()!=CHUNK)throw new IOException(BAD);
+            if(total>MAX_FRAMES||part>total||total>1&&chunk.length()>LEGACY_CHUNK||
+                part<total&&chunk.length()!=LEGACY_CHUNK)throw new IOException(BAD);
             if(size==0){hash=digest;expires=time;parts=new String[total];}
             if(expires!=time||!hash.equals(digest)||parts.length!=total)
                 throw new IOException("读到了另一组同步码，切换设备请先重新扫描");
